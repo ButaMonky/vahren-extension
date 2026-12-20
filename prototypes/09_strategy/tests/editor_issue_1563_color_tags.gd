@@ -30,6 +30,8 @@ func _run() -> void:
 	await _game_path()
 	await _palette_share()
 	await _hint()
+	if "multicaret" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
+		await _multicaret_hint()
 	ColorNames.use_file(ColorNames.FILE)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(_table_file))
 	print("色の印　成功 %d、失敗 %d" % [_checks - _failures, _failures])
@@ -278,3 +280,80 @@ func _hint() -> void:
 	box.set_caret_column(2)
 	_check(not Hint.handle_key(box, key), "印の外の Ctrl＋Space は受け取らない")
 	box.free()
+
+
+func _multicaret_hint() -> void:
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1920, 1080) if "wide" in OS.get_cmdline_user_args() else Vector2i(1366, 768)
+	var board := preload("res://scripts/strategy/cutscene_editor.gd").new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var before := "<#re>A\nsteady"
+	for scenario in [0, 1, 2]:
+		var multi: bool = scenario != 0
+		board.edit_shot({"duration":8.0, "layer_order":"free", "tracks":[
+			{"id":"a", "kind":"text", "layer":1, "start":0.0, "end":8.0, "properties":{"text":before}},
+			{"id":"b", "kind":"text", "layer":2, "start":0.0, "end":8.0, "properties":{"text":"unrelated"}}]})
+		board.select_track(0)
+		board._panel_layout._set_open("text", true)
+		await _settle()
+		var box: TextEdit = board._text_panel.text_box
+		_check(box.is_visible_in_tree() and box.text == before, "ordinary panel contents")
+		box.grab_focus()
+		box.set_caret_line(0)
+		box.set_caret_column(4)
+		_check(not multi or box.add_caret(1, 3) >= 0, "distinct secondary caret exists")
+		var count := box.get_caret_count()
+		if scenario == 2:
+			box.select(1, 2, 1, 4, 1)
+		for pressed in [true, false]:
+			var key := InputEventKey.new()
+			key.keycode = KEY_SPACE
+			key.ctrl_pressed = true
+			key.pressed = pressed
+			root.push_input(key, true)
+		await _settle()
+		var menu: PopupMenu = null
+		for entry in box.get_children():
+			if entry is PopupMenu and entry.visible:
+				menu = entry
+		_check(menu != null and menu.visible, "Ctrl+Space actually opens color menu")
+		if menu == null:
+			continue
+		var index := -1
+		for i in menu.item_count:
+			if menu.get_item_text(i) == "red":
+				index = i
+		_check(index >= 0, "normal menu offers red")
+		if index < 0:
+			continue
+		menu.index_pressed.emit(index)
+		if is_instance_valid(menu):
+			menu.hide()
+		await _settle()
+		var model: String = board.shot.tracks[0].properties.text
+		print("MULTICOLOR multi=",multi," caret=",count," editor=",JSON.stringify(box.text)," model=",JSON.stringify(model))
+		_check(box.text == "<#red>A\nsteady", "color completes only its own tag")
+		_check(box.get_caret_count() == count and (scenario != 2 or box.get_selected_text(1) == "ea"),
+			"secondary caret and its selection are preserved")
+		_check(model == box.text and board.shot.tracks[1].properties.text == "unrelated", "model agrees and other track stays")
+		box.undo()
+		await _settle()
+		_check(box.text == before and board.shot.tracks[0].properties.text == before, "one local Undo restores exact text")
+		if multi:
+			box.deselect()
+			box.remove_secondary_carets()
+			box.set_caret_line(0)
+			box.set_caret_column(0)
+			box.add_caret(1, 0)
+			var key := InputEventKey.new()
+			key.keycode = KEY_X
+			key.unicode = 120
+			key.pressed = true
+			root.push_input(key, true)
+			await _settle()
+			_check(box.text == "x<#re>A\nxsteady", "ordinary typing still applies to both carets")
+			box.undo()
+			await _settle()
+			_check(box.text == before, "ordinary multi-caret typing remains one undo")
+	board.free()

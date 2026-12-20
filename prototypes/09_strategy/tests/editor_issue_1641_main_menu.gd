@@ -137,6 +137,7 @@ func _run() -> void:
 		root.size = extent
 		await _settle()
 		await _check_first_frame()
+		await _check_last_frame()
 	print("上部メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -205,4 +206,55 @@ func _check_first_frame() -> void:
 			row.stop.pressed.emit()
 		_check(board.time == 0.0 and board.selected == 0 and board.shot == original
 			and board.get_edit_history() == history and not board.is_edit_dirty(), route + " 旧位置に戻らず作品・履歴を維持")
+	board.free()
+
+
+func _check_last_frame() -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":8.0, "layer_order":"free", "tracks":[{"id":"one", "kind":"text",
+		"layer":1, "start":0.0, "end":8.0, "properties":{"text":"tail frame"}}]})
+	board.select_track(0)
+	await _settle()
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var bar := board.find_child("StoryMainMenu", true, false) as HBoxContainer
+	var edit := (bar.get_child(1) as MenuButton).get_popup()
+	var move := edit.get_item_submenu_node(_index(edit, "移動"))
+	var view := (bar.get_child(2) as MenuButton).get_popup()
+	var preview := view.get_item_submenu_node(_index(view, "プレビュー再生"))
+	var row := board._preview_row
+	var last := 479.0 / 60.0
+	for route: String in ["stop", "stopped menu", "End key", "playing menu"]:
+		board.seek(2.25)
+		board._timeline.grab_focus()
+		await _settle()
+		_check(board._timeline.has_focus() and not board._playing and board.time == 2.25, route + " start")
+		if route != "stopped menu":
+			_choose(preview, "プレビュー再生・一時停止")
+			await _settle()
+			_check(board._playing and board.time > 2.25 and not row.stop.disabled, route + " playing")
+		if route == "stop":
+			row.stop.pressed.emit()
+			_check(not board._playing and board.time == 2.25, "normal stop returns to start")
+			continue
+		if route == "End key":
+			for down in [true, false]:
+				var event := InputEventKey.new()
+				event.keycode = KEY_END
+				event.pressed = down
+				root.push_input(event, true)
+			_check(not board._playing and board.time == 8.0, "End key still seeks the scene boundary")
+			continue
+		_choose(move, "最後のフレームに移動")
+		_check(is_equal_approx(board.time, last), route + " exact final displayed frame")
+		print("TAIL1641 size=%s route=%s time=%0.6f playing=%s stop.disabled=%s" % [root.size, route, board.time, board._playing, row.stop.disabled])
+		_check(not board._playing and row.stop.disabled, route + " paused immediately")
+		if not row.stop.disabled:
+			row.stop.pressed.emit()
+		await _settle()
+		print("TAIL1641 size=%s route=%s after stop=%0.6f" % [root.size, route, board.time])
+		_check(is_equal_approx(board.time, last) and board.selected == 0 and board.shot == original
+			and board.get_edit_history() == history and not board.is_edit_dirty(), route + " position/data/history stay")
 	board.free()

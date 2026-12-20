@@ -33,6 +33,7 @@ const DEFAULTS := {
 	"attack_mode": 100,           # btl_attackmode
 	"think": 1,                   # 方針の考え方（原作のモード 1・2・3）
 	"early_checks": 10,           # 見直しがこの回数までは前進（原作 manager+0x98 ≤ 10）
+	"original_late_clock": false, # 原作通常戦闘の終盤判定に10コマ単位の時計を使う。
 	"late_pct": 20,               # 残り時間がこの % を切ったら、五分のとき前進（原作 0.2 × btl_limit）
 	"skill_hold_frames": 75,      # 技の台詞の後に戦況の台詞を待つ長さ（原作 0x57C101）
 	"voice_ttl": 20000,           # 話した声を覚えておく回数（原作 0x57B380）
@@ -40,6 +41,7 @@ const DEFAULTS := {
 	"draws": 2,                   # 覚えている声を避けて選び直す回数
 	"gap_min": 1,                 # 話した後に話さない回数の下限（b_sound_itv_min）
 	"gap_max": 10,                # 上限（b_sound_itv_max。この数の 1 つ前まで）
+	"original_silent_no_gap": false, # 原作由来の発言で無音台詞を音声の間隔に含めない。
 	"opening": true,              # 戦闘の始まりの台詞
 }
 const GAP := "#gap"               # 履歴の中の「間隔の印」
@@ -124,7 +126,7 @@ func step(sim, fps: float) -> Array:
 			if not sim.auto_teams[side]:
 				continue
 			_checks[side] = int(_checks.get(side, 0)) + 1
-			var mood: String = MOOD_OF_MODE.get(_recode(sim, side, _raw_mode(sim, side)), "hold")
+			var mood: String = MOOD_OF_MODE.get(_recode(sim, side, _raw_mode(sim, side), fps), "hold")
 			if mood != String(_mood.get(side, "")):
 				_mood[side] = mood
 				_reserve(sim, side, mood, fps)
@@ -186,11 +188,21 @@ func _raw_mode(sim, side: int) -> int:
 
 
 # 置き換え（原作 0x449500）：見直しが始めのうちは前進。五分（1・7）で残り時間が少なければ前進。
-func _recode(sim, side: int, mode: int) -> int:
+func _recode(sim, side: int, mode: int, fps := 25.0) -> int:
 	if mode != 0 and int(_checks.get(side, 0)) <= int(options.early_checks):
 		return 6
 	if mode == 1 or mode == 7:
 		var limit := float(sim.time_limit_ticks()) / maxf(1.0, float(sim.rate())) if sim.has_method("time_limit_ticks") else 0.0
+		var original: Variant = options.original_late_clock
+		if original is bool and original and limit > 0.0:
+			var clock: Variant = sim.get("native_tick")
+			if clock is int and clock >= 0:
+				# 残り秒の表示は切り上げ。原作の台詞判断だけは表示秒でなく10コマ単位の時計を見る。
+				var unit_per_second := maxf(1.0, fps) / 10.0
+				var full := roundi(limit * unit_per_second)
+				var elapsed := floori(float(clock) / float(sim.rate()) * unit_per_second + 1e-8)
+				var threshold := roundi(float(full) * float(options.late_pct) / 100.0)
+				return 6 if full - elapsed < threshold else mode
 		if limit > 0.0 and float(sim.remaining_seconds()) < limit * float(options.late_pct) / 100.0:
 			return 6
 	return mode
@@ -269,8 +281,11 @@ func _pick(sim, unit: int, mood: String) -> String:
 				heard[key] = mini(int(heard[key]), int(options.no_repeat))
 		if not voice_of(text).is_empty():
 			heard[voice_of(text)] = int(options.voice_ttl)
-		var gap_max := maxi(int(options.gap_min) + 1, int(options.gap_max))
-		heard[GAP] = _rng.randi_range(int(options.gap_min), gap_max - 1)
+		# 明示された作品では、無声台詞の表示は次の音声を止めない。
+		var original: Variant = options.original_silent_no_gap
+		if not (original is bool and original and voice_of(text).is_empty()):
+			var gap_max := maxi(int(options.gap_min) + 1, int(options.gap_max))
+			heard[GAP] = _rng.randi_range(int(options.gap_min), gap_max - 1)
 	for key in heard.keys():
 		heard[key] = int(heard[key]) - 1
 		if int(heard[key]) <= 0:
@@ -281,10 +296,32 @@ func _pick(sim, unit: int, mood: String) -> String:
 
 # 戦闘の始まり（原作 0x4922A0）：兵を混ぜ、1人ずつ5つの札から1つ選び、台詞を混ぜて先頭2つを見る。声の付いた台詞があれば話して終わり。
 func _opening(sim) -> Array:
+	var initial := _rng.state
+	var first := _pick_opening(sim, false)
+	if first.is_empty() or _opening_eligible(sim, int(first[0])):
+		return first
+	# 除外対象が実際に選ばれたときだけ選び直す。戦況台詞の乱数は従来の続きへ戻す。
+	var after := _rng.state
+	_rng.state = initial
+	var eligible := _pick_opening(sim, true)
+	_rng.state = after
+	return eligible
+
+
+# 原作の開幕対象外だと明示された兵種だけを除外する。
+func _opening_eligible(sim, unit: int) -> bool:
+	var type_number: int = sim.utype[unit]
+	if type_number < 0 or type_number >= sim.types.size():
+		return true
+	var eligible: Variant = sim.types[type_number].get("original_opening_eligible")
+	return not (eligible is bool and not eligible)
+
+
+func _pick_opening(sim, eligible_only: bool) -> Array:
 	var order: Array = range(sim.n)
 	_shuffle(order)
 	for u in order:
-		if not sim.alive[u]:
+		if not sim.alive[u] or (eligible_only and not _opening_eligible(sim, u)):
 			continue
 		var sets := _sets(sim, u, MOODS[_rng.randi_range(0, MOODS.size() - 1)])
 		if sets.is_empty():

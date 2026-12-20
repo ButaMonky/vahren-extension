@@ -210,13 +210,15 @@ func _skill_icons(skills: Array, detail: SkillDetail = null) -> Control:
 			var path: Variant = layer.get("path") if layer is Dictionary else layer
 			if not path is String:
 				continue
-			var tex := _texture(path)
+			var alpha: Variant = layer.get("alpha", 0) if layer is Dictionary else 0
+			var flag: Variant = layer.get("original_black_key", false) if layer is Dictionary else false
+			var keyed: bool = flag is bool and flag and (alpha is int or alpha is float) and is_finite(alpha) and float(alpha) == 0.0
+			var tex := _icon_layer_texture(path, keyed)
 			if tex == null:
 				continue
 			var r := TextureRect.new()
 			r.texture = tex
 			# 同じ画像を別の濃さで使えるよう、キャッシュされた画像には触れない。
-			var alpha: Variant = layer.get("alpha", 0) if layer is Dictionary else 0
 			if (alpha is int or alpha is float) and is_finite(alpha) and int(alpha) != 0:
 				r.self_modulate.a = float(int(alpha) & 255) / 255.0
 			r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -253,6 +255,30 @@ func _label(text: String, font_size: int, color: Color, wrap := false, align := 
 	if _font != null:
 		label.add_theme_font_override("font", _font)
 	return label
+
+
+# 原作の整数0だけ、指定された層の黒を抜く。キャッシュの元絵は書き換えない。
+static func _icon_layer_texture(path: String, keyed: bool) -> Texture2D:
+	if not keyed:
+		return _texture(path)
+	if not path.begins_with("res://"):
+		return _texture(path, [0, 0, 0])
+	var cache_key := path + "\n原作技能アイコン黒抜き"
+	if _textures.has(cache_key):
+		return _textures[cache_key]
+	var source := _texture(path)
+	if source == null:
+		return null
+	var image := source.get_image()
+	if image == null or image.is_empty():
+		return source
+	image = image.duplicate() as Image
+	if image.is_compressed() and image.decompress() != OK:
+		return source
+	_cut_colorkey(image, [0, 0, 0])
+	var tex := ImageTexture.create_from_image(image)
+	_textures[cache_key] = tex
+	return tex
 
 
 # 絵のパス（res:// か、作者の PC の中の絶対パス）から絵を読む。読めなければ null。

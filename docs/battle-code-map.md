@@ -145,6 +145,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | **ステータス・ダメージの式を変える／新しい能力の型を足す** | `battle_combat.h`（差し込み口の一覧と手順） | 新しいファイルに型を書く → `battle_core.h` の friend に1行 → `battle_combat.cpp` の `Battle::combat()` で選ぶ。今の Ex 式・原作式は残る |
 | **能力（攻撃・防御・魔力・技術など）の読み方を変える／作り直す** | `battle_combat.cpp` の `CombatModel::base_stat`・`CombatModel::stat` | 能力を読む所はすべて `Battle::unit_stat`（→ `CombatModel::stat`）を通る（#2037）。今の値＝兵種の値＋成長の加算（base_stat）＋戦闘中の足し分（`Unit::stat_bonus`）。番号は `UnitStat`（原作の能力の表と同じ並び）。作り直すときはこの2つを上書きすればよい。戦闘中の上げ下げは `Battle::add_stat_bonus`（上限・下限は兵種の `stat_max_pct`） |
 | 効果（状態）の種類を足す | データ（`data/effects.json`）。仕組みは `battle_effects.cpp` | ほとんどはデータだけで足せる |
+| **新しい状態異常を足す／見た目を付ける** | 効果の定義に `stun`・`silence`・`confuse`・`visual` を書く。見た目の絵は `scripts/status_visual.gd` | 手順は [status-ailments.md](status-ailments.md) |
 | 対象選びの形・絞り込みを足す | `battle_support.cpp` の `select_targets` | 仕様 `docs/codex/tasks/BATTLE-TARGET-SELECT.md` |
 | 召喚の決まりを変える | `battle_summons.gd`（GDScript）・`battle_summon.cpp` | 仕様 `BATTLE-SUMMON-SKILLS.md` |
 | Lua から読める情報を足す | `skill_hit_lua.gd` ほか | 足したら `docs/codex/tasks/LUA-INFO-CATALOG.md` に書く |

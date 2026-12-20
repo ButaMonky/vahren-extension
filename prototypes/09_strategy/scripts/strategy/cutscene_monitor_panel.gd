@@ -283,6 +283,25 @@ func _process(delta: float) -> void:
 			String.humanize_size(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED))]
 
 
+func accept_reloaded_portrait_png(track: Dictionary, texture: Texture2D) -> void:
+	if (panel_id != "histogram" or not is_visible_in_tree() or not is_instance_valid(_surface)
+			or not is_same(_source, board.shot) or texture == null):
+		return
+	var source := String(track.source)
+	if not _surface._textures.has(source):
+		return
+	# Reuse the PNG already validated by the stopped author preview. Do not reread the file or reset the monitor.
+	_surface._textures[source] = texture
+	if _surface._uses_portrait_outputs:
+		var entry: Dictionary = _surface._portrait_outputs.get(track.id, {})
+		var painter: CanvasItem = entry.get("painter")
+		if is_instance_valid(painter):
+			painter.queue_redraw()
+	else:
+		_surface.queue_redraw()
+	_elapsed = 1.0
+
+
 # 閉じたときは素材を解放する。
 func release_frame() -> void:
 	_source = {}

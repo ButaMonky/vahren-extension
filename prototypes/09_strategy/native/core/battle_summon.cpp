@@ -158,7 +158,7 @@ int Battle::summon_units(int source, const std::vector<int> &unit_types, Vec2 ce
 		Unit &child = units[unit];
 		child.h = hts[cidx(child.pos)];
 		child.effects = effects_at(child.pos, child.fly);
-		child.facing = facing;
+		child.set_facing(facing);
 		if (!join && i == 0) squad.leader = unit;
 		out.push_back(unit);
 	}

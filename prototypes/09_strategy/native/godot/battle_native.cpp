@@ -47,11 +47,14 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_gun_delay", "type", "key", "delay"),
 			&BattleNative::set_unit_type_classic_gun_delay);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
+	ClassDB::bind_method(D_METHOD("get_classic_hitbox_axes"), &BattleNative::get_classic_hitbox_axes);
+	ClassDB::bind_method(D_METHOD("get_classic_visual_frames", "parts"), &BattleNative::get_classic_visual_frames);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_ids"), &BattleNative::get_classic_shot_ids);
+	ClassDB::bind_method(D_METHOD("get_classic_shot_activity"), &BattleNative::get_classic_shot_activity);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_rays"), &BattleNative::get_classic_shot_rays);
 	ClassDB::bind_method(D_METHOD("add_classic_lua_graph", "key", "parts", "links"), &BattleNative::add_classic_lua_graph);
-	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit", "dead_ok"), &BattleNative::fire_classic_part, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit", "dead_ok", "death_skill"), &BattleNative::fire_classic_part, DEFVAL(false), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_classic_part_count"), &BattleNative::get_classic_part_count);
 	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
