@@ -1156,6 +1156,21 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	in_frame = false;
 }
 
+float classic_shot_render_height(const ClassicPart &part, const ClassicShot &shot) {
+	if (!part.throw_half_ellipse_visual || part.movetype != CLASSIC_MOVE_THROW ||
+			!(part.speed > 0.0f) || part.height < 0.0f || part.follow || shot.plain ||
+			shot.summon_phase != 0 || shot.z <= 0.0f || shot.landed >= 0)
+		return shot.z;
+	// Original positive throw visual height uses the integer half-distance as
+	// its radius. Use the current simulated progress only as a drawing sample.
+	const float distance = shot.start.distance_to(shot.goal);
+	if (!(distance >= 1.0f)) return shot.z;
+	const float peak = std::clamp(std::floor(distance * 0.5f) *
+			(part.height != 0.0f ? part.height * 0.01f : 0.5f), 0.0f, std::max(0.0f, part.throw_max));
+	const float p = std::clamp(shot.start.distance_to(shot.pos) / distance, 0.0f, 1.0f);
+	return peak * 2.0f * std::sqrt(p * (1.0f - p));
+}
+
 float classic_shot_climb(const ClassicPart &part, const ClassicShot &shot) {
 	if (shot.landed >= 0) return 0.0f;
 	const float distance = shot.start.distance_to(shot.goal);
