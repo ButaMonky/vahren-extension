@@ -438,6 +438,7 @@ class Timeline extends Control:
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
 	var _marker_stop_notice_at := -1.0
+	var _marker_stop_notice_detail := ""
 	var _marker_stop_notice_serial := 0
 	var select_group_on_click := true
 	var focus_on_click := true
@@ -2385,8 +2386,9 @@ class Timeline extends Control:
 
 
 	# その目印を離した場所に理由だけを残す。前の案内の期限で次の案内を消さない。
-	func _show_marker_stop_notice(at: float) -> void:
+	func _show_marker_stop_notice(at: float, detail: String = "") -> void:
 		_marker_stop_notice_at = at
+		_marker_stop_notice_detail = detail
 		_marker_stop_notice_serial += 1
 		get_tree().create_timer(2.5).timeout.connect(_expire_marker_stop_notice.bind(_marker_stop_notice_serial))
 		queue_redraw()
@@ -2403,6 +2405,7 @@ class Timeline extends Control:
 		if _marker_stop_notice_at < 0.0:
 			return
 		_marker_stop_notice_at = -1.0
+		_marker_stop_notice_detail = ""
 		_marker_stop_notice_serial += 1
 		queue_redraw()
 
@@ -2411,8 +2414,8 @@ class Timeline extends Control:
 	func _marker_stop_notice_text(font: Font) -> String:
 		if _marker_stop_notice_at < 0.0:
 			return ""
-		for note: String in [TEXT_DUPLICATE_STOP, "クリック待ちが重複"]:
-			if font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0 <= size.x - LABELS:
+		for note: String in [_marker_stop_notice_detail, TEXT_DUPLICATE_STOP, "クリック待ちが重複"]:
+			if not note.is_empty() and font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0 <= size.x - LABELS:
 				return note
 		return ""
 
@@ -3940,8 +3943,12 @@ func _stop_position_conflict(at: float, excluded: int) -> Dictionary:
 
 
 
+func _marker_conflict_text(conflict: Dictionary) -> String:
+	return "%.3f秒には『%s』のクリック待ちがあります。" % [float(conflict.time), String(conflict.name)]
+
+
 func _show_marker_conflict(conflict: Dictionary) -> void:
-	_marker_conflict_notice.text = "%.3f秒には『%s』のクリック待ちがあります。" % [float(conflict.time), String(conflict.name)]
+	_marker_conflict_notice.text = _marker_conflict_text(conflict)
 	_marker_conflict_notice.show()
 
 func _change_marker_kind(index: int) -> void:
@@ -3991,7 +3998,7 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
 		if from_ruler:
-			_timeline._show_marker_stop_notice(at)
+			_timeline._show_marker_stop_notice(at, _marker_conflict_text(conflict))
 		else:
 			_show_marker_conflict(conflict)
 		return
