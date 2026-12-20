@@ -743,6 +743,75 @@ function run_script_control(id, values)
     local image_ext = {png = true, jpg = true, jpeg = true, webp = true, bmp = true, tga = true, svg = true}
     local movie_ext = {mp4 = true, webm = true, avi = true, mov = true, mkv = true, json = true}
 
+    -- ---- 文字（#2673 段階2f） ----
+    -- setfont で決めた書体の設定。1回の文の中だけ効く（文ごとに既定に戻る）。
+    local font = {name = "", size = 34, deco = 0, c1 = 0xffffff, c2 = 0x000000, bold = false, italic = false,
+        spacing = 0, line = 0}
+    -- obj.setfont(名前, 大きさ[, 装飾, 色1, 色2, 太字, 斜体, 字間, 行間])：渡した値だけ変える。
+    function o.setfont(name, size, deco, c1, c2, bold, italic, spacing, line)
+        font.name = type(name) == "string" and string.sub(name, 1, 256) or ""
+        -- 数は先に範囲へ収める（inf・nan・巨大な数でも & などで止まらない。nan は下限になる）。
+        if type(size) == "number" then font.size = floor(clamp(size, 1, 4096) + 0.5) end
+        if type(deco) == "number" then font.deco = floor(clamp(deco, 0, 6)) end
+        if type(c1) == "number" then font.c1 = floor(clamp(c1, 0, 0xffffff)) end
+        if type(c2) == "number" then font.c2 = floor(clamp(c2, 0, 0xffffff)) end
+        if bold ~= nil then font.bold = truthy(bold) end
+        if italic ~= nil then font.italic = truthy(italic) end
+        if type(spacing) == "number" then font.spacing = clamp(spacing, -256, 256) end
+        if type(line) == "number" then font.line = clamp(line, -1024, 1024) end
+    end
+    function o.getfont()
+        return font.name, font.size, font.deco, font.c1, font.c2, font.bold, font.italic, font.spacing, font.line
+    end
+
+    -- load("text", 文字[, 速さ, 時間, 揃え]) と load("text.layout", …)。args は load の引数（文字から先）。
+    -- 大きさは Godot 側の測る道具に聞く（Lua は絵を作らない）。text.layout は w, h（揃えがあれば cx, cy も）を返すだけ。
+    local function load_text(kind, args)
+        local text = args[1]
+        if type(text) == "number" then text = tostring(text) end
+        local is_layout = kind == "text.layout"
+        if type(text) ~= "string" or text == "" then
+            if is_layout then return 0, 0 end
+            return false
+        end
+        if not is_layout and (option_values.text_object or n_entries >= ENTRY_LIMIT) then return false end
+        if #text > 16384 then
+            -- 文字の途中（UTF-8 の続きのバイト）で切らないよう、文字の頭まで戻る。
+            local cut = 16384
+            while cut > 0 do
+                local b = string.byte(text, cut + 1)
+                if b == nil or b < 0x80 or b >= 0xC0 then break end
+                cut = cut - 1
+            end
+            text = string.sub(text, 1, cut)
+        end
+        -- 「時間 × 速さ」文字まで出す。速さが 0 か無ければ全部。
+        local limit = -1
+        local speed = type(args[2]) == "number" and args[2] or 0
+        if speed > 0 then
+            local at = type(args[3]) == "number" and args[3] or (tonumber(o.time) or 0)
+            limit = clamp(floor(at * speed + 0.000001), 0, 1000000)
+        end
+        local align = type(args[4]) == "number" and clamp(floor(args[4]), 0, 17) or -1
+        local packed = {text, font.size, font.deco, font.c1, font.c2, font.bold and 1 or 0, font.italic and 1 or 0,
+            font.spacing, font.line, font.name, limit, align}
+        local m = measure("text", table.unpack(packed, 1, 12))
+        if not m then
+            if is_layout then return 0, 0 end
+            return false
+        end
+        local w, h = floor(m[1]), floor(m[2])
+        if is_layout then
+            if align >= 0 then return w, h, m[3], m[4] end
+            return w, h
+        end
+        local id = replace_image()
+        o.w, o.h = w, h
+        if align >= 0 then o.cx, o.cy = m[3], m[4] else o.cx, o.cy = 0, 0 end
+        add_entry({op = "load", img = id, kind = "text", w = w, h = h, args = packed})
+        return true
+    end
+
     -- obj.load：種類を省いたときは最初の引数の形から推す。2a では描かず、記録だけ（大きさを測るのは 2e 以降）。
     function o.load(first, ...)
         local kind = type(first) == "string" and load_kinds[string.lower(first)] or nil
@@ -761,10 +830,10 @@ function run_script_control(id, values)
                 else kind = "text" end
             end
         end
-        -- 絵を作らず測るだけの種類。2a では測れないので 0 を返す。
-        if kind == "text.layout" then return 0, 0 end
+        -- 絵を作らず測るだけの種類。movie は 2j で作るので今は 0 を返す。
         if kind == "movie.frame" or kind == "movie.info" then return 0 end
         if kind == "movie" then return 0 end
+        if kind == "text" or kind == "text.layout" then return load_text(kind, args) end
         -- tmp の今の版（範囲を付けたらその部分。左上が原点の画素）。tmp がまだ無い・範囲が空なら false。
         local region
         if kind == "tempbuffer" then
@@ -901,7 +970,7 @@ function run_script_control(id, values)
     end
 
     -- まだ何もしない命令（段階2の後の小段・段階3以降で本物にする）。
-    for _, name in ipairs({"setfont", "pixeloption", "getpixel", "putpixel", "copypixel", "getpixeldata",
+    for _, name in ipairs({"pixeloption", "getpixel", "putpixel", "copypixel", "getpixeldata",
             "putpixeldata", "setanchor", "getaudio", "filter"}) do
         o[name] = noop
     end
