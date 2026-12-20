@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_alpha_absolute_age"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age"]
 
 static var _by_key := {}
 
@@ -452,10 +452,24 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 	for key: String in order:
 		var pieces := split_ref(key)
 		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
-		parts.append(_imported_first_resize(key, owner_skill.parts[pieces[1]]))
+		var fields := _imported_first_resize(key, owner_skill.parts[pieces[1]])
+		parts.append(_imported_ray_gradient(key, fields))
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
 		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
+
+
+static func _imported_ray_gradient(ref: String, fields: Dictionary) -> Dictionary:
+	# #2230: only the confirmed imported ice-gun line; other EX lines keep their look.
+	if ref not in ["hk_ice_gun#ice_gun_nt1", "hk_ice_gun__mute#ice_gun_nt1"] or fields.has("vt_ray_gradient"):
+		return fields
+	if not is_same(fields.get("vt_draw"), true) or not is_same(fields.get("force_ray"), true) or not is_same(fields.get("d360"), true):
+		return fields
+	if fields.get("func") != "missile" or fields.get("ray") != "129,99,169,249" or fields.get("speed") != 20:
+		return fields
+	var result := fields.duplicate()
+	result["vt_ray_gradient"] = true
+	return result
 
 
 static func _imported_first_resize(ref: String, fields: Dictionary) -> Dictionary:

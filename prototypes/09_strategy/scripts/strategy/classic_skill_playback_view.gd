@@ -289,7 +289,9 @@ func _draw_rays(canvas: CanvasItem, scale_px: float, offset: Vector2) -> void:
 			continue
 		var start := offset + Vector2(rays[r + 1], rays[r + 2]) * scale_px
 		var end := offset + Vector2(shots[i * 8 + 1], shots[i * 8 + 2]) * scale_px
-		canvas.draw_line(start, end, Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3])), 1.0)
+		var part := int(shots[i * Looks.SHOT_STRIDE])
+		var tint := Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3]))
+		Looks.draw_ray(canvas, start, end, tint, 1.0, false, _playback.style_of(part).get("vt_ray_gradient", false))
 
 
 # 消えた所の光（flash・flash_image）。
