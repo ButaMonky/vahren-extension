@@ -9422,15 +9422,15 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if _ctrl_bands or not _timeline.select_group_on_click:
 			_band_selection = {track.id: true}
 			_key_selection.clear()
-		# 同じ検査済みWAVの横移動では、時刻欄を二度組み直さない。
-		var reuse_wav: bool = not to_layer and track.kind == "audio" and _can_reuse_trim_inspector(row, track, true)
-		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_wav, not reuse_wav)
+		# 同じ再生準備済み音声の横移動では、時刻欄を二度組み直さない。
+		var reuse_audio: bool = not to_layer and track.kind == "audio" and _can_reuse_trim_inspector(row, track, true)
+		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_audio, not reuse_audio)
 		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
 		for field: String in ["start", "end", "key_start", "source_clock", "split_group", "motion_origin_id"]:
 			if replacement.has(field):
 				track[field] = replacement[field]
-		if reuse_wav:
+		if reuse_audio:
 			_sync_reused_trim_inspector_fields(track)
 			inspector_already_current = true
 		if to_layer:
@@ -9568,7 +9568,7 @@ func _check_clip_edge(track: Dictionary, edge: String, position: float) -> bool:
 
 
 # 同じ通常帯で設定欄の構造を変えない操作は、作成済みの時間欄だけを使う。
-func _can_reuse_trim_inspector(row: int, track: Dictionary, allow_wav := false) -> bool:
+func _can_reuse_trim_inspector(row: int, track: Dictionary, allow_ready_audio := false) -> bool:
 	if row != selected or not is_same(track, _trim_inspector_track) or _inspector.master == null \
 			or _wav_inspector_waiting or selected_key != -1 or not _key_selection.is_empty() \
 			or _property_details_dirty or _color_panel.is_visible_in_tree() or not _can_edit_target(track):
@@ -9580,11 +9580,16 @@ func _can_reuse_trim_inspector(row: int, track: Dictionary, allow_wav := false) 
 	var kind: String = track.kind
 	var plain_picture := kind == "portrait" and (track.has("figure") \
 		or String(track.get("source", "")).get_extension().to_lower() == "png")
-	var prepared_wav: bool = allow_wav and kind == "audio" and not track.has("clear_audio_buffer") \
-		and not track.get("audio_loop", false) and track.get("audio_group", "") != "voice" \
-		and _wav_drop_seed.get("verified_pcm_snapshot", false) \
-		and WavPrepared.resolved(String(track.get("source", ""))) == _wav_drop_seed.get("source", "")
-	if kind != "text" and not plain_picture and not prepared_wav:
+	var plain_audio: bool = allow_ready_audio and kind == "audio" and not track.has("clear_audio_buffer") \
+		and not track.get("audio_loop", false) and track.get("audio_group", "") != "voice"
+	var source := String(track.get("source", ""))
+	var prepared_wav: bool = plain_audio and _wav_drop_seed.get("verified_pcm_snapshot", false) \
+		and WavPrepared.resolved(source) == _wav_drop_seed.get("source", "")
+	# 再生資源の生成済み外部MP3だけ。音声の長さや設定欄の構造は変わらない。
+	var ready_mp3: bool = plain_audio and source.is_absolute_path() and source.get_extension().to_lower() == "mp3" \
+		and not ProjectSettings.localize_path(source).begins_with("res://") \
+		and _canvas._sounds.get(Rig.image_path(Canvas.SOURCE_BASE, source)) is AudioStreamMP3
+	if kind != "text" and not plain_picture and not prepared_wav and not ready_mp3:
 		return false
 	# 台詞は既存の設定欄再構築を保つ。音声・待ち・話者の判定は本文と同じ。
 	if kind == "text" and Cuts.Message.is_dialogue(track):
