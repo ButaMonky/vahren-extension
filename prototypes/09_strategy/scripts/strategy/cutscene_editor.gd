@@ -7935,6 +7935,14 @@ func _track_settings(track: Dictionary) -> void:
 				_fields.add_child(notice)
 	if track.kind == "audio" and not track.has("clear_audio_buffer"):
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
+		if Canvas.audio_loop_supported(track):
+			var repeat := CheckBox.new()
+			repeat.name = &"StoryAudioLoopToEnd"
+			repeat.text = "帯の終わりまで繰り返す"
+			repeat.tooltip_text = "指定した開始位置から音源の終わりまでを繰り返します。台詞やクリック待ちの動きは変えません。"
+			repeat.set_pressed_no_signal(track.get("audio_loop", false) is bool and track.get("audio_loop", false))
+			_fields.add_child(repeat)
+			repeat.toggled.connect(_set_audio_loop.bind(track))
 		_build_audio_source_end()
 		_audio_group_picker(track)
 		_label("PCM 8/16ビット WAV は帯に波形を表示します。ほかの対応形式は再生できます。")
@@ -11139,6 +11147,18 @@ func _composition_source_duration(track: Dictionary) -> float:
 	return 600.0
 
 
+# 選んだ音声帯だけを変更し、オフは従来どおり設定を持たない。
+func _set_audio_loop(enabled: bool, track: Dictionary) -> void:
+	if not is_same(_current(), track) or track.get("locked", false) or not Canvas.audio_loop_supported(track):
+		return
+	var before := _edit_view()
+	if enabled:
+		track.audio_loop = true
+	else:
+		track.erase("audio_loop")
+	_changed("帯の終わりまでの繰り返しを変更", before)
+
+
 # 選んだ音声帯から、曲線やテキストを保ったまま素材が尽きる時刻を見る。
 func _build_audio_source_end() -> void:
 	_audio_source_end_info = _label("")
@@ -11180,6 +11200,18 @@ func _refresh_audio_source_end() -> void:
 		_audio_source_end_info.text = "音源の長さを取得できません。"
 		return
 	var start := float(track.start)
+	if Canvas.audio_loop_supported(track) and track.get("audio_loop", false) is bool and track.get("audio_loop", false):
+		var cycle_start := Canvas.audio_loop_start(track)
+		if cycle_start >= length:
+			_audio_source_end_info.text = "開始位置が音源の最後以降なので、繰り返せる音がありません。"
+			return
+		var cycle := length - cycle_start
+		var first_end := start + cycle - fposmod(Cuts._media_time(track, start) - cycle_start, cycle)
+		_audio_source_end_info.text = "素材 %.3f〜%.3f 秒を帯の終わりまで繰り返します。" % [cycle_start, length]
+		if first_end <= float(track.end):
+			_audio_source_end_at = first_end
+			_audio_source_end_jump.disabled = false
+		return
 	var at := start + length - Cuts._media_time(track, start)
 	if at <= start or at > float(track.end) + MARKER_TIME_EPSILON:
 		_audio_source_end_info.text = "音源の終わりは帯の範囲外です。"
