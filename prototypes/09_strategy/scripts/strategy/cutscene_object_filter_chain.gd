@@ -394,7 +394,7 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 				shaped.material.set_shader_parameter("after_scene", current)
 			if title in PIECE_TITLES or title in COPY_TITLES:
 				# 図形・破片・物の写しは、シェーダーで描いた絵の上に重ねて描く。
-				var drawer: Control = Pieces.new()
+				var drawer: Control = ScriptRender.Drawer.new() if title == SCRIPT_COPIES else Pieces.new()
 				drawer.size = Vector2(_source.size)
 				drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				shaped.viewport.add_child(drawer)
@@ -753,7 +753,7 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 		if item.filter_name == "メッシュ変形":
 			return {"pieces": _mesh(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == SCRIPT_COPIES:
-			return {"pieces": ScriptRender.pieces(item, basis, Vector2(_source.size))}
+			return {"pieces": ScriptRender.pieces(item, basis, Vector2(_source.size), _rect_now)}
 		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
 	var parameters := _space(basis)
 	match String(item.filter_name):
