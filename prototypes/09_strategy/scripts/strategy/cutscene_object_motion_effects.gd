@@ -39,6 +39,12 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	var seed := hash(str(track.get("split_group", track.get("id", ""))))
 	var replaced := []
 	var nested := not bands.is_empty()
+	# スクリプト制御に渡す帯の情報（帯の開始秒・段の番号（1 から）・付いている効果の並び）。
+	var context := {"filters": items}
+	if track.get("start") is float or track.get("start") is int:
+		context.start = float(track.start)
+	if track.get("layer") is float or track.get("layer") is int:
+		context.layer = int(track.layer) + 1
 	# 効果で動かす前の位置。AviUtl2 の obj.ox・obj.oy（効果でずらした量）はここからの差。
 	var origin := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
 	# オブジェクト分割の後の個別オブジェクトの効果は、分けた破片ひとつずつの位置に掛ける（描くときに使う）。
@@ -62,7 +68,7 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 				_arrange(item, pose, origin)
 			continue
 		var extra := _one(kind, item, pose, float(at) if at is float or at is int else age,
-			float(span) if span is float or span is int else length, int(item.get("seed", seed)))
+			float(span) if span is float or span is int else length, int(item.get("seed", seed)), context)
 		replaced.append_array(extra)
 		nested = nested or not extra.is_empty()
 	# 立方体・球体(カメラ制御)は、物の X軸・Y軸回転を立体の向きとして使い、平らな物としては回さない。
@@ -107,11 +113,11 @@ static func _enabled(item: Variant) -> bool:
 
 
 # 一つの効果をかける。中で掛ける別のフィルタ（効果の帯と同じ形）を返す。
-static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, length: float, seed: int) -> Array:
+static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, length: float, seed: int, context: Dictionary = {}) -> Array:
 	var frame := floori(age * FPS + 1e-6)
 	match String(item.filter_name):
 		"スクリプト制御":
-			return ScriptControl.apply(item, pose, age, length, seed)
+			return ScriptControl.apply(item, pose, age, length, seed, context)
 		"振動":
 			var move := quake(Vector3(number(item, "effect_68_01"), number(item, "effect_68_02"), number(item, "effect_68_03")),
 				number(item, "effect_68_04"), frame, bool(option(item, "ランダムに強さを変える")), bool(option(item, "複雑に振動")), seed)
