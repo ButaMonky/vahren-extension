@@ -20,7 +20,7 @@ func _check(ok: bool, description: String) -> void:
 
 
 func _section(node: Node) -> VBoxContainer:
-	if node is VBoxContainer and node.get_child_count() >= 5:
+	if node is VBoxContainer and node.get_child_count() >= 4:
 		var add := node.get_child(node.get_child_count() - 1) as Button
 		if add != null and add.text == "＋ 勝ち条件を足す":
 			return node
@@ -95,5 +95,20 @@ func _run() -> void:
 	_check(items.size() == 4 and items[3].mark == "new-raider", "撃破条件の削除は選んだ行だけを外す")
 	panel.get_child(2).get_child(3).pressed.emit()
 	_check(items.size() == 3 and items.map(func(x): return x.kind) == ["destroy", "take", "defeat"], "撃破以外の条件も明示的に削除できる")
+	# 実ファイルで有効な長い名称でも、欄の幅と削除操作を押し出さない。
+	var long_target := "北の水門区域".repeat(20)
+	items[0].object = long_target
+	_check(Objectives.valid_entry(items[0]), "長い名称も戦闘条件として有効")
+	editor.map_pressed(base_id, Vector2.ZERO)
+	await process_frame
+	panel = _section(editor._inspector)
+	if panel != null:
+		var target_label := panel.get_child(0).get_child(1) as Label
+		_check(target_label != null and target_label.get_combined_minimum_size().x <= 256.0
+			and target_label.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
+			and target_label.tooltip_text == "物：" + long_target, "長い名称だけ横幅を制限し全文をツールチップへ")
+		var short_label := panel.get_child(1).get_child(1) as Label
+		_check(short_label != null and short_label.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING
+			and short_label.text == "地点：shrine", "短い名称は省略しない")
 	print("ISSUE-1436 existing objectives checks=%s failures=%s" % [checks, failures])
 	quit(int(failures > 0))

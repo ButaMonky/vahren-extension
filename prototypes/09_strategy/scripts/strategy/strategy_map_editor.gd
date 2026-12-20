@@ -1053,10 +1053,16 @@ func _fill_battle_objectives(section: VBoxContainer, base: Dictionary) -> void:
 			_fill_battle_objectives(section, base))
 		# 作成欄があるのは「倒す」だけ。他の種類に目印を書き込むと条件が無効になる。
 		if entry.get("kind") in ["destroy", "take", "hold"]:
-			for value: String in _readonly_battle_objective_labels(entry):
+			var labels := _readonly_battle_objective_labels(entry)
+			for column: int in labels.size():
 				var label := Label.new()
-				label.text = value
+				label.text = labels[column]
 				row.add_child(label)
+				# 対象名だけが欄全体を押し広げないよう、長いときは全文をツールチップへ。
+				if column == 1 and label.get_combined_minimum_size().x > 256.0:
+					label.custom_minimum_size.x = 256.0
+					label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+					label.tooltip_text = label.text
 			row.add_child(remove)
 			continue
 		var kind := OptionButton.new()
