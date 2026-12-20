@@ -1107,10 +1107,18 @@ class Timeline extends Control:
 
 
 	func _get_cursor_shape(point: Vector2) -> int:
+		if marker_drag >= 0:
+			return CURSOR_DRAG
 		if _labels_resize or (workbench != null and not workbench.shot.is_empty() and _labels_grip(point)):
 			return CURSOR_HSIZE
 		if workbench != null and workbench._display == 0 and (_points._index >= 0 or _points.hit_track(self, point) >= 0):
 			return CURSOR_HSIZE
+		if workbench != null and not workbench.shot.is_empty() and point.x >= LABELS:
+			var head_y := point.y - _scroll_y()
+			if head_y >= MARKER_TOP and head_y < MARKER_BOTTOM:
+				var index := _marker_at(point.x)
+				if index >= 0 and not workbench._markers()[index].get("locked", false):
+					return CURSOR_MOVE
 		var hit := _band_action if not _band_id.is_empty() else _band_hit(point)
 		if hit == BandHit.BODY:
 			return CURSOR_MOVE
