@@ -565,7 +565,7 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 
 
 # 原作式の技：今は発動条件の Lua だけを共通の欄として受ける。命中時の Lua などは弾が動く段階（#1493）で開く。
-const CLASSIC_KEYS := ["name", "kind", "help", "entry", "parts", "cast_lua"]
+const CLASSIC_KEYS := ["name", "kind", "help", "entry", "parts", "cast_lua", "sortkey"]
 
 
 static func _valid_classic(value: Dictionary) -> bool:
@@ -574,6 +574,11 @@ static func _valid_classic(value: Dictionary) -> bool:
 			return false
 	if value.has("help") and not value.help is String:
 		return false
+	# 伝達・並べ替えに使う技本体の数値（#2323）。未知欄と不正な数値は従来どおり拒否する。
+	if value.has("sortkey"):
+		var sortkey: Variant = value["sortkey"]
+		if not (sortkey is int or sortkey is float) or not is_finite(float(sortkey)):
+			return false
 	var condition: Variant = value.get("cast_lua", "")
 	if not condition is String or (value.has("cast_lua")
 			and (condition.strip_edges().is_empty() or condition.to_utf8_buffer().size() > CastLua.SOURCE_LIMIT)):

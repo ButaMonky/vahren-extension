@@ -765,7 +765,7 @@ func _rebuild() -> void:
 					warn.name = "EventChoiceEmpty%d" % (i + 1)
 					warn.add_theme_color_override("font_color", Color("#f0b54a"))
 				_text("Luaで使う値", option.value, func(t: String): option.value = t)
-				var destination := _link(option, "選んだ先", "next")
+				var destination := _link(option, "選んだ先", "next", true)
 				destination.name = "EventChoiceDestination%d" % (i + 1)
 				if n.options.size() > 1:
 					_choice_move_buttons(n, i)
@@ -1407,10 +1407,35 @@ func _node_options() -> Dictionary:
 	return options
 
 
-func _link(node: Dictionary, title: String, key: String) -> OptionButton:
-	return _picker(title, _node_options(), node.get(key, ""), func(id: String):
+func _link(node: Dictionary, title: String, key: String, distinguish_same_names := false) -> OptionButton:
+	var options := _node_options()
+	var full_labels := {}
+	if distinguish_same_names:
+		# 選択肢の行き先だけ、同名の候補を狭い欄でも先頭のIDで見分けられるようにする。
+		var counts := {}
+		for label: String in options.values():
+			counts[label] = int(counts.get(label, 0)) + 1
+		var ids := options.keys()
+		for index in ids.size():
+			var id: String = ids[index]
+			var label: String = options[id]
+			if int(counts[label]) <= 1:
+				continue
+			var display_id := id
+			if id.length() > 32:
+				# 長いIDは候補番号を付けて省略し、先頭と末尾が同じでも区別できるようにする。
+				display_id = "%d:%s…%s" % [index + 1, id.left(12), id.right(10)]
+				full_labels[index] = "[%s] %s" % [id, label]
+			options[id] = "[%s] %s" % [display_id, label]
+	var picker := _picker(title, options, node.get(key, ""), func(id: String):
 		node[key] = id
 		_fill_node_list())
+	if not full_labels.is_empty():
+		for index: int in full_labels:
+			picker.get_popup().set_item_tooltip(index, full_labels[index])
+		picker.tooltip_text = full_labels.get(picker.selected, "")
+		picker.item_selected.connect(func(index: int): picker.tooltip_text = full_labels.get(index, ""))
+	return picker
 
 
 # 地図で変えた拠点名や設定を、同じ場面を開いたまま読み直す。

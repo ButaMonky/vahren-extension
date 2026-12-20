@@ -67,9 +67,10 @@ func _check_ring(board: Board) -> void:
 	var points := guide.handle_points("circle")
 	var pivot: Vector2 = points.center
 	var pixel := 1.0 / guide._pixel_scale()
-	for distance in [0, 7, 8, 9]:
+	# AviUtl2 2.1.21a の画面では図形も中心に半径16の中空円が出るので、輪のつかみ幅も16px。
+	for distance in [0, 15, 16, 17]:
 		var at: Vector2 = pivot + Vector2.UP * distance * pixel
-		var on_ring: bool = guide.show_rotation and distance <= 8
+		var on_ring: bool = guide.show_rotation and distance <= 16
 		_check((guide._anchor_at(at).get("part") == "rotate") == on_ring,
 			"回転アンカー表示%s、中心から上に%dpx" % [guide.show_rotation, distance])
 	if not guide.show_rotation:
