@@ -71,6 +71,7 @@ struct ClassicPart {
 	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
 	bool vt_chain = false;  // #2231 通常弾の後続を原作の優先順で選ぶ。既存作品の全件発生は維持。
+	bool vt_direct_owner_foot_anchor = false;
 	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
 	bool send_target = false, joint_skill = false, origin = false;
 	bool vt_d360_hitbox = false; // 原作移植の縦長弾だけ判定を回す。
@@ -341,7 +342,7 @@ private:
 	void step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
-	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
+	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world, bool owner_foot = false);
 	bool follow_lead(const ClassicPart &part, ClassicShot &shot);
 	void step_wave(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world);
 	void resolve_cancel(const ClassicBook &book, ClassicWorld &world, ClassicShot &shot,

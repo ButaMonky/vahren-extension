@@ -190,7 +190,10 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 }
 
 int BattleNative::add_classic_part(const Dictionary &d) {
-	return battle.add_classic_part(classic_part_from(d));
+	vx::ClassicPart p = classic_part_from(d);
+	const Variant marker = d.get("vt_direct_owner_foot_anchor", false);
+	p.vt_direct_owner_foot_anchor = marker.get_type() == Variant::BOOL && bool(marker);
+	return battle.add_classic_part(std::move(p));
 }
 
 // Lua の shot{...} で作った部品の組（#1496）。parts は add_classic_part と同じ形の辞書、
