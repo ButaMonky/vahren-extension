@@ -117,6 +117,11 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 			p.add_attr.push_back(i < attrs.size() ? attrs[i] : -1);
 		}
 		p.add_pick = whole("add_pick", 0, 0, 1);
+		const Variant single = d.get("vt_status_single_pick", false);
+		const bool damages = p.func == vx::CLASSIC_NONE || p.func == vx::CLASSIC_SWORD || p.func == vx::CLASSIC_MISSILE;
+		// Keep legacy wire values 0/1 and their bounds; only the separate marker opts in.
+		if (single.get_type() == Variant::BOOL && bool(single) && damages && p.add_pick == 0
+			&& kinds.size() == 1 && p.add_kind.size() == 1) p.add_pick = 2;
 		p.add_per = whole("add_per", 100, 0, 100);
 	}
 	// 段階4：動きの型と変化（#1495）
