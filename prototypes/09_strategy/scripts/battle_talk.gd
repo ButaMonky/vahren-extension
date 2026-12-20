@@ -40,6 +40,7 @@ const DEFAULTS := {
 	"draws": 2,                   # 覚えている声を避けて選び直す回数
 	"gap_min": 1,                 # 話した後に話さない回数の下限（b_sound_itv_min）
 	"gap_max": 10,                # 上限（b_sound_itv_max。この数の 1 つ前まで）
+	"original_silent_no_gap": false, # 原作由来の発言で無音台詞を音声の間隔に含めない。
 	"opening": true,              # 戦闘の始まりの台詞
 }
 const GAP := "#gap"               # 履歴の中の「間隔の印」
@@ -269,8 +270,11 @@ func _pick(sim, unit: int, mood: String) -> String:
 				heard[key] = mini(int(heard[key]), int(options.no_repeat))
 		if not voice_of(text).is_empty():
 			heard[voice_of(text)] = int(options.voice_ttl)
-		var gap_max := maxi(int(options.gap_min) + 1, int(options.gap_max))
-		heard[GAP] = _rng.randi_range(int(options.gap_min), gap_max - 1)
+		# 明示された作品では、無声台詞の表示は次の音声を止めない。
+		var original: Variant = options.original_silent_no_gap
+		if not (original is bool and original and voice_of(text).is_empty()):
+			var gap_max := maxi(int(options.gap_min) + 1, int(options.gap_max))
+			heard[GAP] = _rng.randi_range(int(options.gap_min), gap_max - 1)
 	for key in heard.keys():
 		heard[key] = int(heard[key]) - 1
 		if int(heard[key]) <= 0:
