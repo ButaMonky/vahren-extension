@@ -25,25 +25,49 @@ var _history_timer: Timer
 class FileRows extends ItemList:
 	var prefix := ""
 	var _last_key := 0
+	var _space_continuation := false
 
 
 	# 複数選択の一覧でも、入力した名前の行をそのままドラッグできるようにする。
 	func _gui_input(event: InputEvent) -> void:
+		# マウスで選び直した後は、連続入力の接頭辞が残っていてもSpaceを奪わない。
+		if event is InputEventMouseButton and event.pressed:
+			_space_continuation = false
+			return
 		if not event is InputEventKey or not event.pressed or event.is_command_or_control_pressed() or event.alt_pressed:
 			return
-		if event.unicode <= 32 or event.unicode == 127:
+		if event.unicode < 32 or event.unicode == 127:
+			_space_continuation = false
+			return
+		var now := Time.get_ticks_msec()
+		var continuing := now - _last_key < 1000
+		var space: bool = event.unicode == 32
+		# 入力途中で該当する名前があるときだけ、Spaceを選択切替でなく文字として扱う。
+		if space:
+			var selected_rows := get_selected_items()
+			var current: int = selected_rows[0] if selected_rows.size() == 1 else -1
+			if not _space_continuation or not continuing or prefix.is_empty() \
+					or event.shift_pressed or event.ctrl_pressed or event.meta_pressed \
+					or current < 0 or not is_selected(current) or not get_item_text(current).to_lower().begins_with(prefix):
+				return
+		var letter := String.chr(event.unicode).to_lower()
+		var next_prefix := prefix + letter if continuing else letter
+		var match_index := -1
+		for i in item_count:
+			if get_item_text(i).to_lower().begins_with(next_prefix):
+				match_index = i
+				break
+		if space and match_index < 0:
+			_space_continuation = false
 			return
 		accept_event()
-		var now := Time.get_ticks_msec()
-		var letter := String.chr(event.unicode).to_lower()
-		prefix = prefix + letter if now - _last_key < 1000 else letter
+		_space_continuation = true
+		prefix = next_prefix
 		_last_key = now
-		for i in item_count:
-			if get_item_text(i).to_lower().begins_with(prefix):
-				deselect_all()
-				select(i)
-				ensure_current_is_visible()
-				return
+		if match_index >= 0:
+			deselect_all()
+			select(match_index)
+			ensure_current_is_visible()
 
 
 	# 選択中のファイルだけを順番に渡す。
