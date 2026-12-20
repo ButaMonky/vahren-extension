@@ -765,7 +765,7 @@ func _rebuild() -> void:
 					warn.name = "EventChoiceEmpty%d" % (i + 1)
 					warn.add_theme_color_override("font_color", Color("#f0b54a"))
 				_text("Luaで使う値", option.value, func(t: String): option.value = t)
-				var destination := _link(option, "選んだ先", "next")
+				var destination := _link(option, "選んだ先", "next", true)
 				destination.name = "EventChoiceDestination%d" % (i + 1)
 				if n.options.size() > 1:
 					_choice_move_buttons(n, i)
@@ -1407,8 +1407,18 @@ func _node_options() -> Dictionary:
 	return options
 
 
-func _link(node: Dictionary, title: String, key: String) -> OptionButton:
-	return _picker(title, _node_options(), node.get(key, ""), func(id: String):
+func _link(node: Dictionary, title: String, key: String, distinguish_same_names := false) -> OptionButton:
+	var options := _node_options()
+	if distinguish_same_names:
+		# 選択肢の行き先だけ、同名の候補を狭い欄でも先頭のIDで見分けられるようにする。
+		var counts := {}
+		for label: String in options.values():
+			counts[label] = int(counts.get(label, 0)) + 1
+		for id: String in options:
+			var label: String = options[id]
+			if int(counts[label]) > 1:
+				options[id] = "[%s] %s" % [id, label]
+	return _picker(title, options, node.get(key, ""), func(id: String):
 		node[key] = id
 		_fill_node_list())
 
