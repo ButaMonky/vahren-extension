@@ -188,6 +188,7 @@ static func _collapse_mode(part: Dictionary, axis: String, alias: String) -> int
 static func style(part: Dictionary) -> Dictionary:
 	var out := {
 		"stretch_from_owner": _stretch_from_owner(part),
+		"vt_ray_gradient": is_same(part.get("vt_ray_gradient"), true),
 		"collapse_width": _collapse_mode(part, "w", "x"),
 		"collapse_height": _collapse_mode(part, "h", "y"),
 		"ring_radius": owner_ring_radius(part),
@@ -402,6 +403,29 @@ static func fall_heading(drop_degree: float) -> Vector2:
 static func _edge_alpha(alpha: int, rate: float) -> float:
 	var percent := roundi(rate * 100.0)
 	return (int((alpha * percent + 50) / 100) & 255) / 255.0
+
+
+# #2230: DAT-compatible rays fade in from the origin. Native EX rays keep draw_line.
+static func ray_strip(start: Vector2, end: Vector2, tint: Color, width: float) -> Dictionary:
+	var delta := end - start
+	if delta.length_squared() <= 0.000001:
+		return {}
+	var edge := delta.orthogonal().normalized() * (width * 0.5)
+	var root := Color(tint, 0.0)
+	return {
+		"points": PackedVector2Array([start + edge, start - edge, end - edge, end + edge]),
+		"colors": PackedColorArray([root, root, tint, tint]),
+	}
+
+
+static func draw_ray(canvas: CanvasItem, start: Vector2, end: Vector2, tint: Color, width: float,
+		antialiased: bool, vt_gradient: bool) -> void:
+	if vt_gradient:
+		var strip := ray_strip(start, end, tint, width)
+		if not strip.is_empty():
+			canvas.draw_polygon(strip.points, strip.colors)
+	else:
+		canvas.draw_line(start, end, tint, width, antialiased)
 
 
 # 0x54D829。回転前の左上、右上、右下、左下の順。弾の現在の不透明度に掛け、8ビットに丸める。
