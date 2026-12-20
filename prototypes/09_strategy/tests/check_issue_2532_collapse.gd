@@ -1,7 +1,6 @@
 extends SceneTree
 ## #2532 regression: no source assets and no renderer required.
 const View := preload("res://scripts/battle_view.gd")
-const Looks := preload("res://scripts/classic_shot_looks.gd")
 
 class NativeStub extends RefCounted:
 	var shots := PackedFloat32Array()
@@ -18,6 +17,7 @@ class SimStub extends RefCounted:
 	var classic_hit_flashes: Array = []
 	var support_icons: Array = []
 	var native := NativeStub.new()
+	var classic_part_looks: Array = []
 	func rate() -> int: return 60
 
 class Board extends RefCounted:
@@ -58,16 +58,15 @@ func _run() -> void:
 	layer.view = board
 	layer._ready()
 	var reverses := {"w": 0, "h": 0, "resize_w": 15, "resize_h": 15, "resize_reverse": 4}
-	layer._styles[0] = Looks.style(reverses)
-	layer._styles[1] = Looks.style({})
-	layer._styles[2] = Looks.style({}).merged({"ground_layer": true}, true)
-	layer._styles[3] = Looks.style(reverses)
-	layer._styles[4] = Looks.style({"w": 12, "h": 192, "resize_h": -72})
-	layer._styles[5] = Looks.style({"image": "@@", "w": 12, "h": 192, "resize_h": -72})
-	check("authored shrink may collapse", layer._styles[4].get("collapse_height"), 1)
-	check("caster-size fallback is not a shrink", layer._styles[5].get("collapse_height"), 0)
-	check("ordinary missing dimensions retain fallback", layer._styles[1].get("collapse_height"), 0)
-	check("reversible zero requires a prior positive sample", layer._styles[0].get("collapse_height"), 2)
+	# 描画キャッシュではなく戦闘側の部品データを与え、初期化や切替後も正規経路で読む。
+	var fields: Array = [reverses, {}, {"ground": true}, reverses,
+		{"w": 12, "h": 192, "resize_h": -72},
+		{"image": "@@", "w": 12, "h": 192, "resize_h": -72}]
+	board.sim.classic_part_looks = fields
+	check("authored shrink may collapse", layer.style_of(4).get("collapse_height"), 1)
+	check("caster-size fallback is not a shrink", layer.style_of(5).get("collapse_height"), 0)
+	check("ordinary missing dimensions retain fallback", layer.style_of(1).get("collapse_height"), 0)
+	check("reversible zero requires a prior positive sample", layer.style_of(0).get("collapse_height"), 2)
 	# Guards let us finish with an explicit failure on the unpatched version.
 	if layer.get("_collapse_history") == null:
 		check("missing collapse tracking", false, true)
@@ -98,6 +97,7 @@ func _run() -> void:
 	check("same ID in new map retains fallback", layer._collapsed_rows, {})
 	check("same ID in new map has no positive history", layer._collapse_history, {})
 	step(7, [positive])
+	check("new map reads authored resize fields", layer._collapse_history, {7: Vector3i(0, 0, 3)})
 	step(8, [[7, 3, 0, 0, 0, 255]])
 	check("same ID, different source part", layer._collapsed_rows, {})
 	step(9, [positive])
@@ -112,8 +112,12 @@ func _run() -> void:
 	check("rewind clears history", layer._collapsed_rows, {})
 	step(2, [positive])
 	board.sim = SimStub.new()
+	board.sim.classic_part_looks = fields
 	step(3, [zero])
 	check("new simulation clears history", layer._collapsed_rows, {})
+	step(4, [positive])
+	step(5, [zero])
+	check("new simulation still honors its own resize fields", layer._collapsed_rows, {0: true})
 	layer.free()
 	print("#2532 collapse regression failures: ", failures)
 	quit(failures)
