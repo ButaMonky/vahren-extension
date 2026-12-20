@@ -270,7 +270,7 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 				var timeline: Array = _playback.anime_activity
 				if frame < timeline.size() and i < timeline[frame].size():
 					activity = int(timeline[frame][i])
-			var region := Looks.frame_rect(look, tex.get_size(), age, activity)
+			var region := Looks.frame_rect(look, tex.get_size(), age, activity, z if has_look else -1.0)
 			Looks.draw_image(canvas, tex, region, center, half * 2.0, Looks.angle(look, dir.normalized(), age),
 				Color(look.color, alpha), look)
 		else:

@@ -193,6 +193,7 @@ static func style(part: Dictionary) -> Dictionary:
 		"collapse_height": _collapse_mode(part, "h", "y"),
 		"authored_zero_size": is_same(part.get("vt_authored_zero_size"), true) and not _caster_image(part.get("image")),
 		"native_anime_clock": is_same(part.get("vt_native_anime_clock"), true),
+		"drop_ground_anime_phase": _drop_ground_anime_phase(part),
 		"ring_radius": owner_ring_radius(part),
 		"image": "" if _caster_image(part.get("image")) else _path(part.get("image")),
 		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
@@ -351,10 +352,23 @@ static func original_frames(seconds: float) -> int:
 
 
 # コマ送りの何枚目か（anime 枚を anime_interval コマずつ。最後まで行ったら最初に戻る）。
-static func anime_frame(look: Dictionary, age_seconds: float, activity := -1) -> int:
+# Exact positive-drop profile: 10 descending updates, then grounded animation.
+# Opt in separately from the generic native animation clock.
+static func _drop_ground_anime_phase(part: Dictionary) -> bool:
+	return is_same(part.get("vt_drop_ground_anime_phase"), true) and is_same(part.get("vt_native_anime_clock"), true) \
+		and part.get("movetype") == "drop" and _number(part.get("speed")) and float(part.speed) == 10.0 \
+		and _number(part.get("height")) and float(part.height) == 100.0 and _int(part.get("anime"), 1) == 10 \
+		and _int(part.get("anime_interval"), 0) in [0, 4]
+
+
+static func anime_frame(look: Dictionary, age_seconds: float, activity := -1, z := -1.0) -> int:
 	var count: int = look.anime
 	if count <= 1:
 		return 0
+	if activity >= 0 and z >= 0.0 and look.get("drop_ground_anime_phase", false):
+		if z > 0.0 or activity <= 10:
+			return 0
+		return 1 + floori(float(activity - 11) / 4.0) % 9
 	var frames := activity if activity >= 0 and look.get("native_anime_clock", false) else original_frames(age_seconds)
 	return (frames / int(look.anime_interval)) % count
 
@@ -364,10 +378,10 @@ static func hide_zero_size_body(look: Dictionary, size: Vector2) -> bool:
 
 
 # 絵の中の、そのコマの四角（絵を横に anime 枚に分けた1枚、仮）。
-static func frame_rect(look: Dictionary, tex_size: Vector2, age_seconds: float, activity := -1) -> Rect2:
+static func frame_rect(look: Dictionary, tex_size: Vector2, age_seconds: float, activity := -1, z := -1.0) -> Rect2:
 	var count: int = look.anime
 	var width := tex_size.x / float(count)
-	return Rect2(width * anime_frame(look, age_seconds, activity), 0.0, width, tex_size.y)
+	return Rect2(width * anime_frame(look, age_seconds, activity, z), 0.0, width, tex_size.y)
 
 
 # 絵を回す角度（ラジアン）。face なら飛ぶ向き（画面の向き screen_heading）、spin なら経過で回す。
