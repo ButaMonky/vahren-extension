@@ -9747,10 +9747,25 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 				if picker != null and picker.is_inside_tree() and not picker.get_popup().visible \
 						and picker.selected == -1 and picker.item_count == (track.keys.x as Array).size():
 					key_picker = picker
+			var restored_before_trim := false
+			if edge == "end" and row != selected and is_equal_approx(float(track.start), guide[0]) \
+					and _settings_open and not _ctrl_bands \
+					and _band_selection.size() <= 1 and selected_key == -1 and _key_selection.is_empty() \
+					and not _wav_inspector_waiting and not _property_details_dirty and not _color_panel.is_visible_in_tree() \
+					and track.kind == "text" and not Cuts.Message.is_dialogue(track) and _can_edit_target(track) \
+					and BandGroups.group_of(track).is_empty() and track.get("keys", {}).is_empty() \
+					and track.get("attached_effects", []).is_empty() and not track.has("source_clock") \
+					and not track.has("source_in") and not track.has("midpoints") and not track.has("video") \
+					and not track.has("key_start") and not track.has("key_duration") and not track.has("time_curves") \
+					and not _clip_participant(track) and _inspector_cache.ready_for(self, track):
+				# Restore the same prepared form while its track and layout still match the cache.
+				_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false)
+				restored_before_trim = true
 			var reuse_inspector := _can_reuse_trim_inspector(row, track, edge == "end", keyed_growth or key_picker != null)
 
 			_apply_single_edge(track, edge == "start", guide)
-			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false, not reuse_inspector)
+			if not restored_before_trim or not reuse_inspector:
+				_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false, not reuse_inspector)
 			if reuse_inspector:
 				_sync_reused_trim_inspector_fields(track)
 				if key_picker != null:
