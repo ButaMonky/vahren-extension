@@ -7,10 +7,17 @@ const DEFEND := Rect2i(20, 11, 7, 7)
 
 func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("area_rename_probe="):
+			await _area_rename_battle(arg.trim_prefix("area_rename_probe="))
+			return
 		if arg.begins_with("editor_preview="):
 			await check_battle()
 			return
 	await launch()
+	if "--rename-trigger" in OS.get_cmdline_user_args():
+		await check_area_rename_trigger()
+		await finish("区域名変更と通常戦闘の開始条件")
+		return
 	ed.set_mode("region")
 	ed.split_view.set_enabled(true)
 	ed.split_view.set_linked(true)
@@ -230,3 +237,97 @@ func check_battle() -> void:
 	battle.queue_free()
 	await process_frame
 	quit(int(counts != [4, 4]))
+
+func check_area_rename_trigger() -> void:
+	var fixture: Dictionary = ed.BattleMap.blank_dict(24, 18)
+	var lua := "return units_in_area(0) >= 1 -- entry must remain literal source text"
+	fixture.areas = {"entry": [[4, 4], [10, 9]], "entry_copy": [[12, 4], [14, 5]], "unrelated": [[16, 4], [18, 5]]}
+	fixture.gimmicks = ["entry_fx", "negative_fx"]
+	fixture.gimmick_scripts = {
+		"entry_fx": {"name": "Entry", "start": {"type": "time", "t": 0.1},
+			"trigger": {"area": "entry", "lua": lua},
+			"tracks": [{"type": "rain", "keys": [[0.0, 0.8], [3.0, 0.8]]}]},
+		"negative_fx": {"name": "entry text", "start": {"type": "time", "t": 0.1},
+			"trigger": {"area": "entry_copy", "lua": lua},
+			"tracks": []}}
+	ed._open_dict(fixture)
+	ed.set_mode("region", ed._tool_numbers.tool_area)
+	await settle()
+	var tool = ed.tools[ed._tool_numbers.tool_area]
+	var original: Dictionary = ed.gimmick_docs[1].data.duplicate(true)
+	var original_map: Dictionary = ed.map.areas.duplicate()
+	var undo_depth: int = ed.history.undo_count()
+	var before := temp_dir.path_join("area-rename-before.json")
+	var after := temp_dir.path_join("area-rename-after.json")
+	check("scratch control game export", ed._export_map(before))
+	var row: Button = tool._list.get_child(0).get_child(0)
+	row.pressed.emit()
+	await settle()
+	check("existing area name field is visible and selected", tool._name_edit.is_visible_in_tree() and tool._name_edit.text == "entry")
+	await _rename_trigger_input(tool, "unrelated")
+	check("duplicate name rejected without changing map, scripts or history", ed.map.areas == original_map
+		and ed.gimmick_docs[0].data.trigger.area == "entry" and ed.gimmick_docs[1].data == original
+		and ed.history.undo_count() == undo_depth)
+	await _rename_trigger_input(tool, "renamed")
+	check("ordinary rename changes only selected key and preserves rectangle",
+		not ed.map.areas.has("entry") and ed.map.areas.get("renamed") == original_map.entry
+		and ed.map.areas.get("unrelated") == original_map.unrelated and ed.map.areas.get("entry_copy") == original_map.entry_copy)
+	check("only exact structured area reference changes; Lua and unrelated script do not",
+		ed.gimmick_docs[0].data.trigger.area == "renamed" and ed.gimmick_docs[0].data.trigger.lua == lua
+		and ed.gimmick_docs[1].data == original and ed.history.undo_count() == undo_depth + 1)
+	ed.undo()
+	check("one Undo restores original name and reference", ed.map.areas == original_map
+		and ed.gimmick_docs[0].data.trigger.area == "entry" and ed.gimmick_docs[1].data == original)
+	ed.redo()
+	check("one Redo restores new name and reference", not ed.map.areas.has("entry")
+		and ed.map.areas.has("renamed") and ed.gimmick_docs[0].data.trigger.area == "renamed")
+	check("renamed scratch game export", ed._export_map(after))
+	var raw: Dictionary = ed.DataLoader.load_json(after)
+	check("ordinary export keeps explicit references and unmodified Lua", raw.gimmick_scripts.entry_fx.trigger.area == "renamed"
+		and raw.gimmick_scripts.entry_fx.trigger.lua == lua and raw.gimmick_scripts.negative_fx == original)
+	check("source map data did not receive the new name or reference", fixture.areas.has("entry")
+		and not fixture.areas.has("renamed") and fixture.gimmick_scripts.entry_fx.trigger.area == "entry")
+	ed._open_dict(fixture.duplicate(true))
+	await settle()
+	check("a separate map with the same script ID loads its original area unchanged", ed.map.areas.has("entry")
+		and not ed.map.areas.has("renamed") and ed.gimmick_docs[0].data.trigger.area == "entry")
+	# Run the normal scene in a fresh process, not another author preview from this editor.
+	for map_path in [before, after]:
+		var out: Array = []
+		var status := OS.execute(OS.get_executable_path(), PackedStringArray([
+			"--headless", "--path", ProjectSettings.globalize_path("res://"),
+			"--script", "res://tests/editor_region_workflow.gd", "--", "area_rename_probe="+map_path]), out, true)
+		print("".join(out))
+		check("normal game activates only the original area condition " + String(map_path).get_file(),
+			status == 0 and "".join(out).contains("AREA_RENAME_ACTIVATED Entry"))
+
+
+func _rename_trigger_input(tool, text: String) -> void:
+	var field: LineEdit = tool._name_edit
+	await tap(field.get_global_rect().get_center())
+	field.text = text
+	for down in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_ENTER
+		key.pressed = down
+		root.push_input(key, true)
+	await settle()
+
+
+func _area_rename_battle(path: String) -> void:
+	var bridge := root.get_node("Bridge")
+	bridge.battle_request = {"stage": {"map": path, "_seed": 711, "_attack_team": 0,
+		"sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
+		"squads": [{"team": 0, "leader": "soldier", "x": 6, "y": 5, "facing": [1, 0], "troops": [], "hold": true},
+			{"team": 1, "leader": "soldier", "x": 20, "y": 14, "facing": [-1, 0], "troops": [], "hold": true}]}}
+	change_scene_to_file("res://scenes/main.tscn")
+	await scene_changed
+	var battle := current_scene
+	battle.set_process(false)
+	battle.paused = true
+	for i in 45:
+		battle.sim.step()
+	var names: Array = battle.sim.gimmicks.gimmicks.map(func(entry: Dictionary): return entry.data.name)
+	if names == ["Entry"]:
+		print("AREA_RENAME_ACTIVATED Entry")
+	quit(int(names != ["Entry"]))
