@@ -415,6 +415,7 @@ class Timeline extends Control:
 	const EDGE_HIT := 8.0
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
+	const WAVE_READY_MP3_LIMIT := 4
 	const FPS := 60.0
 	var workbench
 	var dragging := false
@@ -451,6 +452,8 @@ class Timeline extends Control:
 	var wheel_vertical := false
 	var wheel_playhead := true
 	var _waveforms := {}
+	var _wave_load_owner: Waveform
+	var _wave_load_source := ""
 	var _wave_lines := {}
 	var _wav_view_worker: Thread
 	var _wav_view_retiring: WavPrepared.RetiredView
@@ -576,7 +579,7 @@ class Timeline extends Control:
 				pending = pending or not wave.done
 		_waveforms = next
 		_wave_lines.clear()
-		set_process(pending or _wav_view_worker != null or not _wav_view_request.is_empty())
+		set_process(pending or _wave_load_owner != null or _wav_view_worker != null or not _wav_view_request.is_empty())
 
 
 	# 表示窓から、指定した帯の音源上の秒と画面列数を求める。
@@ -702,10 +705,50 @@ class Timeline extends Control:
 			return null
 		return _waveforms.get(String(track.get("source", "")))
 
+	# 後続MP3も既存ワーカーを順番に使い、先頭の本解析完了まで初表示を待たせない。
+	func _advance_wave_read(source: String, wave: Waveform) -> void:
+		wave.advance()
+		if wave.has_compressed_loader():
+			_wave_load_owner = wave
+			_wave_load_source = source
+
+
+	func _advance_wave_prefix() -> void:
+		if _wave_load_owner != null:
+			if _wave_load_owner.compressed_load_running():
+				return
+			var current: Waveform = _waveforms.get(_wave_load_source)
+			var completed := _wave_load_owner
+			_wave_load_owner = null
+			if is_same(current, completed):
+				_advance_wave_read(_wave_load_source, completed)
+				queue_redraw()
+		if _wave_load_owner != null or _waveforms.size() < 2:
+			return
+		# WAV/Oggとの混在中は従来の処理順を保つ。
+		var prepared := 0
+		for wave: Waveform in _waveforms.values():
+			if wave.done:
+				continue
+			if not wave.is_mp3_wave():
+				return
+			if not wave.waits_for_mp3_prefix():
+				prepared += 1
+				# 全量解析前の圧縮データを大量に同時保持しない。
+				if prepared >= WAVE_READY_MP3_LIMIT:
+					return
+		for source: String in _waveforms:
+			var wave: Waveform = _waveforms[source]
+			if wave.waits_for_mp3_prefix():
+				_advance_wave_read(source, wave)
+				break
+
+
 	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
 	func _process(_delta: float) -> void:
 		_advance_wav_view()
 		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
+		_advance_wave_prefix()
 		for source: String in _waveforms:
 			var wave: Waveform = _waveforms[source]
 			# 表示を外したWAVは概要解析を止め、再表示時に読みかけのまま再開する。
@@ -713,12 +756,15 @@ class Timeline extends Control:
 				continue
 			var before := wave.analyzed
 			while not wave.done and Time.get_ticks_usec() < until:
-				wave.advance()
+				if wave.has_compressed_loader() or (_wave_load_owner != null and wave.needs_compressed_loader()):
+					break
+				_advance_wave_read(source, wave)
 			if wave.done or wave.analyzed != before:
 				queue_redraw()
 			if not wave.done:
 				return
-		set_process(_wav_view_worker != null or not _wav_view_request.is_empty())
+		set_process(_wave_load_owner != null or _wav_view_worker != null or not _wav_view_request.is_empty())
+
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
 	func _fixed_scale() -> float:
