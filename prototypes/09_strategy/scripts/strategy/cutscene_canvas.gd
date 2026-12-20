@@ -3,6 +3,7 @@ extends Control
 
 const Cuts := preload("cutscene_sample.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
+const ScriptAssets := preload("cutscene_script_assets.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
@@ -217,6 +218,7 @@ func _exit_tree() -> void:
 func present(document: Dictionary) -> void:
 	# スクリプト制御の global（全部のスクリプトで共用の表）は、作品を出し直したときに空へ戻す。
 	ScriptControl.clear_global()
+	ScriptAssets.clear()
 	_drop_frame_buffer()
 	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
