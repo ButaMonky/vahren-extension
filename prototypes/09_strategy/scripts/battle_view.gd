@@ -1081,6 +1081,10 @@ class LineLayer extends Node2D:
 		if text.is_empty():
 			return
 		var face := _face(face_path, face_key)
+		var line_rules: Dictionary = view.sim.rules if view != null and view.sim != null else {}
+		var fallback: Variant = line_rules.get("classic_line_face_fallback")
+		if face == null and fallback is String and not fallback.is_empty() and fallback != face_path:
+			face = _face(fallback, face_key)
 		for w: Dictionary in windows:
 			if int(w.unit) == unit:
 				windows.erase(w)
@@ -1104,6 +1108,10 @@ class LineLayer extends Node2D:
 		for i in range(windows.size() - 1, -1, -1):
 			var w: Dictionary = windows[i]
 			w.age = float(w.age) + delta * FPS
+			if (float(w.age) >= float(w.frames) + GROW * 2 and view != null and view.sim != null
+					and is_same(view.sim.rules.get("classic_line_death_outro"), true)
+					and not _classic_death_outro(int(w.unit))):
+				w["classic_outro_expired"] = true
 			if float(w.age) >= float(w.frames) + GROW + CLOSE:
 				windows.remove_at(i)
 		queue_redraw()
@@ -1136,18 +1144,27 @@ class LineLayer extends Node2D:
 		_faces[cache_key] = texture
 		return texture
 
+	func _classic_death_outro(unit: int) -> bool:
+		return (view != null and view.sim != null and
+			is_same(view.sim.rules.get("classic_line_death_outro"), true)
+			and unit >= 0 and unit < view.sim.n and view.sim.alive[unit] == 0 and view.sim.hp[unit] <= 0.0)
+
 	func _draw() -> void:
 		if windows.is_empty():
 			return
 		var font := ThemeDB.fallback_font
 		for i in windows.size():
 			var w: Dictionary = windows[i]
+			if is_same(w.get("classic_outro_expired"), true):
+				continue
 			var age := float(w.age)
 			var frames := float(w.frames)
 			var scale := 1.0
 			var alpha := 1.0
 			if age < GROW:
 				scale = (floorf(age) + 1.0) / GROW
+			elif _classic_death_outro(int(w.unit)):
+				alpha = clampf((383.0 + 8.0 * (frames - age)) / 255.0, 0.0, 1.0)
 			elif age > frames + GROW:
 				var over := age - frames - GROW
 				scale = maxf(0.0, 1.0 - over / GROW)
