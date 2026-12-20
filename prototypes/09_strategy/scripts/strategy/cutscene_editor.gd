@@ -6601,6 +6601,8 @@ func _restore_inspector(allow_dirty := false) -> bool:
 	_inspector.refresh()
 	_inspector.sync_time()
 	_sync_property_rows()
+	if _current().get("kind") == "audio":
+		_refresh_audio_source_end()
 	_sync_preview_bounds()
 	if _color_panel.is_visible_in_tree() and channel in ["color", "outline_color"]:
 		_reveal_color_rows.call_deferred()
