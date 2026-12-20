@@ -637,6 +637,11 @@ void ClassicRunner::finish(const ClassicBook &book, ClassicShot &shot, ClassicWo
 // 当たり（§2.2 の「当たり」）。bom なら範囲の全員、でなければ最初の1体。
 void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
 	const ClassicPart &part = book.parts[shot.part];
+	const bool contact_before_finish = part.vt_contact_before_finish && part.vt_chain && classic_moves_as_missile(part.func) &&
+			part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed > 0 && part.resize_s.step < 0 &&
+			part.time > 0 && part.has_str && !part.onehit && part.hard == 0 &&
+			part.next_last && !part.next_first && part.next_interval == 0 &&
+			!part.next[CLASSIC_NEXT3].empty() && !part.next[CLASSIC_NEXT4].empty();
 	std::vector<int> victims;
 	world.victims(shot, part, !part.bom, victims);
 	bool struck = false;
@@ -645,7 +650,7 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		struck = true;
 		// 1回の当たり（原作 0x54DAE0）。bom は範囲の全員にこれを行う。
 		if (part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
-		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part) ||
+		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part) || contact_before_finish ||
 				(part.onehit && !part.next[CLASSIC_NEXT4].empty()))) {
 			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world, victim);
 		}
@@ -654,7 +659,7 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		// 接触は射程判定より後。停止後の経過は次の更新から数え、接触時の後続を重ねて出さない。
 		if (uses_chain_clock(part)) shot.landed = shot.frame;
 		// §41.3。接触済みなら対象なしの終了処理で next4（外れ側）を重ねない。
-		else if (part.onehit && !part.next[CLASSIC_NEXT4].empty()) shot.done = true;
+		else if (contact_before_finish || (part.onehit && !part.next[CLASSIC_NEXT4].empty())) shot.done = true;
 		else finish(book, shot, world);
 	}
 }

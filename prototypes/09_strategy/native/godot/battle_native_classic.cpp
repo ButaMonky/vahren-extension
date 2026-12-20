@@ -76,6 +76,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.vt_warning_post_range = warning.get_type() == Variant::BOOL && bool(warning);
 	const Variant alpha_age = d.get("vt_alpha_absolute_age", false);
 	p.vt_alpha_absolute_age = alpha_age.get_type() == Variant::BOOL && bool(alpha_age);
+	const Variant contact_before_finish = d.get("vt_contact_before_finish", false);
+	p.vt_contact_before_finish = contact_before_finish.get_type() == Variant::BOOL && bool(contact_before_finish);
 	p.d360_adj = num("d360_adj", 0, -360, 360);
 	p.start_degree_turnunit = flag("start_degree_turnunit");
 	p.send_image_degree = flag("send_image_degree");
