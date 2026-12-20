@@ -100,6 +100,13 @@ func _visit(map: Control) -> void:
 		var prefix_width := badge.get_width() if badge != null else 0
 		_check(root.size.x <= 1366 and prefix_width > 0 and prefix_width < skill_list.size.x and first_width > skill_list.size.x,
 			"狭幅では末尾が見切れる長名でも、左の番号が幅内に残る")
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		var badge_origin := Vector2(skills.position) + skill_list.get_global_rect().position
+		_check(_has_badge_pixels(frame, badge_origin, skill_list.get_item_rect(0))
+			and _has_badge_pixels(frame, badge_origin, skill_list.get_item_rect(1))
+			and not _has_badge_pixels(frame, badge_origin, skill_list.get_item_rect(2)),
+			"Both duplicate rows show rendered badge pixels at the left; the unique row does not")
 	var first_badge := skill_list.get_item_icon(0)
 	var second_badge := skill_list.get_item_icon(1)
 	skills._reload()
@@ -124,6 +131,11 @@ func _visit(map: Control) -> void:
 		_check(skill_list.is_selected(0) and skills._active == NEW_SKILL, "T key uses native name search and selects the first matching ID")
 	var viewport_click := DisplayServer.get_name() != "headless" and OS.get_environment("VAHREN_SKILL_NARROW") != "1"
 	if viewport_click:
+		skill_list.select(2)
+		skill_list.item_selected.emit(2)
+		await process_frame
+		_check(skill_list.is_selected(2) and skills._active == "unique_skill",
+			"Pointer test starts from a different row and ID than the earlier T search")
 		var point := Vector2(skills.position) + skill_list.get_global_rect().position 			+ Vector2(14, skill_list.get_item_rect(0).get_center().y)
 		for down in [true, false]:
 			var event := InputEventMouseButton.new()
@@ -192,6 +204,20 @@ func _visit(map: Control) -> void:
 		await process_frame
 		await process_frame
 		_check(people.visible and people._draft.id == new_id, "新しく作った人材に戻れる")
+
+
+func _has_badge_pixels(frame: Image, origin: Vector2, row: Rect2) -> bool:
+	var center := Vector2i(root.get_stretch_transform() * (origin + Vector2(row.position.x, row.get_center().y)))
+	var background := Color("#34465a")
+	var count := 0
+	var region := Rect2i(center + Vector2i(0, -8), Vector2i(26, 16)).intersection(Rect2i(Vector2i.ZERO, frame.get_size()))
+	for y in range(region.position.y, region.end.y):
+		for x in range(region.position.x, region.end.x):
+			var pixel := frame.get_pixel(x, y)
+			if absf(pixel.r - background.r) < 0.02 and absf(pixel.g - background.g) < 0.02 \
+					and absf(pixel.b - background.b) < 0.02:
+				count += 1
+	return count >= 24
 
 
 func _badges_are_distinct(list: ItemList) -> bool:
