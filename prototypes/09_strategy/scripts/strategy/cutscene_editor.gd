@@ -8069,6 +8069,7 @@ func _track_settings(track: Dictionary) -> void:
 						return
 					notice.text = ReloadPng.refresh(_canvas, track)
 					if notice.text.is_empty():
+						_histogram.accept_reloaded_portrait_png(track, _canvas._textures.get(String(track.source)))
 						_sync_object_guide(track)
 						notice.text = "下見のPNGを読み直しました。")
 				reload.name = &"StoryReloadPortraitPng"
