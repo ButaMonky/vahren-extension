@@ -476,12 +476,18 @@ class ClassicShotLayer extends Node2D:
 			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
 			for hit: Array in sim.classic_hit_flashes:
 				var unit := int(hit[0])
-				var look := style_of(int(hit[1]))
+				var part := int(hit[1])
+				var look := style_of(part)
 				if look.flash and unit >= 0 and unit < sim.pos.size():
 					var side: float = look.get("flash_size", 32.0)
-					flashes.append({"pos": sim.pos[unit], "size": Vector2(side, side), "style": look, "born": now})
+					var record := {"pos": sim.pos[unit], "size": Vector2(side, side), "style": look, "born": now}
+					# #2229: original imported Devour's actual nine-frame hit art only.
+					if _devour_attached_flash(sim, part, look):
+						record["attached_unit"] = unit
+					flashes.append(record)
 		sim.classic_hit_flashes.clear()
-		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.flash_life(f.style))
+		flashes = flashes.filter(func(f: Dictionary) -> bool:
+			return now - float(f.born) < _flash_life(f) and _flash_target_valid(f, sim))
 		var frame := int(now * ClassicLooks.original_fps)
 		if _shake_frame >= 0 and frame > _shake_frame:
 			shake.advance(frame - _shake_frame)
@@ -732,22 +738,48 @@ class ClassicShotLayer extends Node2D:
 		return side >= 0 and side < sim.auto_teams.size() and not bool(sim.auto_teams[side])
 
 	# 消えた所の光（flash・flash_image）。加算で、時間とともに薄くする。
+	static func _devour_attached_flash(sim: Variant, part: int, look: Dictionary) -> bool:
+		return sim.classic_devour_flash_parts.has(part) \
+			and look.get("flash_size", 0.0) == 32.0 and look.get("flash_anime", 0) == 9 \
+			and String(look.get("flash_image", "")).get_file() == "pipochi_9.png" \
+			and ClassicLooks.texture(look.flash_image) != null
+
+	static func _flash_frame_seconds(flash: Dictionary) -> float:
+		return 6.0 / ClassicLooks.original_fps if flash.has("attached_unit") else ClassicLooks.flash_frame_seconds()
+
+	static func _flash_life(flash: Dictionary) -> float:
+		return 9.0 * _flash_frame_seconds(flash) if flash.has("attached_unit") else ClassicLooks.flash_life(flash.style)
+
+	static func _flash_target_valid(flash: Dictionary, sim: Variant) -> bool:
+		# The original death cleanup unlinks all of the unit's attached hit flashes.
+		if not flash.has("attached_unit"):
+			return true
+		var unit: int = flash.attached_unit
+		return unit >= 0 and unit < sim.pos.size() and sim.alive[unit] != 0
+
+
+	static func _flash_position(flash: Dictionary, sim: Variant) -> Vector2:
+		var unit: int = flash.get("attached_unit", -1)
+		if unit >= 0 and unit < sim.pos.size() and sim.alive[unit] != 0:
+			return sim.pos[unit]
+		return flash.pos
+
 	func _draw_flashes(canvas: CanvasItem) -> void:
 		for flash: Dictionary in flashes:
-			var p: Vector2 = flash.pos
+			var p := _flash_position(flash, view.sim)
 			var point: Vector2 = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y)) - Vector2(0.0, BASE_LIFT)
 			if not view.cull_rect.grow(64.0).has_point(point):
 				continue
 			var look: Dictionary = flash.style
 			var age := now - float(flash.born)
-			var fade := 1.0 - age / ClassicLooks.flash_life(look)
+			var fade := 1.0 - age / _flash_life(flash)
 			var tint := Color(look.get("flash_color", look.color), clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
 			var tex := ClassicLooks.texture(look.flash_image)
 			if tex != null:
 				# 原作（0x4DFBB0）：(flash+1)×16 px の四角に、flash_anime 枚のコマを順に出す（#1942）。
 				var count: int = look.get("flash_anime", 1)
 				var width := tex.get_width() / float(count)
-				var frame := mini(floori(age / ClassicLooks.flash_frame_seconds()), count - 1)
+				var frame := mini(floori(age / _flash_frame_seconds(flash)), count - 1)
 				var side: float = look.get("flash_size", 32.0)
 				tint.a = float(look.get("flash_alpha", 1.0))
 				canvas.draw_texture_rect_region(tex, Rect2(point - Vector2(side, side) * 0.5, Vector2(side, side)),
