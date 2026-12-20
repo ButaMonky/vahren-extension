@@ -58,7 +58,7 @@ static func _choices(board: Control, track: Dictionary, key: String) -> Array:
 
 
 # 画像選択と解除を同じボタンにまとめる。
-static func _file(board: Control, track: Dictionary, key: String, button: Button, use_field_title: bool) -> void:
+static func _file(board: Control, track: Dictionary, key: String, button: Button, use_field_title: bool, attached: bool) -> void:
 	board.pause()
 	var chooser := FileDialog.new()
 	if not use_field_title:
@@ -71,8 +71,9 @@ static func _file(board: Control, track: Dictionary, key: String, button: Button
 	chooser.file_selected.connect(func(path: String):
 		_change(path, board, track, key)
 		if is_instance_valid(button):
-			button.text = path.get_file()
-			button.tooltip_text = path
+			var displayed := String(track.filter_options[key]) if attached else path
+			button.text = displayed.get_file()
+			button.tooltip_text = displayed
 		chooser.queue_free())
 	if not button.text.is_empty():
 		chooser.add_button("解除", true, "clear")
@@ -148,7 +149,7 @@ static func _input(board: Control, track: Dictionary, key: String, label: Button
 		button.clip_text = true
 		button.text = value.get_file()
 		button.tooltip_text = value
-		button.pressed.connect(_file.bind(board, track, key, button, use_field_title))
+		button.pressed.connect(_file.bind(board, track, key, button, use_field_title, attached))
 		label.pressed.connect(button.pressed.emit)
 		return button
 	var names := _choices(board, track, key)
