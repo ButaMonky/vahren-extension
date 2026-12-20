@@ -11,6 +11,7 @@ const BASE := [4, 4, 4]
 
 var _editor
 var _viewport_input := "--viewport-input" in OS.get_cmdline_user_args()
+var _record_button_input := "--record-button-input" in OS.get_cmdline_user_args()
 var _passed := 0
 var _failed := 0
 
@@ -47,6 +48,12 @@ func _run() -> void:
 			if not await _create_event(tool, i):
 				break
 	if _check(_names() == NAMES and _tracks_match(), "作者の操作で3つの台本を独立して設定"):
+		if _record_button_input:
+			await _select_event(0)
+			for screen in [Vector2i(1366, 768), Vector2i(960, 600)]:
+				await _toolbar_case(tool, screen)
+			root.size = Vector2i(1920, 1080)
+			await _settle()
 		await _individual(tool)
 		await _ensemble(tool, true)
 		_check(_heights() == HEIGHTS, "地形が変化した下見のまま")
@@ -252,3 +259,52 @@ func _check(condition: bool, label: String) -> bool:
 		_failed += 1
 		print("NG ", label)
 	return condition
+
+func _toolbar_case(tool, screen: Vector2i) -> void:
+	root.size = screen
+	tool.select(0)
+	await _settle()
+	var rec := _button(tool._props, "変化後の形を描く")
+	rec.pressed.emit()
+	await _settle()
+	var cancel := _button(_editor._record_bar, "やめる")
+	var confirm := _button(_editor._record_bar, "決定")
+	_check(_editor.minimap.visible and cancel.is_visible_in_tree() and confirm.is_visible_in_tree(), "terrain toolbar and existing minimap are enabled")
+	var current: Dictionary = tool.tracks()[0]
+	var prior: Array = current.cells.duplicate(true)
+	_editor.begin_edit()
+	_editor.set_cell(CELLS[1], TERRAIN[1], HEIGHTS[1], -1)
+	_editor.end_edit()
+	await _click(cancel.get_global_rect().get_center())
+	var canceled: bool = not _editor._record_bar.visible
+	_check(canceled and _heights() == BASE and tool.tracks()[0].cells == prior, "%s cancel click restores the map and leaves the script unchanged" % screen)
+	if not canceled:
+		# Baseline failure: leave recording safely and still test the independent confirm click.
+		cancel.pressed.emit()
+	tool.select(0)
+	rec = _button(tool._props, "変化後の形を描く")
+	rec.pressed.emit()
+	await _settle()
+	_editor.begin_edit()
+	_editor.set_cell(CELLS[1], TERRAIN[1], HEIGHTS[1], -1)
+	_editor.end_edit()
+	confirm = _button(_editor._record_bar, "決定")
+	await _click(confirm.get_global_rect().get_center())
+	var confirmed: bool = not _editor._record_bar.visible
+	_check(confirmed and _heights() == BASE and tool.tracks()[0].cells.size() == 1
+		and Vector2i(int(tool.tracks()[0].cells[0][0]), int(tool.tracks()[0].cells[0][1])) == CELLS[1],
+		"%s confirm click moves only the recorded cell change into the script" % screen)
+	if not confirmed:
+		confirm.pressed.emit()
+	# Isolate the two widths while leaving the editor on the same map and track.
+	_editor.undo()
+	await _settle()
+	_check(_heights() == BASE and tool.tracks()[0].cells == prior and _editor.minimap.visible,
+		"%s authoring Undo and the minimap remain available after recording" % screen)
+	_check(root.size == screen, "%s physical test window is at the requested size" % screen)
+	var camera_before: Vector2 = _editor.camera.position
+	var minimap_rect: Rect2 = _editor.minimap.get_global_rect()
+	await _click(minimap_rect.position + minimap_rect.size * Vector2(0.25, 0.65))
+	_check(not _editor.camera.position.is_equal_approx(camera_before),
+		"%s ordinary minimap click still moves the camera after recording" % screen)
+	_editor.camera.position = camera_before
