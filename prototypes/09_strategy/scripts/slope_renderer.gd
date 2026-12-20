@@ -52,6 +52,12 @@ var _prepared_chunks := Rect2i()
 var _uniform_images := {}
 var _decorated_cells := Rect2i()
 var _decoration_guard := 0
+var previous_decoration_reuses := 0
+var _decoration_request: Array = []
+var _decoration_current_context: Array = []
+var _decoration_previous_context: Array = []
+var _decoration_previous_area := Rect2i()
+var _decoration_previous_rows: Array = []
 
 
 func _render_flags(i: int) -> int:
@@ -62,6 +68,8 @@ func proj(cx: float, cy: float, h: float) -> Vector2:
 
 
 func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
+	_reset_decoration_history()
+	previous_decoration_reuses = 0
 	_map = p_map
 	_ts = p_ts
 	terrain_blend.setup(_map,_ts)
@@ -483,6 +491,7 @@ var _object_cells := {}
 
 # 草・花・石の従来の抽選区間を保つ。木の区間を引いたら、自動配置の物に描画を任せる。
 func _scatter_decos(r: Rect2i) -> void:
+	_reset_decoration_history()
 	if not r.has_area(): return
 	var keep: Array = []
 	for d in decos:
@@ -498,11 +507,50 @@ func _scatter_decos(r: Rect2i) -> void:
 
 
 # 窓が移ったときは重なる区画の飾りを再利用する。追加した区画も地図全体と同じ順へ戻す。
+# 空なら従来どおり。通常戦闘以外は保持を作らない。
+func set_previous_decoration_context(context: Array) -> void:
+	if context.is_empty():
+		_reset_decoration_history()
+	else:
+		_decoration_request = context
+
+
+func _reset_decoration_history() -> void:
+	_decoration_request = []
+	_decoration_current_context = []
+	_decoration_previous_context = []
+	_decoration_previous_area = Rect2i()
+	_decoration_previous_rows = []
+
+
+# 確認用。保持件数は現在表示中の飾りを含まない。
+func previous_decoration_retained_rows() -> int:
+	return _decoration_previous_rows.size()
+
+
 func _move_decorated_area(area: Rect2i) -> void:
-	var overlap := _decorated_cells.intersection(area)
-	_decorated_cells = area
-	var keep := decos.filter(func(d: Dictionary): return overlap.has_point(Vector2i(Vector2(d.pos).floor())))
-	decos = _merge_decos(keep, _scatter_in(area, overlap))
+	var old_area := _decorated_cells
+	var old_rows: Array = decos
+	var old_context: Array = _decoration_current_context
+	if not _decoration_request.is_empty() and area.has_area() and area == _decoration_previous_area \
+			and _decoration_request == _decoration_previous_context:
+		_decorated_cells = area
+		decos = _decoration_previous_rows
+		previous_decoration_reuses += 1
+	else:
+		var overlap := _decorated_cells.intersection(area)
+		_decorated_cells = area
+		var keep := decos.filter(func(d: Dictionary): return overlap.has_point(Vector2i(Vector2(d.pos).floor())))
+		decos = _merge_decos(keep, _scatter_in(area, overlap))
+	if not _decoration_request.is_empty() and not old_context.is_empty():
+		_decoration_previous_area = old_area
+		_decoration_previous_rows = old_rows
+		_decoration_previous_context = old_context
+	else:
+		_decoration_previous_area = Rect2i()
+		_decoration_previous_rows = []
+		_decoration_previous_context = []
+	_decoration_current_context = _decoration_request
 
 
 func _merge_decos(keep: Array, added: Array) -> Array:

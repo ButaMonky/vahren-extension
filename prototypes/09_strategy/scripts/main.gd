@@ -138,6 +138,14 @@ var _battle_event_warned := {}                 # 仮の受け手の警告を出�
 var _battle_event_warn_log: Array[String] = [] # 警告を出したイベント名（出した順。試験で数える）
 
 
+# マップ編集からの戦闘下見も同じシーンを開くため、入口の引数で分ける。
+static func previous_decoration_enabled_for(args: PackedStringArray) -> bool:
+	for arg: String in args:
+		if arg.begins_with("editor_preview="):
+			return false
+	return true
+
+
 func _ready() -> void:
 	# 戦略画面から来たときは、渡された戦闘の設定を使う（種も戦略が決める）
 	var req: Dictionary = Bridge.battle_request
@@ -169,6 +177,7 @@ func _ready() -> void:
 			_tile_model[key] = data.map[key]
 	view = BattleView.new()
 	view.windowed_terrain = true
+	view.reuse_previous_decoration_window = previous_decoration_enabled_for(OS.get_cmdline_user_args())
 	view.restrict_object_atlas = true
 	add_child(backdrop)
 	add_child(view)
