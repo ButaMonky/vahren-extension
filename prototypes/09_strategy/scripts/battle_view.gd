@@ -720,7 +720,9 @@ class ClassicShotLayer extends Node2D:
 			var sy := rays[r + 2]
 			var start: Vector2 = view.world(sx, sy, view.renderer.ground_at(sx, sy)) - Vector2(0.0, BASE_LIFT)
 			var end: Vector2 = _foot(i)[0] - Vector2(0.0, BASE_LIFT)
-			canvas.draw_line(start, end, Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3])), 1.5, true)
+			var part := int(shots[i * ClassicLooks.SHOT_STRIDE])
+			var tint := Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3]))
+			ClassicLooks.draw_ray(canvas, start, end, tint, 1.5, true, style_of(part).get("vt_ray_gradient", false))
 
 	func _human_side(unit: int) -> bool:
 		var sim = view.sim
