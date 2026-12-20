@@ -5040,6 +5040,22 @@ static func _classic_spin_look_fields(ref: String, part: Dictionary) -> Dictiona
 	return look
 
 
+static func _classic_misya_flash_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	# #2229: the verified imported Misya hit light is white, independently of body RGB.
+	if ref not in ["hk_misya_devour#misya_devour_nt2", "hk_misya_devour#misya_devour_nt3",
+			"hk_misya_devour__mute#misya_devour_nt2", "hk_misya_devour__mute#misya_devour_nt3"]:
+		return part
+	if not is_same(part.get("vt_draw"), true) or part.get("flash") != 1 or part.get("flash_anime") != 9:
+		return part
+	if not part.get("flash_image") is String or part.flash_image.get_file() != "pipochi_9.png":
+		return part
+	if not part.get("color") is String or part.color.replace(" ", "") != "50,50,50":
+		return part
+	var look := part.duplicate()
+	look["vt_misya_white_hit_flash"] = true
+	return look
+
+
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
 # 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
 func _register_classic_skill(type_number: int, label: String, classic: Dictionary, known_types := {}) -> void:
@@ -5077,7 +5093,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var number: int = native.add_classic_part(native_fields)
 		var ref := str(names[numbers.size()]) if numbers.size() < names.size() else ""
 		numbers.append(number)
-		_note_classic_look(number, _classic_spin_look_fields(ref, part))
+		_note_classic_look(number, _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part)))
 		# #2229: preserve every native number, not just the first registration of a ref.
 		if number >= 0 and ref in ["hk_devour#devour_nt2", "hk_devour#devour_nt3"]:
 			classic_devour_flash_parts[number] = true

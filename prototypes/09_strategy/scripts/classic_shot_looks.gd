@@ -226,7 +226,7 @@ static func style(part: Dictionary) -> Dictionary:
 		"ground": _on(part.get("ground")),
 	}
 	# 命中光の描画先加算は通常弾のテクスチャ加算と独立。黒指定時の従来の白補正も維持。
-	if out.bright and out.color == Color.BLACK and not String(out.image).is_empty():
+	if is_same(part.get("vt_misya_white_hit_flash"), true) or (out.bright and out.color == Color.BLACK and not String(out.image).is_empty()):
 		out.flash_color = Color.WHITE
 	# Resolved numbered artwork is absent; keep the skill and its other effects.
 	out.skip_numbered_body = is_same(part.get("vt_missing_numbered_image"), true) \
