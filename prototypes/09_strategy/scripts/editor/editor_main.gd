@@ -3334,7 +3334,7 @@ func set_mode(id: String, requested_tool := -1) -> void:
 	mode = id
 	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"] + _height_ui.MAP_MENU_MODES
 	_map_tabs.visible = mode != "motion_maker"
-	_status.get_parent().visible = mode != "motion_maker"
+	_status.get_parent().visible = not EditorModes.is_maker(mode)
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()
