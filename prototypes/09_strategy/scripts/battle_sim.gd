@@ -111,6 +111,7 @@ var classic_part_looks: Array = []
 var classic_devour_flash_parts: Dictionary = {}
 var classic_drop_landing_parts := {}
 var classic_native_anime_parts := {}
+var classic_ru_laser_render_parts := {}
 const STAGE_LOOK_RULES := ["classic_shot_blank", "classic_shot_shadow", "classic_shake_scale", "classic_shake_by_str", "talk_mood"]   # 舞台に書けば決まりより先に使う（見た目だけ）
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
@@ -905,6 +906,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	classic_part_looks = []
 	classic_drop_landing_parts.clear()
 	classic_native_anime_parts.clear()
+	classic_ru_laser_render_parts.clear()
 	_classic_summons = false
 	_classic_sound_names.clear()
 	_classic_sound_numbers.clear()
@@ -5034,6 +5036,25 @@ static func line_event(text: String, unit: int) -> Dictionary:
 	return {"type": "line", "unit": unit, "text": words.replace("$", "\n").strip_edges(), "voice": voice}
 
 
+# #2290: 原作で幅を継承しないRUの光線だけ、表示上の幅を0から伸ばす。
+static func _classic_ru_laser_render_eligible(ref: String, part: Dictionary) -> bool:
+	if ref != "hk_b_sakenomi#b_sakenomi_nt7" or part.has("w") or not is_same(part.get("d360"), true):
+		return false
+	if not is_same(part.get("center"), "end") or not is_same(part.get("func"), "missile") \
+			or not is_same(part.get("movetype", "straight"), "straight"):
+		return false
+	const FIELDS := {"damage": -3, "h": 300, "time": 16, "a": 220, "resize_interval": 3, "resize_w": 1, "resize_w_max": 6}
+	for field: String in FIELDS:
+		var value: Variant = part.get(field)
+		if not (value is int or value is float) or float(value) != float(FIELDS[field]):
+			return false
+	if not str(part.get("image", "")).ends_with("/laser_1.png"):
+		return false
+	return not (part.get("homing") or part.get("homing2") or part.get("follow") or part.get("wave")
+		or part.get("wave_rotate") or part.get("vt_d360_hitbox") or part.get("resize_h") or part.get("resize_y")
+		or part.get("height") or part.get("ground"))
+
+
 static func _classic_spin_look_fields(ref: String, part: Dictionary) -> Dictionary:
 	# #2233: paired imported dark-magic overlays; only the post-native appearance copy changes.
 	var spin := -30 if ref == "hk_m_dark#m_dark_nt4" else (30 if ref == "hk_m_dark#m_dark_nt4b" else 0)
@@ -5118,6 +5139,8 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var number: int = native.add_classic_part(native_fields)
 		numbers.append(number)
 		_note_classic_look(number, _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part)))
+		if number >= 0 and _classic_ru_laser_render_eligible(ref, part):
+			classic_ru_laser_render_parts[number] = true
 		# #2229: preserve every native number, not just the first registration of a ref.
 		if number >= 0 and ref in ["hk_devour#devour_nt2", "hk_devour#devour_nt3"]:
 			classic_devour_flash_parts[number] = true
