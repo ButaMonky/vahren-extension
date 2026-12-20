@@ -344,7 +344,7 @@ Godot の 2D の `draw_polygon`（頂点・色・UV を渡して三角形で塗�
 5. AviUtl2 の説明書の「個別オブジェクトとして複数描く」型の文（文字の表を1文字ずつ load して横に並べる）がそのまま動く（画素で、横に並んだ文字の白い画素の塊が文字の数だけある）。
 
 ### 2h フレームバッファ（下の絵）
-触るファイル：`cutscene_canvas.gd`（下の絵の子画面）、`cutscene_script_render.gd`、`cutscene_script_control.gd`、試験 `tests/cutscene_script_s2_frame.gd`。
+触るファイル：`cutscene_canvas.gd`（下の絵の子画面）、`cutscene_script_render.gd`、`cutscene_script_control.gd`、`cutscene_script_assets.gd`（読む物を1コマ4個まで数える）、`cutscene_object_motion_effects.gd`（数える鍵を渡す）（2026-12-21 追記）、試験 `tests/cutscene_script_s2_frame.gd`。
 作ること：下の絵＝この物より下の段の物を重なり順に描いた、舞台と同じ大きさの子画面。描画面を持つ物はその出力の絵を（合成モード付きで）、持たない物（背景など）は `_draw_object` でもう一度描く。下の絵が要る物だけ作り、要らなくなったら捨てる。load("framebuffer")、copybuffer の "frm"（元・先）、clearbuffer("frm")。動く場面で1コマ遅れることは許す（止まった場面では正しいこと）。
 合格の試験（画素。下の段に青い窓、上の段にスクリプトの物）：
 1. `obj.load("framebuffer"); obj.draw(0,300)`：青い窓の写しが 300 下に見える。

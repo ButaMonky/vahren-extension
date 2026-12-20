@@ -59,6 +59,8 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 		if heading.get("upper") is bool:
 			upper = heading.upper
 	context.options = {"enable_camera": camera, "clipping_upper_object": upper, "text_object": kind == "text"}
+	# 下の絵を読める物は1コマ 4 個まで。数えるための鍵（その時刻|物の番号。Lua に渡す辞書なので鍵は String）を渡す（#2673 2h）。
+	context.options["frame_key"] = "%d|%s" % [roundi((float(track.get("start", 0.0)) + age) * 10000.0), str(track.get("id", ""))]
 	# obj.w・obj.h：物の元の画像の大きさ（測る道具 cutscene_script_assets.gd。測れない種類は 0 のまま）。
 	var measured := ScriptAssets.object_size(kind, track, pose)
 	if measured != Vector2.ZERO:

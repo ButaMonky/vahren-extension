@@ -492,6 +492,9 @@ function run_script_control(id, values)
     -- multiobject の中だけ真（getoption("multi_object") の答え）。
     local in_multi = false
     local tmp_exists = false
+    -- 下の絵（フレームバッファ）を読んだか（#2673 2h）。Godot 側が、読む物の分だけ下の絵の子画面を作る。
+    local reads_frame = false
+    local frame_key = option_values.frame_key or ""
     local cache_names, cache_count = {}, 0
     -- tmp・cache の今の大きさ（名前 → {幅, 高さ}）。obj の大きさは o.w・o.h。描き手（Godot）にも同じ大きさを渡す。
     local bsize = {}
@@ -881,6 +884,22 @@ function run_script_control(id, values)
             if x1 <= x0 or y1 <= y0 then return false end
             region = {x0, y0, x1 - x0, y1 - y0}
         end
+        -- 下の絵：範囲（画面の画素、左上が原点）と「透明度を保つ」。読む物は1コマ 4 個まで（Godot 側が数える）。
+        if kind == "framebuffer" then
+            if n_entries >= ENTRY_LIMIT then return false end
+            local got = measure("frame", frame_key)
+            if not got then return false end
+            local x0, y0, rw, rh, keep_at = 0, 0, 1920, 1080, 1
+            local ax, ay, aw, ah = args[1], args[2], args[3], args[4]
+            if type(ax) == "number" and type(ay) == "number" and type(aw) == "number" and type(ah) == "number" then
+                x0, y0 = clamp(floor(ax), 0, 1919), clamp(floor(ay), 0, 1079)
+                rw, rh = clamp(floor(aw), 0, 1920 - x0), clamp(floor(ah), 0, 1080 - y0)
+                keep_at = 5
+            end
+            if rw < 1 or rh < 1 then return false end
+            region = {x0, y0, rw, rh, truthy(args[keep_at]) and 1 or 0}
+            reads_frame = true
+        end
         if n_entries >= ENTRY_LIMIT then return false end
         -- 画像・SVG の図形は先に大きさを測り、読めなければ false（物の画像は変えない）。
         local found
@@ -924,7 +943,12 @@ function run_script_control(id, values)
         if dst == nil or src == nil or n_entries >= ENTRY_LIMIT then return false end
         -- 元の大きさ。まだ作っていない tmp・cache は元にできない。frm・image は 2h・2e で扱う（大きさは分からない）。
         local sw, sh
-        if src == "obj" then
+        if src == "frm" then
+            -- 下の絵を元にする（先が frm の自分自身は意味が無いので false）。
+            if dst == "frm" or not measure("frame", frame_key) then return false end
+            sw, sh = 1920, 1080
+            reads_frame = true
+        elseif src == "obj" then
             sw, sh = o.w, o.h
         elseif bsize[src] then
             sw, sh = bsize[src][1], bsize[src][2]
@@ -938,6 +962,8 @@ function run_script_control(id, values)
             if not image_size then return false end
             sw, sh = image_size[1], image_size[2]
         end
+        -- frm への書き込みは、元の大きさが画面と同じときだけ。
+        if dst == "frm" and not (sw == 1920 and sh == 1080) then return false end
         local entry = {op = "copy", dst = dst, src = src}
         if sw then
             entry.w, entry.h = floor(sw), floor(sh)
@@ -1077,7 +1103,7 @@ function run_script_control(id, values)
     limit()
     if not ok then return {problem = tostring(reason), logs = logs, mes_text = mes_text, chunk_at = chunk_at} end
     local result = {problem = "", mes_text = mes_text, chunk_at = chunk_at, effects = effects, list = list, logs = logs, obj_changed = obj_changed,
-        effect_all = effect_all, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm}
+        effect_all = effect_all, reads_frame = reads_frame, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz", "sx", "sy"}) do
         local value = tonumber(o[name])
         if value == nil or value ~= value or value == huge or value == -huge then
@@ -1222,6 +1248,9 @@ static func _finish_list(result: Dictionary) -> void:
 			continue
 		ops.append(op)
 		var kind := str(op.op)
+		# frm への copybuffer と、色つきの clearbuffer("frm") も「frm に描いた」ことにする（#2673 2h）。
+		if (kind == "copy" and str(op.get("dst")) == "frm") or (kind == "clear" and str(op.get("buf")) == "frm" and op.has("color")):
+			drew = true
 		if (kind == "draw" or kind == "poly") and op.to == "frm":
 			blend = str(op.blend)
 			drew = true
