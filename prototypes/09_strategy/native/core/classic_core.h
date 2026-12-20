@@ -77,6 +77,7 @@ struct ClassicPart {
 	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
 	bool send_target = false, joint_skill = false, origin = false;
 	bool vt_contact_before_finish = false; // Explicit VT contact activates the successful branch before expiry.
+	bool vt_warning_post_range = false; // Original decorative warning only.
 	bool vt_alpha_absolute_age = false; // Opt-in phase of an original visible, reversing alpha animation.
 	bool vt_d360_hitbox = false; // 原作移植の縦長弾だけ判定を回す。
 	float d360_adj = 0.0f;
