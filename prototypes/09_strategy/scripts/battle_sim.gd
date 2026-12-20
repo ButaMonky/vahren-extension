@@ -5006,6 +5006,17 @@ static func line_event(text: String, unit: int) -> Dictionary:
 	return {"type": "line", "unit": unit, "text": words.replace("$", "\n").strip_edges(), "voice": voice}
 
 
+static func _classic_spin_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	# #2233: only the verified imported bento graphic; do not change native rotation.
+	if ref != "hk_b_bentou#b_bentou" or part.get("rotate") != -60 or not is_same(part.get("d360"), true) or part.get("movetype") != "throw":
+		return part
+	if part.get("func", "missile") != "missile" or part.get("follow") or part.get("homing") or part.get("homing2") or part.get("wave") or part.get("wave_rotate") or part.get("send_image_degree") or part.get("d360_adj") or part.get("start_degree") or part.get("start_degree_type") or part.get("vt_d360_hitbox"):
+		return part
+	var look := part.duplicate()
+	look["rotate"] = 60.0
+	return look
+
+
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
 # 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
 func _register_classic_skill(type_number: int, label: String, classic: Dictionary, known_types := {}) -> void:
@@ -5014,6 +5025,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		_target_warn("原作式の技（%s）の部品を読めませんでした。普通の兵として出します。" % label)
 		return
 	var numbers := PackedInt32Array()
+	var names: Array = classic.get("names", [])
 	var unit_index: Dictionary = known_types   # 兵種 ID → 素の型の番号（召喚の兵種、#1583）
 	if unit_index.is_empty():
 		unit_index = {}
@@ -5040,14 +5052,14 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		if cutin_number >= 0:
 			native_fields["cutin"] = cutin_number
 		var number: int = native.add_classic_part(native_fields)
+		var ref := str(names[numbers.size()]) if numbers.size() < names.size() else ""
 		numbers.append(number)
-		_note_classic_look(number, part)
+		_note_classic_look(number, _classic_spin_look_fields(ref, part))
 	for link: Array in classic.get("next", []):
 		var targets := PackedInt32Array()
 		for to: int in link[2]:
 			targets.append(numbers[to])
 		native.set_classic_part_next(numbers[link[0]], link[1], targets)
-	var names: Array = classic.get("names", [])
 	for i in mini(names.size(), numbers.size()):
 		# 外部から元の技を指定したときに、部下用の音声を除いた部品で置き換えない。
 		if classic.get("leader_grant", false) and "@" in str(parts[i].get("msg", "")):
