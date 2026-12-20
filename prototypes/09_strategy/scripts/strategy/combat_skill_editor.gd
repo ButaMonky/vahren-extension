@@ -1943,11 +1943,32 @@ func _reload() -> void:
 	for id: String in skills:
 		_skills.add_item(skills[id].name)
 		_skills.set_item_metadata(_skills.item_count - 1, id)
+	_refresh_skill_labels(skills)
 	if not skills.has(_active):
 		_active = skills.keys()[0] if not skills.is_empty() else ""
 	if not _active.is_empty():
 		_skills.select(skills.keys().find(_active))
 	_show_skill(_active)
+
+
+# 末尾が見切れても区別できるよう、同名の行だけ先頭に短い通し番号を出す。
+func _refresh_skill_labels(skills: Dictionary, previous: Variant = null, current: Variant = null) -> void:
+	var rows_by_name := {}
+	for row in _skills.item_count:
+		var id: String = _skills.get_item_metadata(row)
+		var label: String = skills[id].name
+		if previous != null and label != previous and label != current:
+			continue
+		var rows: Array = rows_by_name.get(label, [])
+		rows.append(row)
+		rows_by_name[label] = rows
+	for label: String in rows_by_name:
+		var rows: Array = rows_by_name[label]
+		var duplicate := rows.size() > 1
+		for rank in rows.size():
+			var row: int = rows[rank]
+			_skills.set_item_text(row, "[%d] %s" % [rank + 1, label] if duplicate else label)
+			_skills.set_item_tooltip(row, _skills.get_item_metadata(row) if duplicate else "")
 
 
 # 放物線は着弾時に一度だけ範囲判定を行う。
@@ -2594,8 +2615,9 @@ func _show_skill(id: String) -> void:
 	name_field.placeholder_text = "技の名前"
 	name_field.text = skill.name
 	name_field.text_changed.connect(func(value: String):
+		var previous: String = skill.name
 		skill.name = value
-		_skills.set_item_text(scenario.battle_skills.keys().find(id), value)
+		_refresh_skill_labels(scenario.battle_skills, previous, value)
 		edited.emit())
 	_settings.add_child(name_field)
 	# 原作式の技（#1492）は部品の木を持つ。専用の画面（#1497）で、真ん中の列に部品の木・再生・Lua、

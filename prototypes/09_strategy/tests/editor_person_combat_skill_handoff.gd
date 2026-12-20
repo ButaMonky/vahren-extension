@@ -7,8 +7,9 @@ const Loader := preload("res://scripts/data_loader.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const PERSON := "escort"
 const OTHER_PERSON := "pilot"
-const OLD_SKILL := "shore_strike"
-const NEW_SKILL := "gate_strike"
+const OLD_SKILL := "gate_strike_" + "very_long_shared_skill_id_tail_2"
+const NEW_SKILL := "gate_strike_" + "very_long_shared_skill_id_tail_1"
+const LONG_NAME := "Twin strike with a deliberately long shared name for the narrow skill list"
 
 var _passed := 0
 var _failed := 0
@@ -22,14 +23,14 @@ func _run() -> void:
 	if DisplayServer.get_name() != "headless":
 		root.mode = Window.MODE_WINDOWED
 		root.borderless = true
-		root.size = Vector2i(1920, 1080)
+		root.size = Vector2i(1366, 768) if OS.get_environment("VAHREN_SKILL_NARROW") == "1" else Vector2i(1920, 1080)
 	var map := MapEditor.new()
 	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
 	data.persons[0].name = "浜の案内役"
 	data.persons[1].name = "浜の案内役"
 	data.persons[0].erase("battle_skill")
 	data.persons[1].battle_skill = OLD_SKILL
-	data["battle_skills"] = {NEW_SKILL: Skill.spear("門の構え"), OLD_SKILL: Skill.spear("浜の構え")}
+	data["battle_skills"] = {NEW_SKILL: Skill.spear(LONG_NAME), OLD_SKILL: Skill.spear(LONG_NAME), "unique_skill": Skill.spear("Unique strike")}
 	map.initial_data = data
 	root.add_child(map)
 	await process_frame
@@ -78,8 +79,57 @@ func _visit(map: Control) -> void:
 	_check(skills._people.get_selected_metadata() == PERSON and skills._active == OLD_SKILL
 		and skills._people.get_item_text(0) != skills._people.get_item_text(1), "正しい人材と割当済みの技が選ばれ、同名者を区別できる")
 	await _capture("person-skill-assignment.png")
-	skills._skills.select(0)
-	skills._skills.item_selected.emit(0)
+	var skill_list := skills.find_child("SkillList", true, false) as ItemList
+	var first := skill_list.get_item_text(0)
+	var second := skill_list.get_item_text(1)
+	_check(first == "[1] " + LONG_NAME and second == "[2] " + LONG_NAME,
+		"同名の技だけ名前の前に短い区別がある")
+	_check(skill_list.get_item_tooltip(0) == NEW_SKILL and skill_list.get_item_tooltip(1) == OLD_SKILL,
+		"同じ接頭記号を持つ長い技IDも省略せず案内する")
+	_check(skill_list.get_item_text(2) == "Unique strike" and skill_list.get_item_tooltip(2).is_empty(),
+		"固有名の表示と案内は従来のまま")
+	_check(skill_list.get_item_metadata(0) == NEW_SKILL and skill_list.get_item_metadata(1) == OLD_SKILL
+		and skill_list.get_item_metadata(2) == "unique_skill" and skill_list.is_selected(1),
+		"技IDと取り込み順、割り当て済みの選択は変わらない")
+	if DisplayServer.get_name() != "headless" and OS.get_environment("VAHREN_SKILL_NARROW") == "1":
+		var font := skill_list.get_theme_font("font")
+		var font_size := skill_list.get_theme_font_size("font_size")
+		var first_width := font.get_string_size(first, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var prefix_width := font.get_string_size("[1] ", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		_check(root.size.x <= 1366 and prefix_width < skill_list.size.x and first_width > skill_list.size.x,
+			"狭幅では末尾が見切れる長名でも、左の番号が幅内に残る")
+	skills._reload()
+	await process_frame
+	await process_frame
+	_check(first == skill_list.get_item_text(0) and second == skill_list.get_item_text(1) and skill_list.is_selected(1),
+		"同じ一覧を組み直しても番号と選択が揺れない")
+	var viewport_click := DisplayServer.get_name() != "headless" and OS.get_environment("VAHREN_SKILL_NARROW") != "1"
+	if viewport_click:
+		var point := Vector2(skills.position) + skill_list.get_global_rect().position 			+ Vector2(14, skill_list.get_item_rect(0).get_center().y)
+		for down in [true, false]:
+			var event := InputEventMouseButton.new()
+			event.button_index = MOUSE_BUTTON_LEFT
+			event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+			event.pressed = down
+			event.position = point
+			event.global_position = point
+			root.push_input(event, true)
+	else:
+		skill_list.select(0)
+		skill_list.item_selected.emit(0)
+	await process_frame
+	_check(skills._active == NEW_SKILL and skill_list.is_selected(0), "先頭の行で同じ技IDが選ばれる")
+	var rename := skills.find_child("SkillName", true, false) as LineEdit
+	rename.text = "Renamed strike"
+	rename.text_changed.emit(rename.text)
+	_check(skill_list.get_item_text(0) == "Renamed strike" and skill_list.get_item_text(1) == LONG_NAME
+		and skill_list.get_item_tooltip(0).is_empty() and skill_list.get_item_tooltip(1).is_empty()
+		and skill_list.is_selected(0), "改名で同名が解消されたら両方の番号と案内を外す")
+	rename.text = LONG_NAME
+	rename.text_changed.emit(rename.text)
+	_check(skill_list.get_item_text(0) == "[1] " + LONG_NAME and skill_list.get_item_text(1) == "[2] " + LONG_NAME
+		and skill_list.get_item_tooltip(0) == NEW_SKILL and skill_list.get_item_tooltip(1) == OLD_SKILL
+		and skill_list.is_selected(0), "改名で同名に戻ると両方を付け直し、同じ技を選んだまま")
 	_check(_press(skills, "選んだ人材に割り当てる") and map.doc.data.persons[1].battle_skill == NEW_SKILL
 		and map.doc.data.persons[0].id == OTHER_PERSON and not map.doc.data.persons[0].has("battle_skill"),
 		"選んだ人材だけに技を割り当てる")
