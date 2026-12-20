@@ -182,10 +182,10 @@ func _store_scenario() -> void:
 	var scenario: Dictionary = _scenarios[_selected]
 	scenario.id = _scenario_id.text.strip_edges()
 	scenario.name = _scenario_name.text.strip_edges()
-	_scenario_picker.set_item_text(_selected, _scenario_caption(scenario))
 	for entry: Dictionary in _role_inputs:
 		entry.row.role_id = entry.id_field.text.strip_edges()
 		entry.row.role_name = entry.name_field.text.strip_edges()
+	_refresh_role_requirement()
 
 
 func select_scenario(index: int) -> void:

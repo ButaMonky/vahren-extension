@@ -59,6 +59,13 @@ func run() -> void:
 	form._scenario_picker.select(1)
 	form._scenario_picker.item_selected.emit(1)
 	await process_frame
+	chk("役割未入力" in form._scenario_picker.get_item_text(1),"選択した未入力項目に一覧の目印がある")
+	var incomplete := form.build_draft()
+	chk(other_caption in incomplete.problem and "役割未入力" in form._scenario_picker.get_item_text(1),"下書き検査の後にも選択中の目印を保持")
+	form.get_ok_button().pressed.emit()
+	await process_frame
+	chk(other_caption in form._problem.text and "役割未入力" in form._scenario_picker.get_item_text(1)
+		and DirAccess.get_directories_at(tmp).is_empty(),"選択中の未入力で出力拒否後も目印を保持")
 	edit(form._role_inputs[0].id_field,"second_role")
 	var ready := form.build_draft()
 	chk(ready.problem.is_empty() and ready.draft.scenarios.size()==2 and ready.draft.scenarios[0].factions.has("first_role") and ready.draft.scenarios[1].factions.has("second_role"),"有効な2本は各役割へ対応")
