@@ -416,6 +416,8 @@ class Timeline extends Control:
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
 	const WAVE_READY_MP3_LIMIT := 4
+	const MIXED_WAV_PREFIX_BUDGET_USEC := 480
+	const MIXED_WAV_PREFIX_SECONDS := 0.25
 	const FPS := 60.0
 	var workbench
 	var dragging := false
@@ -744,11 +746,44 @@ class Timeline extends Control:
 				break
 
 
+	# 圧縮音声より後ろの選択済みPCMは、最初の見える山だけを同じ予算内で先に作る。
+	func _advance_selected_mixed_wav(until: int) -> void:
+		if not show_waveform or _waveforms.size() < 2:
+			return
+		var selected_track: Dictionary = workbench._current()
+		var source := String(selected_track.get("source", ""))
+		if selected_track.get("kind") != "audio" or selected_track.has("clear_audio_buffer") \
+				or source.get_extension().to_lower() != "wav" or float(selected_track.get("source_in", 0.0)) > 0.0:
+			return
+		var wave: Waveform = _waveforms.get(source)
+		if wave == null or wave.done or wave.analyzed >= MIXED_WAV_PREFIX_SECONDS:
+			return
+		var cached: Variant = workbench._canvas._sounds.get(Rig.image_path(Canvas.SOURCE_BASE, source))
+		if not cached is AudioStreamWAV:
+			return
+		var compressed_ahead := false
+		for earlier: String in _waveforms:
+			if earlier == source:
+				break
+			if not _waveforms[earlier].done and earlier.get_extension().to_lower() in ["mp3", "ogg"]:
+				compressed_ahead = true
+				break
+		if not compressed_ahead:
+			return
+		var limit := mini(until, Time.get_ticks_usec() + MIXED_WAV_PREFIX_BUDGET_USEC)
+		var before := wave.analyzed
+		while not wave.done and wave.analyzed < MIXED_WAV_PREFIX_SECONDS and Time.get_ticks_usec() < limit:
+			wave.advance()
+		if wave.done or wave.analyzed != before:
+			queue_redraw()
+
+
 	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
 	func _process(_delta: float) -> void:
 		_advance_wav_view()
 		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
 		_advance_wave_prefix()
+		_advance_selected_mixed_wav(until)
 		for source: String in _waveforms:
 			var wave: Waveform = _waveforms[source]
 			# 表示を外したWAVは概要解析を止め、再表示時に読みかけのまま再開する。
