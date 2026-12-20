@@ -14,6 +14,7 @@ extends RefCounted
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
 const Render := preload("cutscene_script_render.gd")
+const Assets := preload("cutscene_script_assets.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -724,6 +725,18 @@ function run_script_control(id, values)
         return cur_img
     end
 
+    -- 大きさを測る道具（Godot 側）を呼ぶ。1回の文で 256 回まで。測れなければ nil。
+    local measure_calls = 0
+    local function measure(kind, ...)
+        if not asset_measure or measure_calls >= 256 then return nil end
+        measure_calls = measure_calls + 1
+        local m = asset_measure(kind, {...})
+        if type(m) ~= "table" or type(m[1]) ~= "number" or m[1] <= 0 or m[2] <= 0 then return nil end
+        return m
+    end
+    local figure_names = {["背景"] = true, ["円"] = true, ["四角形"] = true, ["三角形"] = true, ["五角形"] = true,
+        ["六角形"] = true, ["星型"] = true, ["ハート"] = true}
+
     local load_kinds = {figure = "figure", image = "image", text = "text", ["text.layout"] = "text.layout",
         textlayout = "text.layout", movie = "movie", ["movie.frame"] = "movie.frame", ["movie.info"] = "movie.info",
         layer = "layer", before = "before", tempbuffer = "tempbuffer", framebuffer = "framebuffer"}
@@ -767,19 +780,33 @@ function run_script_control(id, values)
             region = {x0, y0, x1 - x0, y1 - y0}
         end
         if n_entries >= ENTRY_LIMIT then return false end
+        -- 画像・SVG の図形は先に大きさを測り、読めなければ false（物の画像は変えない）。
+        local found
+        if kind == "image" or (kind == "figure" and type(args[1]) == "string" and not figure_names[args[1]]) then
+            if type(args[1]) ~= "string" then return false end
+            found = measure("image", args[1])
+            if not found then return false end
+        elseif kind == "figure" and not figure_names[args[1]] then
+            return false
+        end
         local id = replace_image()
         local w, h = 0, 0
+        if found then
+            w, h = found[1], found[2]
+            o.w, o.h = w, h
+        end
         if region then
             args = region
             w, h = region[3], region[4]
             o.w, o.h = w, h
         end
-        if kind == "figure" then
-            local size = clamp(args[3] or 100, 1, 4096)
+        if kind == "figure" and figure_names[args[1]] then
+            local size = clamp(args[3] or 100, 1, 4000)
             local aspect = clamp(args[6] or 0, -100, 100)
             w = size * (1 - (aspect > 0 and aspect or 0) / 100)
             h = size * (1 + (aspect < 0 and aspect or 0) / 100)
             w, h = floor(w + 0.5), floor(h + 0.5)
+            if args[1] == "背景" then w, h = 1920, 1080 end
             if w < 1 then w = 1 end
             if h < 1 then h = 1 end
             o.w, o.h = w, h
@@ -803,6 +830,12 @@ function run_script_control(id, values)
             return false
         end
         if not usable(dst) or not usable(src) then return false end
+        local image_size
+        if string.sub(src, 1, 6) == "image:" then
+            image_size = measure("image", string.sub(src, 7))
+            if not image_size then return false end
+            sw, sh = image_size[1], image_size[2]
+        end
         local entry = {op = "copy", dst = dst, src = src}
         if sw then
             entry.w, entry.h = floor(sw), floor(sh)
@@ -816,7 +849,7 @@ function run_script_control(id, values)
             -- 画像は先に読み込みの命令を出し、その番号を使う。
             img_count = img_count + 1
             local id = img_count
-            add_entry({op = "load", img = id, kind = "image", w = 0, h = 0, args = {string.sub(src, 7)}})
+            add_entry({op = "load", img = id, kind = "image", w = sw, h = sh, silent = true, args = {string.sub(src, 7)}})
             entry.img = id
             if dst == "obj" then
                 cur_img, obj_changed = id, true
@@ -1258,6 +1291,8 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		_vm = ClassDB.instantiate("LuaAPI")
 		_vm.memory_limit = 8 * 1024 * 1024
 		_vm.bind_libraries(["base", "math", "string", "table", "debug", "os"])
+		# 大きさを測る道具（段階2e）。Lua はファイルに触らず、この関数に聞く。
+		_vm.push_variant("asset_measure", Callable(Assets, "measure"))
 		var status = _vm.do_string(DRIVER)
 		if not _vm.function_exists("run_script_control"):
 			_vm = null

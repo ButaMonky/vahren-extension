@@ -16,6 +16,7 @@
 extends RefCounted
 
 const Filters := preload("cutscene_filter_objects.gd")
+const Assets := preload("cutscene_script_assets.gd")
 
 # フィルタ効果の並びに入る段の名前（以前の「スクリプト制御(写し)」の置き換え）。
 const TITLE := "スクリプト制御(描画)"
@@ -215,13 +216,17 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 		var alpha := clampf(float(place.alpha), 0.0, 1.0)
 		var points := PackedVector2Array()
 		var piece := {"source": "after", "uvs": uvs, "color": Color(1.0, 1.0, 1.0, alpha)}
-		if kind == "pass" or kind == "solid":
+		if kind == "pass" or kind == "solid" or kind == "texture":
 			# 読み込み・バッファの絵は、その絵の大きさで物の中心に置く。
 			for corner: Vector2 in centered_corners(ref.size):
 				points.append(basis * (move * corner))
 			if kind == "pass":
 				piece.source = "buffer"
 				piece.pass = int(ref.pass)
+				piece.uvs = ref_uvs(ref)
+			elif kind == "texture":
+				piece.source = "texture"
+				piece.texture = ref.texture
 				piece.uvs = ref_uvs(ref)
 			else:
 				piece.source = "solid"
@@ -271,6 +276,10 @@ static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, 
 				if kind == "pass":
 					piece.source = "buffer"
 					piece.pass = int(ref.pass)
+				elif kind == "texture":
+					piece.source = "texture"
+					piece.texture = ref.texture
+					piece.tex_id = ref.texture.get_instance_id()
 				else:
 					piece.source = "solid"
 					var fill: Color = ref.color
@@ -340,6 +349,17 @@ static func _op_size(entry: Dictionary, fallback := Vector2.ZERO) -> Vector2:
 
 static func _plan_load(state: Dictionary, entry: Dictionary) -> void:
 	var ref := {"kind": "none"}
+	var loaded := str(entry.get("kind"))
+	if loaded == "figure" or loaded == "image":
+		# 図形・画像は作品のフォルダの中だけ（cutscene_script_assets.gd の resolve を通る）。読めなければ元の物のまま。
+		var args: Array = entry.get("args", [])
+		var found: Dictionary = Assets.figure_ref(args) if loaded == "figure" else Assets.image_ref(str(args[0]) if not args.is_empty() else "")
+		if not found.is_empty():
+			ref = found
+		state.refs[int(entry.get("img", 0))] = ref
+		if not bool(entry.get("silent", false)):
+			state.object_image = int(entry.get("img", 0))
+		return
 	if str(entry.get("kind")) == "tempbuffer":
 		var tmp: Variant = _buffer_of(state, "tmp")
 		var args: Array = entry.get("args", [])
@@ -444,7 +464,7 @@ static func _open_pass(state: Dictionary, size: Vector2, base: Dictionary) -> Va
 	match str(base.kind):
 		"solid":
 			created.color = base.color
-		"pass", "input":
+		"pass", "input", "texture":
 			created.items.append({"ref": _read_ref(state, base), "place": _still_place(), "blend": "none", "sampler": "clip"})
 	state.passes.append(created)
 	return created
@@ -825,7 +845,7 @@ class BufferPass extends SubViewport:
 				continue
 			var blend := str(piece.blend)
 			var custom := BLEND_ORDER.find(blend) > 3
-			var key := "%s|%s|%s|%s" % [piece.source, piece.get("pass", -1), piece.dot, blend]
+			var key := "%s|%s|%s|%s" % [piece.source, piece.get("pass", piece.get("tex_id", -1)), piece.dot, blend]
 			if layer == null or custom or key != last_key:
 				if custom:
 					# 下の絵を読む合成は、その直前までの絵を写してから重ねる。
@@ -848,6 +868,8 @@ class BufferPass extends SubViewport:
 			return _used.get(int(piece.pass))
 		if str(piece.source) == "after":
 			return _input
+		if str(piece.source) == "texture":
+			return piece.get("texture")
 		return null
 
 	func _material_of(blend: String) -> Material:
@@ -954,7 +976,7 @@ class Group extends Control:
 					image = _before
 				"after":
 					image = _image
-				"buffer":
+				"buffer", "texture":
 					image = piece.get("texture")
 				"solid":
 					image = null

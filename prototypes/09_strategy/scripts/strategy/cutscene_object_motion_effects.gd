@@ -12,6 +12,7 @@ const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
+const ScriptAssets := preload("cutscene_script_assets.gd")
 
 const FPS := 60.0
 # AviUtl2 の画面の大きさ（演出の舞台と同じ）。
@@ -58,9 +59,10 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 		if heading.get("upper") is bool:
 			upper = heading.upper
 	context.options = {"enable_camera": camera, "clipping_upper_object": upper}
-	# obj.w・obj.h：今の段階で分かる物の大きさ（メッセージ窓の幅・高さ）。ほかの種類は 0 のまま。
-	if kind == "message_window" and pose.has("width") and pose.has("height"):
-		context.size = Vector2(float(pose.width), float(pose.height))
+	# obj.w・obj.h：物の元の画像の大きさ（測る道具 cutscene_script_assets.gd。測れない種類は 0 のまま）。
+	var measured := ScriptAssets.object_size(kind, track, pose)
+	if measured != Vector2.ZERO:
+		context.size = measured
 	# スクリプト制御が frm に描いたあとの、後ろのフィルタ効果の扱い（AviUtl2 と同じ）：
 	# 描いたら外す。obj.effect() を引数なしで呼んでいたら、描く段の前へ移す。slot は描く段の位置。
 	var drop_later := false

@@ -378,8 +378,19 @@ func _stage2a_list() -> void:
 	list = r.get("list", [])
 	_check(_ops(r) == "load,draw" and list[0].kind == "figure" and list[0].w == 80 and list[0].img == 1 and list[1].img == 1,
 		"2a load figure と、その後の draw の画像番号")
+	# 段階2e：image: は作品のフォルダの中の読める画像だけ。試験で一時フォルダに PNG を作って、そこを作品のフォルダにする。
+	var assets := load("res://scripts/strategy/cutscene_script_assets.gd")
+	var old_root: String = assets.root
+	var folder := "user://api-image-%s" % Time.get_ticks_usec()
+	DirAccess.make_dir_recursive_absolute(folder)
+	var tiny := Image.create(4, 3, false, Image.FORMAT_RGBA8)
+	tiny.save_png(folder.path_join("a.png"))
+	assets.root = folder
 	r = _go("obj.copybuffer('obj', 'image:a.png')")
 	_check(_ops(r) == "load,copy" and r.list[0].kind == "image" and r.list[1].img == r.list[0].img, "2a image: は load の op を先に出す")
+	assets.root = old_root
+	DirAccess.remove_absolute(folder.path_join("a.png"))
+	DirAccess.remove_absolute(folder)
 	# 悪い入力：行の長さが不揃い・循環する表・関数を渡しても止まらず、変な物を Godot へ渡さない
 	r = _go("local a = {0,0,0,0,0}\nobj.drawpoly({a, a, a, a, {0,0,0}, a, a, a})")
 	_check(str(r.get("problem", "")).is_empty() and r.get("list", []).size() == 1, "2a drawpoly 不揃いの行は手前の4つだけ使う")
