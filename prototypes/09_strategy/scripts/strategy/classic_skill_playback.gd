@@ -1,6 +1,6 @@
 # 原作式の技の下見（#1497 段階7）：小さな戦場で撃ち手が的へ技を使い、弾の位置と当たりを刻みごとに記録する。
 # 弾の動きと当たりは本番の戦闘と同じ C++ に任せ、ここでは画面用の位置だけを取る。作者の Lua は動かさない。
-# 見た目（#1689）：弾の高さ・不透明度・射線も刻みごとに取り、弾ごとの経過・出た弾の揺れ・消えた所の光を前もって数える
+# 見た目（#1689）：弾の高さ・不透明度・射線も刻みごとに取り、弾ごとの経過・出た弾の揺れ・命中した相手への光を前もって数える
 # （刻みの位置を動かしても同じ絵になるように）。決まりは戦闘画面と同じ classic_shot_looks.gd。
 extends RefCounted
 
@@ -12,6 +12,7 @@ const TICK_RATE := 30
 const CASTER_X := 2.5
 const MARGIN := 4
 const EVENT_HIT := 0
+const EVENT_CLASSIC_FLASH := 13
 const EVENT_STRIDE := 5
 const TARGET_HP := 100000.0
 
@@ -32,7 +33,7 @@ var rays: Array[PackedFloat32Array] = []
 # 刻みごとの弾の経過（秒）と進んだ向き（マス）。frames と同じ順。
 var ages: Array[PackedFloat32Array] = []
 var headings: Array[PackedVector2Array] = []
-# 出た弾の揺れ [出た刻み, 幅 px] と、消えた所の光 {"frame": 刻み, "pos": マス, "size": px, "part": 番号}。
+# 出た弾の揺れ [出た刻み, 幅 px] と、命中した相手への光 {"frame": 刻み, "pos": マス, "size": px, "part": 番号}。
 var shakes: Array = []
 var flashes: Array[Dictionary] = []
 # 部品の番号（C++）→ 見た目（classic_shot_looks.gd の style）。
@@ -114,13 +115,24 @@ func _run(skill: Dictionary, flat: Dictionary, attr_index: Dictionary) -> void:
 		rays.append(battle.get_classic_shot_rays() if has_rays else PackedFloat32Array())
 		_track(tracker, shots, i)
 		var events: PackedFloat32Array = battle.get_events()
+		var positions := PackedVector2Array()
 		for k in range(0, events.size(), EVENT_STRIDE):
 			if int(events[k]) == EVENT_HIT and int(events[k + 1]) == 0:
 				total += 1
+			elif int(events[k]) == EVENT_CLASSIC_FLASH:
+				if positions.is_empty():
+					positions = battle.get_positions()
+				var unit := int(events[k + 1])
+				var part := int(events[k + 4])
+				if unit >= 0 and unit < positions.size() and styles.has(part):
+					var style := style_of(part)
+					if style.flash:
+						var side: float = style.flash_size
+						flashes.append({"frame": i, "pos": positions[unit], "size": Vector2(side, side), "part": part})
 		hits.append(total)
 
 
-# 弾ごとの経過・向きと、出た弾の揺れ・消えた所の光を記録する（戦闘画面と同じ突き合わせ）。
+# 弾ごとの経過・向きと、出た弾の揺れ・命中した相手への光を記録する（戦闘画面と同じ突き合わせ）。
 func _track(tracker: RefCounted, shots: PackedFloat32Array, frame: int) -> void:
 	var change: Dictionary = tracker.update(shots, 1.0 / TICK_RATE)
 	var age := PackedFloat32Array()
@@ -134,9 +146,6 @@ func _track(tracker: RefCounted, shots: PackedFloat32Array, frame: int) -> void:
 		var amount: float = style_of(int(shots[row * Looks.SHOT_STRIDE])).shake
 		if amount > 0.0:
 			shakes.append([frame, amount])
-	for gone: Dictionary in change.vanished:
-		if style_of(int(gone.part)).flash:
-			flashes.append({"frame": frame, "pos": gone.pos, "size": gone.size, "part": int(gone.part)})
 
 
 # 部品の番号の見た目（無い番号は絵の無い弾）。
