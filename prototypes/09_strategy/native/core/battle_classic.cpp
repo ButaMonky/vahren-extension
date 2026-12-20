@@ -666,7 +666,7 @@ bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge)
 //   体力：最大で止め、戻した量を吸血の残り（heal_max）から引く（原作 +0xD8。回復そのものは残りで止めない）。
 //   魔力：0〜最大で止める（最大を超えて貯めた魔力も最大に戻る。原作と同じ）。
 //   能力：戦闘中の足し分（上限・下限は add_stat_bonus）。状態異常の値：status_floor〜status_hp で止める。all は 7 つ全部。
-float Battle::classic_heal_one(Unit &o, int stat, float amount) {
+float Battle::classic_heal_one(Unit &o, int stat, float amount, bool show_stat_icon) {
 	if (stat == -1 || stat == STAT_HP) {
 		const float before = o.hp;
 		o.hp = std::clamp(o.hp + amount, std::min(o.hp, 1.0f), o.max_hp);
@@ -677,7 +677,9 @@ float Battle::classic_heal_one(Unit &o, int stat, float amount) {
 	if (stat == STAT_MP) {
 		o.vt_mp = std::clamp(o.vt_mp + amount, 0.0f, std::max(0.0f, types[o.type].vt.mp));
 	} else if (stat >= STAT_ATTACK && stat < STAT_COUNT) {
-		add_stat_bonus(o, stat, amount);
+		const float changed = add_stat_bonus(o, stat, amount);
+		if (show_stat_icon && changed != 0.0f)
+			events.push_back({EV_SUPPORT_ICON, o.id, -1, SUPPORT_ICON_DIRECT | (changed < 0.0f ? SUPPORT_ICON_DOWN : 0), (float)stat, -1});
 	} else if (stat >= HEAL_STAT_STATUS && stat <= HEAL_STAT_ALL) {
 		const int first = stat == HEAL_STAT_ALL ? 0 : stat - HEAL_STAT_STATUS;
 		const int last = stat == HEAL_STAT_ALL ? VT_STATUS_COUNT - 1 : first;
@@ -689,8 +691,8 @@ float Battle::classic_heal_one(Unit &o, int stat, float amount) {
 }
 
 // 部品の stat どおりに足す。add2 の並びなら、add_all で全部、そうでなければ当たるたびに1つを乱数で選ぶ（原作 0x5514F0〜0x551574）。
-float Battle::classic_heal_apply(Unit &o, int stat, float amount) {
-	if (!(stat >= 0 && (stat & HEAL_STAT_LIST))) return classic_heal_one(o, stat, amount);
+float Battle::classic_heal_apply(Unit &o, int stat, float amount, bool show_stat_icon) {
+	if (!(stat >= 0 && (stat & HEAL_STAT_LIST))) return classic_heal_one(o, stat, amount, show_stat_icon);
 	const int mask = stat & HEAL_STAT_MASK;
 	int names[HEAL_STAT_ALL + 1];
 	int count = 0;
@@ -700,10 +702,10 @@ float Battle::classic_heal_apply(Unit &o, int stat, float amount) {
 	if (count == 0) return 0.0f;
 	if (stat & HEAL_STAT_PICK_ONE) {
 		const int pick = std::min(count - 1, (int)std::floor(rng.randf() * (float)count));
-		return classic_heal_one(o, names[pick], amount);
+		return classic_heal_one(o, names[pick], amount, show_stat_icon);
 	}
 	float recovered = 0.0f;
-	for (int i = 0; i < count; i++) recovered += classic_heal_one(o, names[i], amount);
+	for (int i = 0; i < count; i++) recovered += classic_heal_one(o, names[i], amount, show_stat_icon);
 	return recovered;
 }
 
@@ -882,7 +884,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 			if (classic.cast_part(classic_book, part_index, type.classic_skill, caster.id, caster.team, origin, aim, target->id,
 					bridge) > 0) {
 				// 原作0x54E304。能力を付与してから到達時に画像だけを出す。
-				if (support_arc(heal)) classic_heal_apply(*target, heal.stat, amount);
+				if (support_arc(heal)) classic_heal_apply(*target, heal.stat, amount, false);
 				any = true;
 			}
 			continue;
