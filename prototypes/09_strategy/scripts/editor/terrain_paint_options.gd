@@ -126,6 +126,7 @@ static func _gradient(wb, box: VBoxContainer, config: Dictionary, changed: Calla
 	if not config.get("gradient_curve"): config.gradient_curve = RepeatCurve.new()
 	var curve_box := CurveEditor.new()
 	curve_box.name = "TerrainGradientCurve"
+	curve_box.show_point_cursor = true
 	curve_box.curve = config.gradient_curve
 	curve_box.visible = curve_mode.selected == 1
 	curve_box.changed.connect(changed)
