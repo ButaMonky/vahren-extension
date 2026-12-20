@@ -230,6 +230,7 @@ static func style(part: Dictionary) -> Dictionary:
 	out.skip_numbered_body = is_same(part.get("vt_missing_numbered_image"), true) \
 			and _int(part.get("anime"), 0) > 0 and not out.caster_image \
 			and not String(out.image).is_empty()
+	out.caster_mirror_uv = out.caster_image and not out.face and is_same(part.get("vt_caster_mirror_uv"), true)
 	Blend.apply(part, out)
 	# bright は原作では画像の RGB に色を足してから通常のα合成（0x4C4295、#2251）。
 	# 黒を足す場合は画像そのもの。黒を乗算して背景へ加算すると飛行中ずっと見えない。
@@ -459,8 +460,29 @@ static func linear_frame_texture(tex: Texture2D, region: Rect2, scale: float) ->
 	return _linear_frames[key]
 
 
+# Original ordinary @@ render: direction 4..7 uses horizontal UV remap 0x1032.
+static func caster_mirror_for_heading(world_heading: Vector2) -> bool:
+	if world_heading.length_squared() < 1e-10:
+		return false
+	var slot := floori(fposmod(atan2(-world_heading.x, -world_heading.y) + PI / 8.0, TAU) / (PI / 4.0)) & 7
+	return slot >= 4
+
+
+static func image_scale(mirror_x: bool) -> Vector2:
+	return Vector2(-1.0 if mirror_x else 1.0, 1.0)
+
+
+static func image_uvs(region: Rect2, tex_size: Vector2, mirror_x: bool) -> PackedVector2Array:
+	var uv0 := region.position / tex_size
+	var uv1 := region.end / tex_size
+	var left_u := uv1.x if mirror_x else uv0.x
+	var right_u := uv0.x if mirror_x else uv1.x
+	return PackedVector2Array([Vector2(left_u, uv0.y), Vector2(right_u, uv0.y),
+			Vector2(right_u, uv1.y), Vector2(left_u, uv1.y)])
+
+
 static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center: Vector2, size: Vector2, rot: float,
-		color: Color, look: Dictionary) -> void:
+		color: Color, look: Dictionary, mirror_x: bool = false) -> void:
 	var half := size * 0.5
 	var scale := maxf(absf(size.x) / maxf(region.size.x, 1.0), absf(size.y) / maxf(region.size.y, 1.0))
 	var frame := linear_frame_texture(tex, region, scale)
@@ -473,18 +495,15 @@ static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center
 		if float(look.alpha_butt) >= 0.0:
 			color.a = _edge_alpha(roundi(color.a * 255.0), look.alpha_butt)
 		var rect := Rect2(center - half, size)
-		if rot != 0.0:
-			canvas.draw_set_transform(center, rot)
+		if rot != 0.0 or mirror_x:
+			canvas.draw_set_transform(center, rot, image_scale(mirror_x))
 			rect.position = -half
 		canvas.draw_texture_rect_region(draw_tex, rect, region, color, false, false)
-		if rot != 0.0:
+		if rot != 0.0 or mirror_x:
 			canvas.draw_set_transform(Vector2.ZERO)
 		return
 	var corners := [Vector2(-half.x, -half.y), Vector2(half.x, -half.y), Vector2(half.x, half.y), Vector2(-half.x, half.y)]
-	var tex_size := tex.get_size()
-	var uv0 := region.position / tex_size
-	var uv1 := region.end / tex_size
-	var uvs := PackedVector2Array([uv0, Vector2(uv1.x, uv0.y), uv1, Vector2(uv0.x, uv1.y)])
+	var uvs := image_uvs(region, tex.get_size(), mirror_x)
 	var points := PackedVector2Array()
 	for corner: Vector2 in corners:
 		points.append(center + corner.rotated(rot))
