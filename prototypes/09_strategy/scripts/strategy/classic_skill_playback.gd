@@ -32,6 +32,7 @@ var looks: Array[PackedFloat32Array] = []
 var rays: Array[PackedFloat32Array] = []
 # 刻みごとの弾の経過（秒）と進んだ向き（マス）。frames と同じ順。
 var ages: Array[PackedFloat32Array] = []
+var anime_activity: Array[PackedInt32Array] = []
 var headings: Array[PackedVector2Array] = []
 # 出た弾の揺れ [出た刻み, 幅 px] と、命中した相手への光 {"frame": 刻み, "pos": マス, "size": px, "part": 番号}。
 var shakes: Array = []
@@ -107,10 +108,14 @@ func _run(skill: Dictionary, flat: Dictionary, attr_index: Dictionary) -> void:
 	var tracker := Looks.Tracker.new()
 	var has_looks: bool = battle.has_method(&"get_classic_shot_looks")
 	var has_rays: bool = battle.has_method(&"get_classic_shot_rays")
+	var has_anime_activity: bool = battle.has_method(&"get_classic_shot_activity") and (styles.values().any(func(look: Dictionary) -> bool: return look.native_anime_clock))
 	for i in FRAMES:
 		battle.step()
 		var shots: PackedFloat32Array = battle.get_classic_shots()
 		frames.append(shots)
+		if has_anime_activity:
+			var activity: PackedInt32Array = battle.get_classic_shot_activity()
+			anime_activity.append(activity if activity.size() * Looks.SHOT_STRIDE == shots.size() else PackedInt32Array())
 		looks.append(battle.get_classic_shot_looks() if has_looks else PackedFloat32Array())
 		rays.append(battle.get_classic_shot_rays() if has_rays else PackedFloat32Array())
 		_track(tracker, shots, i)
