@@ -4,9 +4,12 @@
 
 ```scope
 allow: docs/codex/tasks/ISSUE-2237-contact-success-optin.md
+allow: prototypes/09_strategy/bin/libbattle.windows.x86_64.dll
 allow: prototypes/09_strategy/scripts/classic_skill.gd
 allow: prototypes/09_strategy/native/core/classic_core.h
 allow: prototypes/09_strategy/native/core/classic_core.cpp
 allow: prototypes/09_strategy/native/godot/battle_native_classic.cpp
 allow: prototypes/09_strategy/tests/check_contact_optin_2237.gd
 ```
+
+公式Windows Native 50570245967 / SHA256 E412024C0068794CC0E376B9B083E68858EC21B62A811E2226DC2CE1B4C634A7。合成22/22、既存の銃口アニメ回帰を維持。
