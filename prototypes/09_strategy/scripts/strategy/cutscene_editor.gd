@@ -11974,10 +11974,14 @@ func _choose_mask_png(track: Dictionary) -> void:
 	chooser.file_selected.connect(func(path: String):
 		var image := Image.new()
 		if path.get_extension().to_lower() == "png" and image.load(path) == OK and not image.is_empty():
+			var previous := String(track.mask.get("source", ""))
+			var previous_preview := _canvas._textures.get(previous) as Texture2D
 			track.mask.kind = "png_alpha"
 			track.mask.source = ProjectSettings.localize_path(path)
 			_rebuild()
 			_changed("マスクの画像を変更", {}, true)
+			if previous == String(track.mask.source):
+				_refresh_histogram_reloaded_mask(previous, previous_preview)
 		else:
 			_rebuild()
 			_mask_file_problem = "PNG画像を開けませんでした。別の画像を選んでください。"
@@ -11988,6 +11992,24 @@ func _choose_mask_png(track: Dictionary) -> void:
 		_rebuild())
 	add_child(chooser)
 	chooser.popup_centered_ratio(0.65)
+
+
+# 同じ外部PNGを読み直した場合だけ、集計用マスクが持つ画像の中身を更新する。
+# 同じ画像オブジェクトを保つため、既に参照しているシェーダーや他の素材は作り直さない。
+func _refresh_histogram_reloaded_mask(source: String, previous_preview: Texture2D) -> void:
+	if not source.is_absolute_path() or not _histogram.is_visible_in_tree() or not is_same(_histogram._source, shot) \
+			or not is_instance_valid(_histogram._surface):
+		return
+	var old_mask := _histogram._surface._textures.get(source) as ImageTexture
+	var new_mask := _canvas._textures.get(source) as ImageTexture
+	if old_mask == null or new_mask == null or old_mask == new_mask or old_mask == previous_preview \
+			or old_mask == _scene_player.surface._textures.get(source):
+		return
+	var pixels := new_mask.get_image()
+	if pixels == null or pixels.is_empty():
+		return
+	old_mask.set_image(pixels)
+	_histogram._elapsed = 1.0
 
 
 func _clear_mask(track: Dictionary) -> void:
