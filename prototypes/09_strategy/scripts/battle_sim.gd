@@ -5083,6 +5083,27 @@ static func _classic_stone_cloud_look_fields(ref: String, part: Dictionary) -> D
 	return part
 
 
+# Preserve the terminal hude ground sprite's original minimum display width.
+static func _classic_hude_ground_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	if part.has("hude_ground_width"):
+		part = part.duplicate()
+		part.erase("hude_ground_width")
+	if ref != "hk_b_hude_a#b_hude_a_nt4" or not is_same(part.get("vt_draw"), true) or not is_same(part.get("ground"), true):
+		return part
+	if part.get("func") != "none" or String(part.get("image", "")).get_file() != "sakura_1.png":
+		return part
+	var expected := {"w": 68, "h": 84, "resize_w": -12, "resize_h": -4, "resize_a": -18, "a": 210, "time": 10}
+	for key: String in expected:
+		if part.get(key) != expected[key]:
+			return part
+	for key: String in ["resize_interval", "resize_reverse", "resize_start", "resize_w_start", "resize_w_min", "resize_w_max"]:
+		if part.has(key):
+			return part
+	var look := part.duplicate()
+	look["hude_ground_width"] = true
+	return look
+
+
 static func _classic_spin_look_fields(ref: String, part: Dictionary) -> Dictionary:
 	# #2233: paired imported dark-magic overlays; only the post-native appearance copy changes.
 	var spin := -30 if ref == "hk_m_dark#m_dark_nt4" else (30 if ref == "hk_m_dark#m_dark_nt4b" else 0)
@@ -5167,7 +5188,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var number: int = native.add_classic_part(native_fields)
 		numbers.append(number)
 		var look_fields := _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part))
-		_note_classic_look(number, _classic_stone_cloud_look_fields(ref, look_fields))
+		_note_classic_look(number, _classic_hude_ground_look_fields(ref, _classic_stone_cloud_look_fields(ref, look_fields)))
 		if number >= 0 and _classic_ru_laser_render_eligible(ref, part):
 			classic_ru_laser_render_parts[number] = true
 		# #2229: preserve every native number, not just the first registration of a ref.
