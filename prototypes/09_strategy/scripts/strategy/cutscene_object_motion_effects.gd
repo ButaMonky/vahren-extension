@@ -45,6 +45,18 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 		context.start = float(track.start)
 	if track.get("layer") is float or track.get("layer") is int:
 		context.layer = int(track.layer) + 1
+	# 帯の見出しの値（getoption("enable_camera")・("clipping_upper_object") の答え）。保存が無ければ既定
+	# （読み込んだ画像のクリッピング帯は、クリッピングが入りカメラ制御の対象は切れている）。
+	var clipped: bool = track.has("clip_base")
+	var heading: Variant = track.get("heading")
+	var camera := not clipped
+	var upper := clipped
+	if heading is Dictionary:
+		if heading.get("camera") is bool:
+			camera = heading.camera
+		if heading.get("upper") is bool:
+			upper = heading.upper
+	context.options = {"enable_camera": camera, "clipping_upper_object": upper}
 	# 効果で動かす前の位置。AviUtl2 の obj.ox・obj.oy（効果でずらした量）はここからの差。
 	var origin := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
 	# オブジェクト分割の後の個別オブジェクトの効果は、分けた破片ひとつずつの位置に掛ける（描くときに使う）。
