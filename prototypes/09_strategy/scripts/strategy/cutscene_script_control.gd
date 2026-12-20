@@ -16,6 +16,7 @@ const Fields := preload("cutscene_filter_fields.gd")
 const Render := preload("cutscene_script_render.gd")
 const Assets := preload("cutscene_script_assets.gd")
 const Layers := preload("cutscene_layers.gd")
+const Pixels := preload("cutscene_script_pixels.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -34,6 +35,14 @@ local floor = math.floor
 local huge = math.huge
 
 local function noop() end
+
+-- 画素の関数（#2673 段階3a）。画素そのものは Godot 側（cutscene_script_pixels.gd）が持ち、ここはその Callable を呼ぶだけ。
+-- 先に局所変数へ移す（文の中で何度も呼ぶので、大域の表を引かない）。
+local pixel_open, pixel_read, pixel_put, pixel_copy = pixel_open, pixel_read, pixel_put, pixel_copy
+local pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn =
+    pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn
+-- GPU にしか無い下地の説明（読み取り専用の使い回し）。
+local GPU_BASE = {"gpu"}
 
 -- ---- 実行ごとに入れ替わる状態（RGB の時間の割合や print の行に使う） ----
 local state = {time = 0, totaltime = 0}
@@ -503,6 +512,14 @@ function run_script_control(id, values)
         for _, v in ipairs(option_values.layers_live) do layers_live[floor(v)] = true end
     end
     local cache_names, cache_count = {}, 0
+    -- 画素の関数のバッファ番号：0＝obj、1＝frm、2＝tmp、3〜18＝cache（名前ごとに振る）、19＝multiobject の控え。
+    local slot_name = {[0] = "obj", "frm", "tmp"}
+    local slot_of = {obj = 0, frm = 1, tmp = 2}
+    -- 画素の関数の状態：pany＝画素の関数でバッファを開いたか、pt＝型（1 col・2 rgb・3 yc）、pget・pput＝読む先・書く先、
+    -- pblend＝書く時の合成（-1 置き換え・0 通常・1 加算・2 減算・3 乗算）。pbase＝バッファの下地の説明、popen＝開いた結果。
+    local pany, pt, pget, pput, pblend = false, 1, 0, 0, -1
+    local pbase, popen = {[0] = GPU_BASE}, {}
+    local px_reset, px_before_draw
     -- tmp・cache の今の大きさ（名前 → {幅, 高さ}）。obj の大きさは o.w・o.h。描き手（Godot）にも同じ大きさを渡す。
     local bsize = {}
     local cfg
@@ -579,6 +596,9 @@ function run_script_control(id, values)
         if cache_count >= 16 then return false end
         cache_names[cache] = true
         cache_count = cache_count + 1
+        -- 画素の関数のバッファ番号（3〜18）。
+        slot_of[name] = 2 + cache_count
+        slot_name[2 + cache_count] = name
         return true
     end
 
@@ -595,6 +615,7 @@ function run_script_control(id, values)
                     local tw, th = clamp(floor(b), 1, 4096), clamp(floor(c), 1, 4096)
                     bsize.tmp = {tw, th}
                     add_entry({op = "clear", buf = "tmp", w = tw, h = th})
+                    px_reset(2, {"clear", tw, th, -1})
                 end
             end
             refresh()
@@ -676,6 +697,7 @@ function run_script_control(id, values)
     local snap
     function o.draw(...)
         if n_draws >= DRAW_CAP then return end
+        if pany then px_before_draw() end
         n_draws = n_draws + 1
         n_entries = n_entries + 1
         if cfg.to == "frm" then frm_n = frm_n + 1 end
@@ -693,6 +715,7 @@ function run_script_control(id, values)
     -- obj.drawpoly：表の形は引数で見分ける。数が多い表は先頭だけ切り出し、細かい検査は Godot 側でする。
     function o.drawpoly(first, ...)
         if n_entries >= ENTRY_LIMIT then return end
+        if pany then px_before_draw() end
         local entry
         if type(first) == "table" then
             local rows = #first
@@ -766,6 +789,81 @@ function run_script_control(id, values)
         obj_changed = true
         refresh()
         return cur_img
+    end
+
+    -- ---- 画素の関数（#2673 段階3a） ----
+    -- バッファの大きさ（幅, 高さ）。まだ無いバッファは 0, 0。
+    local function psize(idx)
+        if idx == 0 then return floor(number_of(o.w)), floor(number_of(o.h)) end
+        if idx == 1 then return 1920, 1080 end
+        local s = bsize[slot_name[idx]]
+        if s then return s[1], s[2] end
+        return 0, 0
+    end
+
+    -- バッファを開く（下地を Godot 側に作らせる）。戻り値：1 CPU で作れた・2 前のコマの読み戻し・3 読み戻しがまだ無い・0 開けない。
+    -- 2・3 のときは読み戻しの命令を出す（次のコマのために読み直し続ける）。frm は 3d まで開けない。
+    local function px_open(idx)
+        local st = popen[idx]
+        if st then return st end
+        local base = pbase[idx]
+        if base == nil or idx == 1 then return 0 end
+        local w, h = psize(idx)
+        if w < 1 or h < 1 then return 0 end
+        pany = true
+        hook_allowed = 7
+        st = pixel_open(idx, base, w, h)
+        popen[idx] = st
+        if st == 2 or st == 3 then
+            add_entry({op = "readback", buf = slot_name[idx], w = w, h = h})
+        end
+        return st
+    end
+
+    -- 差分を描画リストへ出す。文の途中（last が偽）は 1回の文で 16 回まで、かつ Godot 側で写しが上限に収まるときだけ。
+    -- 出せなければ何もせず、書いた印は残るので文の最後にまとめて出る。
+    local emits = 0
+    local function px_emit(idx, last)
+        if not last then
+            if emits >= 16 then pixel_warn(2); return end
+            local pic = pixel_snapshot(idx, false)
+            if pic == 0 then pixel_warn(2); return end
+            emits = emits + 1
+            local w, h = psize(idx)
+            local entry = {op = "pixels", buf = slot_name[idx], pic = pic, w = w, h = h}
+            if idx == 0 then entry.prev = cur_img; entry.img = replace_image() end
+            add_entry(entry)
+            return
+        end
+        local w, h = psize(idx)
+        local entry = {op = "pixels", buf = slot_name[idx], pic = pixel_snapshot(idx, true), w = w, h = h}
+        if idx == 0 then entry.prev = cur_img; entry.img = replace_image() end
+        add_entry(entry)
+    end
+
+    -- そのバッファに書いた所があれば差分を出す（そのバッファを読む命令の前に呼ぶ）。
+    local function px_flush(idx)
+        local st = popen[idx]
+        if st and st > 0 and pixel_pending(idx) == 1 then px_emit(idx, false) end
+    end
+
+    -- 中身を丸ごと置き換える命令の後：下地の説明を替え、開いていた物は捨てる（書いた差分も捨てる）。
+    px_reset = function(idx, base)
+        pbase[idx] = base
+        local st = popen[idx]
+        if st ~= nil then
+            if st > 0 then pixel_drop(idx) end
+            popen[idx] = nil
+        end
+    end
+
+    -- 描く命令の前：描く元の物の差分を出す。tmp に描くなら tmp の差分も出し、tmp の下地は GPU の絵になる。
+    px_before_draw = function()
+        px_flush(0)
+        if target == "tmp" and pbase[2] ~= nil then
+            px_flush(2)
+            px_reset(2, GPU_BASE)
+        end
     end
 
     -- 大きさを測る道具（Godot 側）を呼ぶ。1回の文で 256 回まで。測れなければ nil。
@@ -849,6 +947,7 @@ function run_script_control(id, values)
             return w, h
         end
         local id = replace_image()
+        px_reset(0, GPU_BASE)
         o.w, o.h = w, h
         if align >= 0 then o.cx, o.cy = m[3], m[4] else o.cx, o.cy = 0, 0 end
         add_entry({op = "load", img = id, kind = "text", w = w, h = h, args = packed})
@@ -885,6 +984,7 @@ function run_script_control(id, values)
             if kind == "movie.frame" and type(args[2]) == "number" then index = floor(clamp(args[2], 0, m[2] - 1)) end
             if at ~= at or at == huge or at == -huge then at = 0 end
             local id = replace_image()
+            px_reset(0, {"movie", args[1], at, index})
             o.w, o.h = m[4], m[5]
             o.cx, o.cy = 0, 0
             add_entry({op = "load", img = id, kind = "movie", w = m[4], h = m[5], args = {args[1], at, index}})
@@ -905,6 +1005,7 @@ function run_script_control(id, values)
             end
             if x1 <= x0 or y1 <= y0 then return false end
             region = {x0, y0, x1 - x0, y1 - y0}
+            if pany then px_flush(2) end
         end
         -- 下の絵：範囲（画面の画素、左上が原点）と「透明度を保つ」。読む物は1コマ 4 個まで（Godot 側が数える）。
         if kind == "framebuffer" then
@@ -969,6 +1070,14 @@ function run_script_control(id, values)
         end
         o.cx, o.cy = 0, 0
         add_entry({op = "load", img = id, kind = kind, w = w, h = h, args = args})
+        -- 画素の下地の説明：画像・SVG は読んだ画像、名前の図形は図形、ほかは GPU の絵。
+        if kind == "image" or (kind == "figure" and not figure_names[args[1]]) then
+            px_reset(0, {"image", args[1]})
+        elseif kind == "figure" then
+            px_reset(0, {"figure", args[1], args[2], args[3], args[4], args[5], args[6]})
+        else
+            px_reset(0, GPU_BASE)
+        end
         return true
     end
 
@@ -999,6 +1108,13 @@ function run_script_control(id, values)
         end
         -- frm への書き込みは、元の大きさが画面と同じときだけ。
         if dst == "frm" and not (sw == 1920 and sh == 1080) then return false end
+        -- 画素：元が開いていれば、先に元の差分を出す（描画リストの順を守る）。
+        local sidx, didx = slot_of[src], slot_of[dst]
+        local clone_src = false
+        if sidx and pany and popen[sidx] and popen[sidx] > 0 then
+            px_flush(sidx)
+            clone_src = didx ~= sidx
+        end
         local entry = {op = "copy", dst = dst, src = src}
         if sw then
             entry.w, entry.h = floor(sw), floor(sh)
@@ -1023,6 +1139,14 @@ function run_script_control(id, values)
         end
         if dst == "tmp" then tmp_exists = true end
         add_entry(entry)
+        if didx and didx ~= 1 and didx ~= sidx then
+            local from = sidx and pbase[sidx]
+            if not from and string.sub(src, 1, 6) == "image:" then from = {"image", string.sub(src, 7)} end
+            px_reset(didx, from or GPU_BASE)
+            if clone_src then
+                if pixel_clone(didx, sidx) == 1 then popen[didx] = 1 else pbase[didx] = GPU_BASE end
+            end
+        end
         return true
     end
 
@@ -1060,6 +1184,7 @@ function run_script_control(id, values)
             tmp_exists = true
         end
         add_entry(entry)
+        if dst ~= "frm" then px_reset(slot_of[dst], {"clear", entry.w, entry.h, entry.color or -1}) end
         return true
     end
 
@@ -1070,6 +1195,7 @@ function run_script_control(id, values)
         if type(fn) ~= "function" or in_multi then return end
         hook_allowed = 7
         count = floor(clamp(count, 0, 4096))
+        if pany then px_flush(0) end
         local old_index, old_num = o.index, o.num
         local old_target, old_img = target, cur_img
         in_multi = true
@@ -1079,6 +1205,9 @@ function run_script_control(id, values)
             local ox, oy, oz, rx, ry, rz = t.ox, t.oy, t.oz, t.rx, t.ry, t.rz
             local zoom, alpha, cx, cy, cz = t.zoom, t.alpha, t.cx, t.cy, t.cz
             local aspect, sx, sy, w, h = o.aspect, o.sx, o.sy, o.w, o.h
+            -- 画素：obj の下地の説明と開いているかを覚え、開いていれば今の中身を控え（19 番）に写す。
+            local saved_base, saved_open, saved_ok = pbase[0], popen[0], false
+            if saved_open and saved_open > 0 then saved_ok = pixel_clone(19, 0) == 1 end
             o.index, o.num = i, count
             -- 関数の中で frm に描いたかを、描く命令の数の増え方で調べる。
             local before = frm_n
@@ -1089,6 +1218,19 @@ function run_script_control(id, values)
             t.zoom, t.alpha, t.cx, t.cy, t.cz = zoom, alpha, cx, cy, cz
             dirty = true
             o.aspect, o.sx, o.sy, o.w, o.h = aspect, sx, sy, w, h
+            if pany then
+                -- 画素も呼ぶ前へ戻す（中で開いた物は捨てる。控えに写せなかったときは GPU の絵から読み直す）。
+                local now_open = popen[0]
+                pbase[0], popen[0] = saved_base, saved_open
+                if saved_open and saved_open > 0 then
+                    if not (saved_ok and pixel_clone(0, 19) == 1) then
+                        pixel_drop(0)
+                        pbase[0], popen[0] = GPU_BASE, nil
+                    end
+                elseif now_open and now_open > 0 then
+                    pixel_drop(0)
+                end
+            end
             if failure ~= nil then break end
             if cur_img ~= old_img then cur_img = old_img; refresh() end
         end
@@ -1112,9 +1254,75 @@ function run_script_control(id, values)
     end
     local function set_chunk(i) chunk_at = floor(number_of(i)) end
 
+    -- ---- 画素の関数（getpixel・putpixel・copypixel・pixeloption、#2673 段階3a） ----
+    local pt_names = {col = 1, rgb = 2, yc = 3}
+    local pbuf_names = {object = 0, obj = 0, framebuffer = 1, frm = 1}
+    -- obj.pixeloption(名前, 値)：1回の文の中だけ覚える。知らない名前・値は何もしない。
+    function o.pixeloption(name, value)
+        if name == "type" then
+            pt = pt_names[value] or pt
+        elseif name == "get" then
+            pget = pbuf_names[value] or pget
+        elseif name == "put" then
+            pput = pbuf_names[value] or pput
+        elseif name == "blend" then
+            if value == nil then
+                pblend = -1
+            elseif type(value) == "number" and value >= 0 and value <= 3 then
+                pblend = floor(value)
+            end
+        end
+    end
+
+    -- 開いていない物を開いてから読む（開けなければ 0）。
+    local function slow_read(idx, x, y)
+        if px_open(idx) == 0 then return 0 end
+        return pixel_read(idx, x, y)
+    end
+
+    -- 命令数を節約するため、ふだんの道（col・開いている）を一番短くしてある（1画素 90 命令以下の約束）。
+    local yc_scale = 4096 / 255
+    function o.getpixel(x, y, ty)
+        if y == nil then return psize(pget) end
+        local v = pixel_read(pget, x, y)
+        if v < 0 then v = slow_read(pget, x, y) end
+        local a = v >> 24
+        ty = pt_names[ty] or pt
+        if ty == 1 then
+            if a == 0 then return 0, 0 end
+            return v & 0xffffff, a / 255
+        end
+        if a == 0 then return 0, 0, 0, 0 end
+        local r, g, b = (v >> 16) & 255, (v >> 8) & 255, v & 255
+        if ty == 2 then return r, g, b, a end
+        return floor((0.299 * r + 0.587 * g + 0.114 * b) * yc_scale + 0.5),
+            floor((-0.168736 * r - 0.331264 * g + 0.5 * b) * yc_scale + 0.5),
+            floor((0.5 * r - 0.418688 * g - 0.081312 * b) * yc_scale + 0.5), floor(a * 4096 / 255 + 0.5)
+    end
+
+    function o.putpixel(x, y, a1, a2, a3, a4)
+        if y == nil then return psize(pput) end
+        if pixel_put(pput, x, y, pt, a1, a2, a3, a4, pblend) < 0 then
+            if px_open(pput) == 0 then return end
+            pixel_put(pput, x, y, pt, a1, a2, a3, a4, pblend)
+        end
+    end
+
+    function o.copypixel(dx, dy, sx, sy)
+        if pixel_copy(pput, dx, dy, pget, sx, sy, pblend) < 0 then
+            if px_open(pput) == 0 or px_open(pget) == 0 then return end
+            pixel_copy(pput, dx, dy, pget, sx, sy, pblend)
+        end
+    end
+
+    -- テキストの <?…?> の中では画素の関数は何もしない（0 の並びを返す）。
+    if option_values.no_pixels then
+        local function zeros() return 0, 0, 0, 0 end
+        o.pixeloption, o.getpixel, o.putpixel, o.copypixel = noop, zeros, noop, noop
+    end
+
     -- まだ何もしない命令（段階2の後の小段・段階3以降で本物にする）。
-    for _, name in ipairs({"pixeloption", "getpixel", "putpixel", "copypixel", "getpixeldata",
-            "putpixeldata", "setanchor", "getaudio", "filter"}) do
+    for _, name in ipairs({"getpixeldata", "putpixeldata", "setanchor", "getaudio", "filter"}) do
         o[name] = noop
     end
 
@@ -1137,6 +1345,8 @@ function run_script_control(id, values)
     local ok, reason = pcall(chunk)
     limit()
     if not ok then return {problem = tostring(reason), logs = logs, mes_text = mes_text, chunk_at = chunk_at} end
+    -- 画素：文の最後に、obj に書いた所があれば差分を出す（写さずにそのまま渡す。tmp・cache は後で読まれないので出さない）。
+    if pany and popen[0] and popen[0] > 0 and pixel_pending(0) == 1 then px_emit(0, true) end
     local result = {problem = "", mes_text = mes_text, chunk_at = chunk_at, effects = effects, list = list, logs = logs, obj_changed = obj_changed,
         effect_all = effect_all, reads_frame = reads_frame, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz", "sx", "sy"}) do
@@ -1325,7 +1535,7 @@ static func _plain_op(entry: Dictionary) -> Dictionary:
 	var kind := str(op.get("op"))
 	if kind == "load" or kind == "effect":
 		op["args"] = _list(op.get("args", []))
-	for key: String in ["w", "h", "img", "color"]:
+	for key: String in ["w", "h", "img", "color", "pic", "prev"]:
 		if op.has(key):
 			op[key] = int(_num(op[key], 0.0))
 	return op
@@ -1497,7 +1707,15 @@ static func values_of(pose: Dictionary, age: float, length: float, seed: int, co
 		values["filters"] = filter_table(context.filters)
 	# getoption("enable_camera") などに答える、帯の見出しの値（文字の鍵で入れる）。
 	if context.get("options") is Dictionary:
-		values["option_values"] = _with_stage(context.options, context.get("shot"))
+		var options: Dictionary = _with_stage(context.options, context.get("shot"))
+		# 物の鍵（コマが進んでも変わらない物ごとの名前）：frame_key の「|」の後ろの帯の id＋「#」＋スクリプト制御の順番。
+		# 画素の読み戻しの記憶の鍵になる。frame_key が無いときは作らない（空の文字として扱う）。Lua に渡す辞書なので鍵は String。
+		var frame_key := str(options.get("frame_key", ""))
+		var cut := frame_key.find("|")
+		if cut >= 0:
+			options = options.duplicate()
+			options["object_key"] = "%s#%d" % [frame_key.substr(cut + 1), int(context.get("script_order", 0))]
+		values["option_values"] = options
 	return values
 
 
@@ -1544,6 +1762,10 @@ static func _compile_problem(source: String) -> String:
 		_vm.bind_libraries(["base", "math", "string", "table", "debug", "os"])
 		# 大きさを測る道具（段階2e）。Lua はファイルに触らず、この関数に聞く。
 		_vm.push_variant("asset_measure", Callable(Assets, "measure"))
+		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
+		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
+				"pixel_drop", "pixel_clone", "pixel_warn"]:
+			_vm.push_variant(name, Callable(Pixels, name))
 		var status = _vm.do_string(DRIVER)
 		if not _vm.function_exists("run_script_control"):
 			_vm = null
@@ -1572,7 +1794,16 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 	given.merge(header.old, true)
 	if not given.has("clock"):
 		given["clock"] = float(Time.get_ticks_msec()) / 1000.0
+	# 画素の係：文の間だけ記憶を持つ（Lua が誤りになっても finish は必ず呼ぶ）。物の鍵は values の option_values["object_key"]。
+	var shown: Variant = given.get("option_values", {})
+	var frame_key := ""
+	var object_key := ""
+	if shown is Dictionary:
+		frame_key = str(shown.get("frame_key", ""))
+		object_key = str(shown.get("object_key", ""))
+	Pixels.begin(object_key, null, frame_key.substr(0, maxi(frame_key.find("|"), 0)))
 	var result = _vm.call_function("run_script_control", [id, given])
+	var pixels := Pixels.finish()
 	if not result is Dictionary:
 		return {"problem": _problem(result)}
 	for line: Variant in _list(result.get("logs", [])):
@@ -1580,7 +1811,34 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 			_print_line(str(line.get("level", "@info")), str(line.get("text", "")))
 	if str(result.get("problem", "")).is_empty():
 		_finish_list(result)
+		if not pixels.is_empty():
+			_attach_pixels(result, pixels)
 	return result
+
+
+# 画素の差分を結果に載せる（#2673 段階3a）。pixels ops に hash を足し、result["pixels"] に {hash → {image, mask, w, h}} を入れる。
+# 1コマの枠を超えた文は、差分を載せず "pixels" の命令も外す（外した命令が作る物の画像は、その前の画像に戻す）。
+static func _attach_pixels(result: Dictionary, fin: Dictionary) -> void:
+	var pics: Dictionary = fin.pics
+	var dims: Dictionary = fin.dims
+	var kept := []
+	var again := {}
+	for op: Dictionary in result.list:
+		if str(op.op) == "pixels":
+			var pic := int(op.get("pic", 0))
+			if bool(fin.get("over", false)) or not pics.has(pic):
+				if op.has("img"):
+					again[int(op.img)] = int(again.get(int(op.get("prev", 0)), int(op.get("prev", 0))))
+				continue
+			op["hash"] = pics[pic]
+			op["w"] = dims[pic][0]
+			op["h"] = dims[pic][1]
+		elif (str(op.op) == "draw" or str(op.op) == "poly") and again.has(int(op.get("img", 0))):
+			op["img"] = again[int(op.img)]
+		kept.append(op)
+	result["list"] = kept
+	if not bool(fin.get("over", false)) and not fin.tables.is_empty():
+		result["pixels"] = fin.tables
 
 
 # ---- テキストの物の本文の <?…?>（#2673 段階2g） ----
@@ -1642,7 +1900,13 @@ static func _run_chunks(codes: Array, values: Dictionary, body: String) -> Dicti
 		source = ""
 		for i in codes.size():
 			source += "__chunk(%d)\ndo\n%s\nend\n" % [i + 1, codes[i]]
-	var result := run(source, values)
+	# 本文の <?…?> の中では画素の関数は何もしない（option_values の no_pixels を Lua が見る）。
+	var given := values.duplicate()
+	var shown: Variant = given.get("option_values", {})
+	var marked: Dictionary = (shown as Dictionary).duplicate() if shown is Dictionary else {}
+	marked["no_pixels"] = true
+	given["option_values"] = marked
+	var result := run(source, given)
 	var kept := codes.size()
 	if not str(result.get("problem", "")).is_empty():
 		# 誤りのかたまり（動かしていた番号）とそれ以降は空にする。
