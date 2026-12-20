@@ -9608,13 +9608,21 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			_key_selection.clear()
 		# 同じ再生準備済み音声の横移動では、時刻欄を二度組み直さない。
 		var reuse_audio: bool = not to_layer and track.kind == "audio" and _can_reuse_trim_inspector(row, track, true)
-		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_audio, not reuse_audio)
+		# 同じ段で選択済みの普通文字・静止PNGを横へ動かした場合も、同じ設定欄を使う。
+		var plain_moved: bool = track.kind == "text" or (track.kind == "portrait" and not track.has("figure") \
+			and String(track.get("source", "")).get_extension().to_lower() == "png")
+		var reuse_plain: bool = plain_moved and not to_layer and move.shot.duration == shot.duration \
+			and not _ctrl_bands and _band_selection.size() <= 1 and BandGroups.group_of(track).is_empty() \
+			and not track.has("key_start") and not track.has("key_duration") and not track.has("time_curves") \
+			and _can_reuse_trim_inspector(row, track)
+		var reuse_inspector := reuse_audio or reuse_plain
+		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_inspector, not reuse_inspector)
 		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
 		for field: String in ["start", "end", "key_start", "source_clock", "split_group", "motion_origin_id"]:
 			if replacement.has(field):
 				track[field] = replacement[field]
-		if reuse_audio:
+		if reuse_inspector:
 			_sync_reused_trim_inspector_fields(track)
 			inspector_already_current = true
 		if to_layer:
@@ -9649,8 +9657,9 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		else:
 			var keyed_growth := edge == "end" and guide[1] > float(track.end) and _can_keep_keyed_growth_form(track)
 			var key_picker: OptionButton
-			if edge == "start" and guide[0] < float(track.start) and guide[1] == float(track.end) \
-					and _settings_open and _can_keep_keyed_growth_form(track):
+			if edge == "start" and guide[0] != float(track.start) and guide[1] == float(track.end) \
+					and _settings_open and _can_keep_keyed_growth_form(track) \
+					and (guide[0] < float(track.start) or _left_shortening_keeps_keys(track, guide[0])):
 				var picker := _fields.find_child("StoryTextKeyList", true, false) as OptionButton
 				if picker != null and picker.is_inside_tree() and not picker.get_popup().visible \
 						and picker.selected == -1 and picker.item_count == (track.keys.x as Array).size():
@@ -9662,7 +9671,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			if reuse_inspector:
 				_sync_reused_trim_inspector_fields(track)
 				if key_picker != null:
-					_refresh_left_growth_key_labels(track, key_picker)
+					_refresh_left_edge_key_labels(track, key_picker)
 			# 施錠などで選択が返った場合は従来の確定後更新を残す。
 			inspector_already_current = not track.get("locked", false)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
@@ -9776,8 +9785,19 @@ func _can_keep_clicked_edge_inspector(row: int, track: Dictionary) -> bool:
 	return _can_reuse_trim_inspector(row, track)
 
 
-# 左端を伸ばすと元のキー配列は同じまま、一覧に表示する絶対時刻だけが変わる。
-func _refresh_left_growth_key_labels(track: Dictionary, picker: OptionButton) -> void:
+# 左短縮で一覧を保つには、既存の全キーが新しい区間にも収まる必要がある。
+func _left_shortening_keeps_keys(track: Dictionary, start: float) -> bool:
+	var bounds := {"start": start, "end": track.end}
+	for key: Array in track.keys.x:
+		var at := start + float(key[0])
+		# 終端ちょうどのキーは従来の再構築を保つ。
+		if not _time_in_track(bounds, at) or at >= float(track.end) - 0.000001:
+			return false
+	return true
+
+
+# 左端の変更でキー配列は同じまま、一覧に表示する絶対時刻だけを変える。
+func _refresh_left_edge_key_labels(track: Dictionary, picker: OptionButton) -> void:
 	var origin := Cuts.key_origin(track)
 	var keys: Array = track.keys.x
 	for i in keys.size():
