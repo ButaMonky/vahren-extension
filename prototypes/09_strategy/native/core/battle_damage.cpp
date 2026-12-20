@@ -133,7 +133,10 @@ void Battle::classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float 
 	const Rules::Vt &v = rules.vt;
 	if (vt_roll(100) >= std::clamp(p.add_per, 0, 100)) return;
 	size_t first = 0, last = p.add_kind.size();
-	if (p.add_pick == 1 && last > 1) {
+	if (p.add_pick == 2 && last == 1) {
+		// Original post-damage add2 draws even with exactly one eligible candidate.
+		(void)vt_roll(1);
+	} else if (p.add_pick == 1 && last > 1) {
 		first = (size_t)vt_roll((int)last);
 		last = first + 1;
 	}
