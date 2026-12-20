@@ -10,4 +10,5 @@ allow: prototypes/09_strategy/native/core/classic_core.cpp
 allow: prototypes/09_strategy/native/godot/battle_native_classic.cpp
 allow: prototypes/09_strategy/native/core_tests/classic_warning_post_range_test.cpp
 allow: prototypes/09_strategy/tests/check_issue_2293_warning_scope.gd
+allow: prototypes/09_strategy/bin/libbattle.windows.x86_64.dll
 ```
