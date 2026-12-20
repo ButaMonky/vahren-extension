@@ -284,7 +284,7 @@ func _activate(index: int) -> void:
 # ブックマークから選ぶ。
 func _folders() -> void:
 	if bookmarks.is_empty():
-		open_context()
+		open_context(true)
 		return
 	var menu := PopupMenu.new()
 	for i in bookmarks.size():
@@ -295,12 +295,15 @@ func _folders() -> void:
 
 
 # アプリ固有の保存先は採用判断を待ち、メニューには残す。
-func open_context() -> void:
+func open_context(from_empty_bookmark := false) -> void:
 	var menu := PopupMenu.new()
+	if from_empty_bookmark and bookmarks.is_empty():
+		menu.add_separator("追加したフォルダーはここに表示されます", 0x1638)
+	var add_index := menu.item_count
 	menu.add_item("ブックマークに追加", 0)
 	menu.add_item("ブックマークから削除", 1)
-	menu.set_item_disabled(0, cursor < 0 or bookmarks.has(history[cursor]))
-	menu.set_item_disabled(1, cursor < 0 or not bookmarks.has(history[cursor]))
+	menu.set_item_disabled(add_index, cursor < 0 or bookmarks.has(history[cursor]))
+	menu.set_item_disabled(add_index + 1, cursor < 0 or not bookmarks.has(history[cursor]))
 	menu.id_pressed.connect(_bookmark)
 	var dirs := PopupMenu.new()
 	for folder: String in DIRS:
