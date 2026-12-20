@@ -21,6 +21,8 @@ allow: prototypes/09_strategy/scripts/strategy/cutscene_sample.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_message.gd
 allow: prototypes/09_strategy/shaders/cutscene_script_draw.gdshader
 allow: prototypes/09_strategy/shaders/cutscene_script_draw.gdshader.uid
+allow: prototypes/09_strategy/shaders/cutscene_script_blend.gdshader
+allow: prototypes/09_strategy/shaders/cutscene_script_blend.gdshader.uid
 allow: prototypes/09_strategy/tests/cutscene_script_control_api.gd
 allow: prototypes/09_strategy/tests/cutscene_script_s2_*.gd
 allow: prototypes/09_strategy/tests/cutscene_script_s2_*.gd.uid
@@ -298,7 +300,7 @@ Godot の 2D の `draw_polygon`（頂点・色・UV を渡して三角形で塗�
 9. 四角形 20000 個：落ちずに 16384 個まで描く。
 
 ### 2d 仮想バッファ・キャッシュ・copybuffer・clearbuffer
-触るファイル：`cutscene_script_render.gd`、`cutscene_script_control.gd`、`cutscene_script_draw.gdshader`（合成モード）、試験 `tests/cutscene_script_s2_buffers.gd`。
+触るファイル：`cutscene_script_render.gd`、`cutscene_script_control.gd`、`cutscene_script_draw.gdshader`、`cutscene_script_blend.gdshader`（合成モード。下の絵を読む合成を分けた、2026-12-21 追記）、`cutscene_object_filter_chain.gd`（解放・再描画の呼び出し）、試験 `tests/cutscene_script_s2_buffers.gd`。
 作ること：3.3 の版と子画面の入れ子、tmp・cache への描画（物の位置を使わない）、load("tempbuffer")、obj・tmp・cache の copybuffer・clearbuffer、tmp・cache の合成モード。
 合格の試験（画素）：
 1. `setoption("drawtarget","tempbuffer",800,400); obj.draw(-200,0); obj.draw(200,0); obj.load("tempbuffer"); setoption("drawtarget","framebuffer"); obj.draw()`：2つの窓が並んで見え、`obj.w==800`。

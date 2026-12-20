@@ -305,6 +305,10 @@ func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Tr
 
 # 外す。source を元の場所へ戻し、子画面を捨てる。
 func release() -> void:
+	# 描き手（スクリプト制御の段）が持つ子画面・絵の参照を先に捨てる。
+	for pass_info: Dictionary in _passes:
+		if pass_info.has("pieces") and is_instance_valid(pass_info.pieces) and pass_info.pieces.has_method("release"):
+			pass_info.pieces.release()
 	# 外の処理（縁取り）が先に source を持ち出していたら、そのままにする。
 	if _source != null and is_instance_valid(_source) and _source_home != null and is_instance_valid(_source_home) \
 			and root != null and is_instance_valid(root) and root.is_ancestor_of(_source):
@@ -357,6 +361,10 @@ func _rearm() -> void:
 func arm() -> void:
 	for viewport: SubViewport in _viewports:
 		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# スクリプト制御の段が自前で持つ子画面（仮想バッファ）も描き直す。
+	for pass_info: Dictionary in _passes:
+		if pass_info.has("pieces") and is_instance_valid(pass_info.pieces) and pass_info.pieces.has_method("rearm"):
+			pass_info.pieces.rearm()
 
 
 func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout: Array, outline: Dictionary) -> void:
