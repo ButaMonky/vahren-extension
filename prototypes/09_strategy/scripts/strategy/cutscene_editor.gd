@@ -6120,7 +6120,7 @@ func _add_toolbar_key() -> void:
 		_insert_keys([channel])
 
 
-func _select_band(index: int, add: bool, individual := false, sync_timeline_now := true) -> void:
+func _select_band(index: int, add: bool, individual := false, sync_timeline_now := true, rebuild_inspector_now := true) -> void:
 	_key_selection.clear()
 	if shot.tracks[index].get("locked", false):
 		return
@@ -6134,7 +6134,7 @@ func _select_band(index: int, add: bool, individual := false, sync_timeline_now 
 		_band_selection[id] = true
 	_band_selection = BandGroups.selectable(shot, _band_selection, not individual)
 	_key_status.hide()
-	_select_track_with_timeline_sync(index, individual, false, sync_timeline_now)
+	_select_track_with_timeline_sync(index, individual, false, sync_timeline_now, rebuild_inspector_now)
 
 
 func _select_key_ref(ref: Array, add: bool) -> void:
@@ -9484,6 +9484,39 @@ func _commit_shared_shift(row: int, plan: Dictionary, at: float) -> void:
 
 
 # 離す直前の組と境界で再検査し、複数段を一度の取り消しで戻せるようにする。
+# 同じ段の普通文字2本で終了を延ばし、隣の開始だけが動く場合。
+func _can_keep_linked_right_inspector(row: int, left: bool, value: float,
+		linked: Dictionary, edges: Dictionary, draft: Dictionary) -> bool:
+	var track: Dictionary = shot.tracks[row]
+	if left or value <= float(track.end) or linked.size() != 2 or edges.size() != 2 \
+			or not linked.has(row) or linked[row] or track.kind != "text" \
+			or not _curve_panel.curve_channel.is_empty() or _curve_panel.source != null \
+			or not _can_keep_clicked_edge_inspector(row, track):
+		return false
+	var covered_start := float(track.start)
+	var covered_end := value
+	for index: int in linked:
+		if index != row:
+			covered_end = maxf(float(shot.tracks[index].end), covered_end)
+	for index: int in shot.tracks.size():
+		var other: Dictionary = shot.tracks[index]
+		if not linked.has(index) and other.get("layer",-1) == track.layer \
+				and float(other.start) < covered_end and float(other.end) > covered_start:
+			return false
+	for index: int in linked:
+		var original: Dictionary = shot.tracks[index]
+		if original.kind != "text" or original.layer != track.layer or Cuts.Message.is_dialogue(original) \
+				or not original.get("keys", {}).is_empty() or not original.get("attached_effects", []).is_empty() \
+				or original.has("split_group") or _clip_participant(original) or not BandGroups.group_of(original).is_empty() \
+				or (index != row and not linked[index]):
+			return false
+		var expected := original.duplicate()
+		expected["end" if index == row else "start"] = value
+		if expected != draft.tracks[index]:
+			return false
+	return true
+
+
 func _commit_aligned_edge(row: int, left: bool, position: float, at: float, linked: Dictionary) -> void:
 	var track: Dictionary = shot.tracks[row]
 	var plan := _aligned_edge_plan(track, left, position, linked, true, false, true)
@@ -9512,10 +9545,17 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float, link
 	if not problem.is_empty():
 		_show_track_status(problem)
 		return
+	var keep_inspector := _can_keep_linked_right_inspector(row, left, value, linked, plan.edges, draft)
 	pause()
+	if keep_inspector:
+		# 検証済みの終了だけを反映して、既存欄が参照する帯を保つ。
+		track.end = value
+		draft.tracks[row] = track
 	shot.tracks = draft.tracks
 	# _changed が確定した帯から一覧・波形・段をまとめて更新する。
-	_select_band(row, false, not _timeline.select_group_on_click, false)
+	_select_band(row, false, not _timeline.select_group_on_click, false, not keep_inspector)
+	if keep_inspector:
+		_sync_reused_trim_inspector_fields(track)
 	_changed("隣接する帯の境界を変更" if linked.values().has(not left) else ("組の開始を変更" if left else "組の終了を変更"), before)
 
 
