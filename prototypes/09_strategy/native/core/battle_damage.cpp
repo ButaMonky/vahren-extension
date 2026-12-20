@@ -231,7 +231,7 @@ float Battle::vt_strength_of(const Unit &u, const VtStats &sv, bool classic) con
 		}
 		case VT_STR_ATTACK_DEXT: return (attack + dext) * pct;
 		case VT_STR_MAGIC_DEXT: return (magic + dext) * pct;
-		case VT_STR_FIXED: return sv.str_pct;
+		case VT_STR_FIXED: case VT_STR_FIXED_VT_ORIGINAL: return sv.str_pct;
 		default: return attack * pct;   // attack、または書いていない（attack×100%）
 	}
 }
@@ -279,6 +279,10 @@ void Battle::vt_regen(Unit &u) {
 	// 負の mprec（#2108）：沈黙でも減らし、0 で止める（原作は 0〜最大MP）。
 	if (mprec < 0.0f) u.vt_mp = std::max(0.0f, u.vt_mp + mprec);
 	// 原作式：行動の回ごとに状態の値を戻す（#1894、原作 0x57DF90 の unit_status_rec。満タンで止める）。
+	vt_recover_status_on_action(u);
+}
+
+void Battle::vt_recover_status_on_action(Unit &u) {
 	if (rules.vt.status_recover_action > 0.0f) {
 		for (int k = 0; k < VT_STATUS_COUNT; k++) {
 			float &value = u.vt_status[k];
@@ -314,7 +318,10 @@ float Battle::vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, floa
 			far = std::clamp((reach - gap) / (reach - sv.range_adjust), 0.0f, 1.0f);
 		}
 	}
-	if (sv.str_type == VT_STR_FIXED) {
+	if (sv.str_type == VT_STR_FIXED || sv.str_type == VT_STR_FIXED_VT_ORIGINAL) {
+		// Opt-in is per imported Classic part. Immunity and zero/negative rules remain above/legacy.
+		if (classic && sv.str_type == VT_STR_FIXED_VT_ORIGINAL && sv.str_pct > 0.0f)
+			return (float)std::trunc((double)sv.str_pct + 0.5) * atk_factor * far;
 		// 固定：round(倍率 × 100)。守りを引かず、最低値もない。
 		return (float)std::round((double)(sv.str_pct / 100.0f * rate * atk_factor * 100.0f)) * far;
 	}

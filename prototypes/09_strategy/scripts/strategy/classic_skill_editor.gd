@@ -36,6 +36,9 @@ var _entry_button: Button
 var _delete_button: Button
 var _part_message: Label
 var _attr_index := {}
+var _preview_owner_hint: Label
+var _preview_owner_clear: Button
+signal preview_owner_cleared
 
 
 func _init(work: Dictionary, id: String) -> void:
@@ -107,6 +110,16 @@ func _build_side() -> void:
 	playback_view.rebuild = _make_playback
 	side.add_child(playback_view)
 	playback_view.add_controls(side)
+	_preview_owner_hint = Label.new()
+	_preview_owner_hint.name = "ClassicPreviewOwnerHint"
+	_preview_owner_hint.hide()
+	side.add_child(_preview_owner_hint)
+	_preview_owner_clear = Button.new()
+	_preview_owner_clear.name = "ClassicPreviewOwnerClear"
+	_preview_owner_clear.text = "下見の術者指定を解除"
+	_preview_owner_clear.hide()
+	_preview_owner_clear.pressed.connect(func(): preview_owner_cleared.emit())
+	side.add_child(_preview_owner_clear)
 
 	side.add_child(HSeparator.new())
 	var lua_row := HBoxContainer.new()
@@ -560,3 +573,10 @@ func _after_edit(notify := true) -> void:
 	playback_view.mark_stale()
 	if notify:
 		edited.emit()
+
+
+func set_preview_owner(path: String, person_name: String) -> void:
+	playback_view.set_preview_caster_chip(path)
+	_preview_owner_hint.text = "下見の術者: " + person_name
+	_preview_owner_hint.visible = not path.is_empty()
+	_preview_owner_clear.visible = not path.is_empty()

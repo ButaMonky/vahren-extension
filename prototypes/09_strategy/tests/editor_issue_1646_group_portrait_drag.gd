@@ -90,8 +90,8 @@ func _one_event_drag(first: Vector2, last: Vector2, after_press := Callable()) -
 	_guide.set("snap_enabled", snap)
 
 
-func _local_xy(track: Dictionary, keyed: bool) -> Vector2:
-	return Vector2(float(track.keys.x[1][1]) if keyed else float(track.properties.x), float(track.properties.y))
+func _local_xy(track: Dictionary, keyed: bool, key_index := 1) -> Vector2:
+	return Vector2(float(track.keys.x[key_index][1]) if keyed else float(track.properties.x), float(track.properties.y))
 
 
 # 軸毎に変えてよい正確な保存位置を限定し、その他の作品データは丸ごと対照にする。
@@ -163,11 +163,13 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 	var basis: Transform2D = shown.world
 	var stretch := _guide.get_viewport().get_stretch_transform().x.length()
 	var raw_at: float = _work.time
-	var saved_before := _local_xy(_shot.tracks[target], keyed)
+	# AviUtl2 2.1.21a の実機と同じく、本体のドラッグはすべてのキーに同じ量を足す（中間点は増やさない）。
+	var key_index := 1
+	var saved_before := _local_xy(_shot.tracks[target], keyed, key_index)
 	var shown_before := _coordinates(_work._canvas._pose.portraits)
 	var sample_before := _coordinates(Cuts.sample(_shot, raw_at).portraits)
 	var direct_before := _coordinates(Cuts.sample({"duration":4.0, "layer_order":"free", "tracks":[band]}, raw_at).portraits)
-	var is_blocked := absf(requested_at - PLAYHEAD) > 0.001 and not auto_key
+	var is_blocked := false
 	var active_offset := 0 if exclusion in ["link-off", "time-out"] else offset
 	var preserve_legacy := exclusion in ["auto-key", "legacy-hidden", "detached", "seek-before-motion"]
 	var edit_at := raw_at + 1.0 / 60.0 if exclusion == "seek-before-motion" else raw_at
@@ -198,9 +200,17 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 			pressed.append(event.pressed)
 		elif event is InputEventMouseMotion and bool(event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 			delivered_motion.append(event.relative)
+	# 今のコマが中間点ちょうどのときは、本体と同じ所に重なった区間の枠をつかむ（AviUtl2 の解析：
+	# 同じ印どうしは番号の小さい中間点の枠が勝つ）。そのときはその中間点の X と、Y の値だけを動かす。
+	var grabbed_sections: Array[float] = []
 	var mark_values := func(changes: Array[Dictionary]):
 		for item: Dictionary in changes:
-			if item.id == PROBE_ID and item.values.has("x") and item.values.has("y"):
+			if item.id != PROBE_ID:
+				continue
+			if item.has("section_time"):
+				grabbed_sections.append(float(item.section_time))
+				proposals.append(shown_before + Vector2(float(item.shift.x), float(item.shift.y)))
+			elif item.values.has("x") and item.values.has("y"):
 				proposals.append(Vector2(item.values.x, item.values.y))
 	guide.gui_input.connect(mark_click)
 	guide.values_changed.connect(mark_values)
@@ -225,25 +235,29 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 	var proposed: Vector2 = proposals.back()
 	_check(proposed.is_equal_approx(shown_before + delta), tag + " ガイドが表示座標を通知する")
 	var track: Dictionary = _shot.tracks[target]
-	var saved_after := _local_xy(track, keyed)
-	if auto_key:
-		var key_index := _work._camera_key_at(track.keys.x, snappedf(raw_at, 0.001))
-		if not _check(key_index >= 0 and track.keys.x.size() == 4, tag + " 従来どおりキーのみ追加"):
-			return
-		saved_after.x = float(track.keys.x[key_index][1])
+	var saved_after := _local_xy(track, keyed, key_index)
+	if keyed and not _check(track.keys.x.size() == 3, tag + " キー（中間点）は増やさない"):
+		return
 	var shown_after := _coordinates(_work._canvas._pose.portraits)
 	var sample_after := _coordinates(Cuts.sample(_shot, edit_at).portraits)
 	var expected_saved := saved_before if is_blocked else saved_before + delta
 	var expected_delta := Vector2.ZERO if is_blocked else delta
 	# 限定外は動きを改善したかではなく、既存の保存値と移動量を保つかの対照。
-	if preserve_legacy:
+	if preserve_legacy and not keyed:
 		expected_saved.x = proposed.x
 		expected_delta.x = proposed.x + active_offset - shown_before.x
-	var expected_auto_model := {}
-	if auto_key:
-		expected_auto_model = before.duplicate(true)
-		expected_auto_model.tracks[target].keys.x.insert(2, [snappedf(raw_at, 0.001), expected_saved.x, "linear"])
-		expected_delta.x = _coordinates(Cuts.sample(expected_auto_model, edit_at).portraits).x - shown_before.x
+	var expected_keyed_model := {}
+	if keyed:
+		# キーの値は押した時点の値に動かした量を足すので、親の移動の有無に関わらず同じ。
+		expected_keyed_model = _patch_only(before, target, false, Vector2(0, delta.y), saved_before + delta)
+		if not grabbed_sections.is_empty():
+			_check(grabbed_sections.all(func(at: float) -> bool: return is_equal_approx(at, float(band.keys.x[key_index][0]))),
+				tag + " 中間点ちょうどのコマでは、その中間点の枠をつかむ")
+			expected_keyed_model = _patch_only(before, target, true, delta, saved_before + delta)
+		elif not is_zero_approx(delta.x):
+			for key: Array in expected_keyed_model.tracks[target].keys.x:
+				key[1] = snappedf(float(key[1]) + delta.x, 0.001)
+		expected_delta = _coordinates(Cuts.sample(expected_keyed_model, edit_at).portraits) - shown_before
 	var coincident_x := not is_zero_approx(delta.x) and is_equal_approx(expected_saved.x, shown_before.x) and not is_blocked
 	print("EXTRA_CASE ", tag, " time=", raw_at, " raw_before=", saved_before, " stage_before=", shown_before,
 		" input_px=", actual_input * stretch, " proposed=", proposed, " raw_after=", saved_after,
@@ -259,8 +273,8 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 			tag + " 隣接キー、履歴、変更フラグを変更しない")
 	else:
 		var only_actual: Dictionary
-		if auto_key:
-			only_actual = expected_auto_model
+		if keyed:
+			only_actual = expected_keyed_model
 		else:
 			only_actual = _patch_only(before, target, keyed, delta, saved_after)
 		_check(_shot == only_actual, tag + " 指定した軸とキー以外は作品を変えない")
