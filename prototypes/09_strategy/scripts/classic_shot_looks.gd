@@ -225,6 +225,7 @@ static func style(part: Dictionary) -> Dictionary:
 		"shake_power": SHAKE_POWER_PX,
 		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
+		"hude_ground_width": is_same(part.get("hude_ground_width"), true),
 		"decorative_dimensions": is_same(part.get("vt_decorative_dimensions"), true),
 		"omochi_draw_size": is_same(part.get("vt_omochi_draw_size"), true),
 	}
