@@ -13,3 +13,5 @@ Godot 4.7.2 on AMD/OpenGL Compatibility, original editor, synthetic GUI events, 
 | Candidate, 1080x720 | 15.532 / 17.938 | 51.397 / 54.408 | 0 |
 
 Base 5/10 (the five prepared trim cases distinguish the defect), both candidate sizes 10/10. Each candidate warm case preserves the text widget and correct start/end fields, changes the end via Enter, exercises Undo/Redo, and then changes the start with Enter. Cold, stale text and stale layout still rebuild once and show the correct current values. Stale inputs are model fixtures rather than a new user flow and are applied immediately before release so an existing idle preparation cannot mask them. Already selected and click-without-change stay on the existing path; the latter adds no history. Cold setup and unrelated initial idle spikes remain outside this change.
+
+Existing linked-edge regression: 10/10, including multi-band, keyed, left-edge, neighboring key and invalid overlap. Existing selection regression: 40/40. Both used the candidate on the real Windows GUI and exited 0. Synchronized normally with 6d805d3a2a084c49abb480ac95e12676ad7d7c34; the four approved paths were unchanged by synchronization.
