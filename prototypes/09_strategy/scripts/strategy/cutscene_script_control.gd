@@ -517,6 +517,16 @@ function run_script_control(id, values)
         return out
     end
 
+    -- 数だけを残した引数の写し（drawpoly の数の並び。数でない物は nil、33個まで）。
+    local function plain_numbers(...)
+        local count = select("#", ...)
+        if count > 33 then count = 33 end
+        local out = {n = count}
+        for i = 1, count do out[i] = tonumber((select(i, ...))) end
+        return table.unpack(out, 1, count)
+    end
+    local concat = table.concat
+
     -- 名前つきバッファが使えるか（cache は 16 個まで）。
     local function usable(name)
         local cache = string.match(name, "^cache:(.+)$")
@@ -627,7 +637,10 @@ function run_script_control(id, values)
                 number_of(t.cx), number_of(t.cy), number_of(t.cz), number_of(t.zoom, 1), number_of(t.alpha, 1)}
             dirty = false
         end
-        list[n_entries] = {"d", cfg, snap, ...}
+        -- 引数は8個までを数に直して入れる（表や関数を渡されても Godot へはそのまま渡さない）。
+        local a1, a2, a3, a4, a5, a6, a7, a8 = ...
+        list[n_entries] = {"d", cfg, snap, tonumber(a1), tonumber(a2), tonumber(a3), tonumber(a4), tonumber(a5),
+            tonumber(a6), tonumber(a7), tonumber(a8)}
     end
 
     -- obj.drawpoly：表の形は引数で見分ける。数が多い表は先頭だけ切り出し、細かい検査は Godot 側でする。
@@ -659,14 +672,40 @@ function run_script_control(id, values)
                 return
             end
             if keep <= 0 then return end
-            -- 上限を超えた分だけ切り落とす（形の混ざりの検査は Godot 側で、先頭から数えて行う）。
-            local rows_kept = first
-            if over then rows_kept = table.move(first, 1, keep, 1, {}) end
-            entry = {"p", cfg, rows_kept, number_of(o.w), number_of(o.h), ...}
+            -- 行の長さが先頭と同じで、中身が数か文字だけの行だけを使う（ほかの形の行は飛ばす）。
+            -- 大きすぎる行や循環する表を Godot へ渡さないため。table.concat は数・文字以外があると失敗する。
+            -- 命令数を節約するため、まず先頭から続く正しい行を数え、全部正しければ table.move で写す。
+            local good = 0
+            for i = 1, keep do
+                local row = first[i]
+                if not pcall(concat, row, ",", 1, size) or row[size + 1] ~= nil then break end
+                good = i
+            end
+            local rows_kept
+            if good == keep then
+                rows_kept = table.move(first, 1, good, 1, {})
+            else
+                -- 途中に別の形の行があるときだけ、1行ずつ選び直す（ほかの形の行は飛ばす）。
+                rows_kept, good = {}, 0
+                for i = 1, rows do
+                    if good >= keep then break end
+                    local row = first[i]
+                    if pcall(concat, row, ",", 1, size) and row[size + 1] == nil then
+                        good = good + 1
+                        rows_kept[good] = row
+                    end
+                end
+            end
+            if corners == 3 or corners == 4 and size <= 10 then
+                for i = good - good % corners + 1, good do rows_kept[i] = nil end
+                good = good - good % corners
+            end
+            if good <= 0 then return end
+            entry = {"p", cfg, rows_kept, number_of(o.w), number_of(o.h), plain_numbers(...)}
         else
             if quads_left <= 0 then return end
             quads_left = quads_left - 1
-            entry = {"p", cfg, false, number_of(o.w), number_of(o.h), first, ...}
+            entry = {"p", cfg, false, number_of(o.w), number_of(o.h), plain_numbers(first, ...)}
         end
         n_entries = n_entries + 1
         list[n_entries] = entry

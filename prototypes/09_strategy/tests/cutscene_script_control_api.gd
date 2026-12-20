@@ -380,6 +380,13 @@ func _stage2a_list() -> void:
 		"2a load figure と、その後の draw の画像番号")
 	r = _go("obj.copybuffer('obj', 'image:a.png')")
 	_check(_ops(r) == "load,copy" and r.list[0].kind == "image" and r.list[1].img == r.list[0].img, "2a image: は load の op を先に出す")
+	# 悪い入力：行の長さが不揃い・循環する表・関数を渡しても止まらず、変な物を Godot へ渡さない
+	r = _go("local a = {0,0,0,0,0}\nobj.drawpoly({a, a, a, a, {0,0,0}, a, a, a})")
+	_check(str(r.get("problem", "")).is_empty() and r.get("list", []).size() == 1, "2a drawpoly 不揃いの行は手前の4つだけ使う")
+	r = _go("local t = {}\nt[1] = t\nobj.drawpoly({t, t, t, t})\nobj.draw(t, print, t)")
+	_check(str(r.get("problem", "")).is_empty(), "2a 循環する表・関数を渡しても誤りにならない")
+	r = _go("local f = function() end\nlocal row = {f,0,0,0,0}\nobj.drawpoly({row,row,row,row})")
+	_check(str(r.get("problem", "")).is_empty() and r.get("list", []).is_empty(), "2a 数でない値の行は使わない")
 	# drawpoly の4つの形
 	r = _go("obj.drawpoly(-50,-50,0, 50,-50,0, 50,50,0, -50,50,0)")
 	list = r.get("list", [])
