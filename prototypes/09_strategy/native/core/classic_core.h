@@ -150,6 +150,7 @@ struct ClassicPart {
 	std::vector<int> afterhit;
 	// 効果音（#1776）：部品が出たときに鳴らす音の番号（GDScript が音の名前の表で決める。−1＝鳴らさない）。見た目と同じく当たりには関わらない。
 	int sound = -1;
+	bool vt_sound_at_wait_end = false;
 	// 台詞（#1805）：部品が出たときに出す台詞の番号（GDScript が決める。−1＝出さない）。当たりには関わらない。
 	int msg = -1;
 	// カットイン（#1923）：部品が出たときに出す一枚絵の番号（GDScript が決める。−1＝出さない）。当たりには関わらない。

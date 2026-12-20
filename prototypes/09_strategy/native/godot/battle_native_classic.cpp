@@ -180,6 +180,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	// 段階6：ray（#1589）。GDScript が原作の「α,R,G,B」を1つの数にしてから渡す。
 	p.ray_color = (uint32_t)std::clamp((int64_t)d.get("ray_color", 0), (int64_t)0, (int64_t)0xFFFFFFFFLL);
 	p.force_ray = flag("force_ray");
+	const Variant sound_at_wait_end = d.get("vt_sound_at_wait_end", false);
+	p.vt_sound_at_wait_end = sound_at_wait_end.get_type() == Variant::BOOL && bool(sound_at_wait_end);
 	p.sound = whole("sound", -1, -1, 65535);   // 効果音の番号（#1776）
 	p.msg = whole("msg", -1, -1, 65535);       // 台詞の番号（#1805）
 	p.cutin = whole("cutin", -1, -1, 65535);   // カットインの番号（#1923）
