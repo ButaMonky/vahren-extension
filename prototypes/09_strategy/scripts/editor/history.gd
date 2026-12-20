@@ -9,6 +9,8 @@ var max_steps := 200
 var _past: Array[Dictionary] = []
 var _future: Array[Dictionary] = []
 var _busy := false
+var _temporary := {}
+var _held_bytes := 0
 
 
 # 済んだ変更を記録し、分岐前のやり直しと上限を超えた古い記録を捨てる。
@@ -64,6 +66,28 @@ func truncate(count: int) -> void:
 
 
 # 元に戻せる操作の数を返す。
+func begin_temporary() -> bool:
+	if _busy or not _temporary.is_empty():
+		return false
+	# Retain the existing arrays by reference, not a duplicate of their bound edits.
+	_held_bytes = memory_bytes()
+	_temporary = {"past": _past, "future": _future}
+	_past = []
+	_future = []
+	changed.emit()
+	return true
+
+
+func end_temporary() -> void:
+	if _temporary.is_empty():
+		return
+	_past = _temporary.past
+	_future = _temporary.future
+	_temporary = {}
+	_held_bytes = 0
+	changed.emit()
+
+
 func undo_count() -> int:
 	return _past.size()
 
@@ -104,7 +128,7 @@ func estimate(value: Variant,depth:=0) -> int:
 	return 16
 
 func memory_bytes() -> int:
-	var sum:=0
+	var sum := _held_bytes
 	for r in _past:sum+=int(r.get("bytes",0))
 	for r in _future:sum+=int(r.get("bytes",0))
 	return sum
