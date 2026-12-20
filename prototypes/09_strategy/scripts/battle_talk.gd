@@ -296,10 +296,32 @@ func _pick(sim, unit: int, mood: String) -> String:
 
 # 戦闘の始まり（原作 0x4922A0）：兵を混ぜ、1人ずつ5つの札から1つ選び、台詞を混ぜて先頭2つを見る。声の付いた台詞があれば話して終わり。
 func _opening(sim) -> Array:
+	var initial := _rng.state
+	var first := _pick_opening(sim, false)
+	if first.is_empty() or _opening_eligible(sim, int(first[0])):
+		return first
+	# 除外対象が実際に選ばれたときだけ選び直す。戦況台詞の乱数は従来の続きへ戻す。
+	var after := _rng.state
+	_rng.state = initial
+	var eligible := _pick_opening(sim, true)
+	_rng.state = after
+	return eligible
+
+
+# 原作の開幕対象外だと明示された兵種だけを除外する。
+func _opening_eligible(sim, unit: int) -> bool:
+	var type_number: int = sim.utype[unit]
+	if type_number < 0 or type_number >= sim.types.size():
+		return true
+	var eligible: Variant = sim.types[type_number].get("original_opening_eligible")
+	return not (eligible is bool and not eligible)
+
+
+func _pick_opening(sim, eligible_only: bool) -> Array:
 	var order: Array = range(sim.n)
 	_shuffle(order)
 	for u in order:
-		if not sim.alive[u]:
+		if not sim.alive[u] or (eligible_only and not _opening_eligible(sim, u)):
 			continue
 		var sets := _sets(sim, u, MOODS[_rng.randi_range(0, MOODS.size() - 1)])
 		if sets.is_empty():
