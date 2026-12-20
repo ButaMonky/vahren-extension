@@ -33,4 +33,3 @@ Godot 4.7.2 の headless で専用試験と既存ゼロ幅、RU、Omochi、Devou
 ## コミット
 - 6f84d95 管理仕様
 - fdc92d2 製品・素材なし試験
-
