@@ -122,7 +122,10 @@ const TRAIL_INTERVAL_MIN := 0.02
 const TRAIL_INTERVAL_MAX := 1.0
 # 合成モード（AviUtl2 の並び）。番号は合成の描画（cutscene_layer_blend.gdshader）の blend_mode と同じ。
 # AviUtl2 にある オーバーレイ・比較(明)・比較(暗)・輝度・色差・陰影・明暗・差分 はまだ無い。
-const LAYER_BLENDS := {"normal": "通常", "add": "加算", "subtract": "減算", "multiply": "乗算", "screen": "スクリーン"}
+# 並びは AviUtl2 の合成モードと同じで、番号はシェーダーの au2_blend と合わせる（0 通常 … 12 差分）。
+const LAYER_BLENDS := {"normal": "通常", "add": "加算", "subtract": "減算", "multiply": "乗算", "screen": "スクリーン",
+	"overlay": "オーバーレイ", "lighten": "比較(明)", "darken": "比較(暗)", "luminance": "輝度", "chroma": "色差",
+	"shadow": "陰影", "light_dark": "明暗", "difference": "差分"}
 # 標準描画（AviUtl2 の「標準描画」）：映像を描く物すべてに同じ項目を持たせる。
 # 保存は今までどおり properties / keys の数値で、足りない項目は既定値として扱う（保存の版は上げない）。
 #  - x / y は種類ごとの元の基準点のまま（背景と窓は左上、立ち絵は足元、テキストは文字の基準点）。

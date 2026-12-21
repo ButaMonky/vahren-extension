@@ -5,7 +5,7 @@
 #   2. places_of      … draw 1回ごとの「位置・拡大・傾き・不透明度」を、呼んだ時の値の差まで含めて1つにまとめる。
 #   3. tilt_matrix    … X軸・Y軸の回転を、今の物（Cuts.standard_matrix）と同じ式の行列にする。
 #   4. pieces         … 段の中身を、描画面の上の四角（絵の貼り先）の並びにする。描くのは cutscene_scene_pieces.gd。
-#   5. blend_key      … スクリプトの合成モードの名前を、物の出力が持つ5種の名前に直す。
+#   5. blend_key      … スクリプトの合成モードの名前を、物の出力が持つ13種の名前に直す。
 #   6. poly_batches   … drawpoly（段階2c）の頂点を、遠近・格子の分割・裏面の判定をして三角形の束（まとまり）にする。
 #   7. Drawer         … 4 と 6 の結果を実際に描く部品（Control）。サンプラーごとに別の描き先を持つ。
 #   8. plan_of        … 仮想バッファ（tmp）・キャッシュ・copybuffer・clearbuffer（段階2d）。絵の「版」を追い、描く回（パス）の並びにする。
@@ -26,8 +26,10 @@ const TITLE := "スクリプト制御(描画)"
 const FOCUS := 1024.0
 # 面の幅がほぼ 0 になった（真横から見た）ときは描かない。
 const FLAT_LIMIT := 1e-6
-# 物の出力が持つ合成モード（Cuts.LAYER_BLENDS の鍵）。ここに無いスクリプトの合成モードは「通常」で代用する（おおよそ）。
-const OUTPUT_BLENDS := {"add": "add", "sub": "subtract", "mul": "multiply", "screen": "screen"}
+# 物の出力が持つ合成モード（Cuts.LAYER_BLENDS の鍵）。ここに無いスクリプトの合成モード（仮想バッファ専用の alpha_ など）は「通常」で代用する（おおよそ）。
+const OUTPUT_BLENDS := {"add": "add", "sub": "subtract", "mul": "multiply", "screen": "screen", "overlay": "overlay",
+	"light": "lighten", "dark": "darken", "brightness": "luminance", "chroma": "chroma", "shadow": "shadow",
+	"light_dark": "light_dark", "diff": "difference"}
 # drawpoly の上限（仕様書 3.3）。分割後の三角形の合計。
 const TRIANGLE_LIMIT := 131072
 # 四角形を格子に分ける数（奥行きが違うとき）と、三角形を段に分ける数。

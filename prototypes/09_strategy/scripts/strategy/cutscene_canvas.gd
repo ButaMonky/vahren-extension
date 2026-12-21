@@ -26,6 +26,7 @@ const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
 const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
+const PainterBlend := preload("res://shaders/cutscene_painter_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
 const CameraLights := preload("cutscene_camera_lights.gd")
@@ -944,7 +945,7 @@ static func _uses_painter_blend(pose: Dictionary) -> bool:
 	return false
 
 
-# 加算・減算は Godot の材質、乗算とスクリーンは小さなシェーダーで描く。通常は材質なし。
+# 加算・減算は Godot の材質、乗算とスクリーンは小さなシェーダー、オーバーレイ〜差分は背後を読むシェーダーで描く。通常は材質なし。
 func _painter_blend(frame: Dictionary) -> Material:
 	var mode: String = frame.get("track", {}).get("blend", "normal")
 	if mode == "normal" or not Cuts.LAYER_BLENDS.has(mode):
@@ -955,12 +956,17 @@ func _painter_blend(frame: Dictionary) -> Material:
 			var fixed := CanvasItemMaterial.new()
 			fixed.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD if mode == "add" else CanvasItemMaterial.BLEND_MODE_SUB
 			material = fixed
-		else:
+		elif mode in ["multiply", "screen"]:
 			var shader := Shader.new()
 			shader.code = MULTIPLY_CODE if mode == "multiply" else SCREEN_CODE
 			var shaded := ShaderMaterial.new()
 			shaded.shader = shader
 			material = shaded
+		else:
+			var mixing := ShaderMaterial.new()
+			mixing.shader = PainterBlend
+			mixing.set_shader_parameter("blend_mode", Cuts.LAYER_BLENDS.keys().find(mode))
+			material = mixing
 		_painter_blends[mode] = material
 	return _painter_blends[mode]
 
@@ -1679,7 +1685,7 @@ func _new_output(surface: SubViewport, container: Control) -> TextureRect:
 
 
 # スクリプト制御が frm に描いた物は、帯の合成モードが「通常」のとき、スクリプトが最後に選んだ合成モードで下の段へ重ねる
-# （#2673 段階2b。物の出力が持つ5種に直せない合成モードは通常になる）。
+# （#2673 段階2b。物の出力が持つ13種に直せない合成モード（仮想バッファ専用の alpha_ など）は通常になる）。
 static func _script_blend(frame: Dictionary, mode: String) -> String:
 	var pose: Variant = frame.get("pose")
 	if mode == "normal" and pose is Dictionary and pose.get("script_blend") is String:
