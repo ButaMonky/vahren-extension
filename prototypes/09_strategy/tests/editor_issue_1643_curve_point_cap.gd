@@ -7,6 +7,7 @@ const TimeCurve := preload("res://scripts/strategy/cutscene_time_curve.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const SceneFile := preload("res://scripts/strategy/cutscene_scene_file.gd")
 const Heading := preload("res://scripts/strategy/cutscene_scene_heading.gd")
+const DetailPanel := preload("res://scripts/strategy/cutscene_detail_panel.gd")
 const INSERT_AT := 0.74
 const REFUSE_AT := 0.91
 var _board: Editor
@@ -51,10 +52,23 @@ func _click(ratio: Vector2, button: MouseButton, double := false) -> void:
 		root.push_input(event, true)
 
 
+# 右クリックのメニューの「制御点を追加」（リンク中は「中間点を追加」）を押す。
+# AviUtl2 の時間制御編集はダブルクリックで点を足さないので、足す操作はこのメニューから。
+# 上限で項目が使えないときも押した扱いにして、製品の側の止め方を確かめる。
+func _add_at(ratio: Vector2) -> void:
+	_click(ratio, MOUSE_BUTTON_RIGHT)
+	await process_frame
+	var menu := _visible_curve_menu()
+	if menu != null:
+		menu.id_pressed.emit(DetailPanel.CurveMenu.ADD)
+		menu.hide()
+	await process_frame
+
+
 # 右クリックで表示される制御点のメニューだけを見つける。
 func _visible_curve_menu() -> PopupMenu:
 	for node: Node in _board._panel_layout.get_children():
-		if node is PopupMenu and node.visible and node.item_count > 4 and node.get_item_text(0) == "制御点を追加":
+		if node is PopupMenu and node.visible and node.item_count > 4 and node.get_item_text(0) in ["制御点を追加", "中間点を追加"]:
 			return node
 	return null
 
@@ -63,8 +77,10 @@ func _visible_curve_menu() -> PopupMenu:
 func _capture_menu(ratio: Vector2) -> PopupMenu:
 	var graph: Control = _board._curve_panel.graph._graph
 	var menu := PopupMenu.new()
-	for label: String in ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点と制御点をリンク"]:
-		menu.add_item(label)
+	var ids := [DetailPanel.CurveMenu.ADD, DetailPanel.CurveMenu.REMOVE, DetailPanel.CurveMenu.COPY, DetailPanel.CurveMenu.PASTE, DetailPanel.CurveMenu.LINK]
+	var labels := ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点と制御点をリンク"]
+	for i in labels.size():
+		menu.add_item(labels[i], ids[i])
 	graph._start = graph.plot_position(ratio)
 	_board._curve_panel._whole_curve_menu(menu)
 	return menu
@@ -148,8 +164,7 @@ func _run() -> void:
 	_check(not stale.is_item_disabled(0), "上限前には右クリック追加が有効なコールバックを持つ")
 	stale.free()
 	var before_add := _state()
-	_click(first, MOUSE_BUTTON_LEFT, true)
-	await process_frame
+	await _add_at(first)
 	var points256 := _points()
 	var reduced := points256.duplicate(true)
 	if reduced.size() == 256:
@@ -159,7 +174,7 @@ func _run() -> void:
 	_check(points256.size() == 256 and absf(float(points256[254][0]) - INSERT_AT) < 0.003 and reduced == points255
 		and unchanged_else == before_add.shot and _board._edit_view() == before_add.view
 		and _board.get_edit_history() == {"labels": ["制御点を追加"], "position": 1} and _board.is_edit_dirty(),
-		"実ダブルクリックで255→256・元の点と取っ手・別軸/帯・選択を維持・履歴1件")
+		"右クリックの追加で255→256・元の点と取っ手・別軸/帯・選択を維持・履歴1件")
 
 	var path := ProjectSettings.globalize_path("user://issue-1643-%d.vscene" % Time.get_ticks_usec())
 	var saved := await _export(path)
@@ -191,11 +206,10 @@ func _run() -> void:
 	_board._pointer_owner = graph
 	_board._group_label = "別の編集を保留中"
 	var pending := _pending()
-	_click(next, MOUSE_BUTTON_LEFT, true)
-	await process_frame
-	print("OBSERVED double_click count=", _points().size(), " history=", _board.get_edit_history(),
+	await _add_at(next)
+	print("OBSERVED add_at_cap count=", _points().size(), " history=", _board.get_edit_history(),
 		" dirty=", _board.is_edit_dirty(), " pending_preserved=", _pending() == pending)
-	_check(_state() == full and _pending() == pending, "満杯で実ダブルクリックしても全状態と保留中の操作が不変")
+	_check(_state() == full and _pending() == pending, "満杯で右クリックの追加を押しても全状態と保留中の操作が不変")
 
 	# REDでデータが失われても、実Undoで同じ満杯状態から次の経路を確認する。
 	_board._pointer_owner = null
@@ -217,12 +231,12 @@ func _run() -> void:
 	current = _visible_curve_menu()
 	var can_readd := current != null and not current.is_item_disabled(0)
 	if can_readd:
-		current.index_pressed.emit(0)
+		current.id_pressed.emit(DetailPanel.CurveMenu.ADD)
 		current.hide()
 		await process_frame
 	_check(can_readd and _points() == points256, "削除後は実右クリック項目から同じ256点へ戻せる")
 	full = _state()
-	stale.index_pressed.emit(0)
+	stale.id_pressed.emit(DetailPanel.CurveMenu.ADD)
 	print("OBSERVED stale_callback count=", _points().size(), " history=", _board.get_edit_history(),
 		" dirty=", _board.is_edit_dirty())
 	_check(_state() == full, "満杯になった後の古い右クリック追加でも全状態が不変")
@@ -246,8 +260,7 @@ func _run() -> void:
 	_board.selected_key = 0
 	_board._curve_panel.bind_curve("x", "X")
 	await process_frame
-	_click(first, MOUSE_BUTTON_LEFT, true)
-	await process_frame
+	await _add_at(first)
 	_check(TimeCurve.linked(_board.shot.tracks[0], "x") and _board.shot.tracks[0].midpoints.size() == 3
 		and _points().size() == 5 and Cuts.validate(_board.shot).is_empty()
 		and _board.get_edit_history().position == 1, "リンク中の通常追加は従来通り中間点を追加")

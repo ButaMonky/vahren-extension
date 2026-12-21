@@ -30,8 +30,7 @@ func _run() -> void:
 	var last := Vector2(0.91,0.20)
 	var stale := _capture_menu(last)
 	_check(not stale.is_item_disabled(0), "below-cap old menu is active")
-	_click(add,MOUSE_BUTTON_LEFT,true)
-	await process_frame
+	await _add_at(add)
 	_check(_sizes() == [254,256,256,2] and Cuts.validate(_board.shot).is_empty(), "normal linked 255→256")
 	_check(_board.shot.tracks[0].time_curves.z == initial.shot.tracks[0].time_curves.z and _board.shot.tracks[1] == initial.shot.tracks[1], "independent Z and sibling untouched")
 	var valid := _state()
@@ -42,7 +41,7 @@ func _run() -> void:
 	if menu != null:
 		menu.hide()
 		await process_frame
-	stale.index_pressed.emit(0)
+	stale.id_pressed.emit(DetailPanel.CurveMenu.ADD)
 	stale.free()
 	await process_frame
 	print("LINKED_CAP_AFTER_STALE ",_sizes()," ",Cuts.validate(_board.shot))
@@ -50,8 +49,7 @@ func _run() -> void:
 	if _state() != valid:
 		_board.undo_edit()
 		await process_frame
-	_click(last,MOUSE_BUTTON_LEFT,true)
-	await process_frame
+	await _add_at(last)
 	print("LINKED_CAP_AFTER_INPUT ",_sizes()," ",Cuts.validate(_board.shot))
 	_check(_state() == valid and Cuts.validate(_board.shot).is_empty(), "double click cannot invalidate linked curve or history")
 	if _state() != valid:
@@ -60,8 +58,7 @@ func _run() -> void:
 	_board._curve_panel._remove_curve_point(254)
 	await process_frame
 	_check(_sizes() == [253,255,255,2] and Cuts.validate(_board.shot).is_empty(), "remove remains possible")
-	_click(last,MOUSE_BUTTON_LEFT,true)
-	await process_frame
+	await _add_at(last)
 	_check(_sizes() == [254,256,256,2] and Cuts.validate(_board.shot).is_empty(), "add after valid remove")
 	_check(_board.undo_edit(), "ordinary undo after successful add")
 	await process_frame
@@ -100,7 +97,6 @@ func _imported_axis_grid(last: Vector2) -> void:
 		"valid loaded data can have different stored linked times and counts")
 	_check(x.size() == 256 and y.size() == 256 and same_grid, "both axes resolve to the shared 256-point grid")
 	var before := _state()
-	_click(last,MOUSE_BUTTON_LEFT,true)
-	await process_frame
+	await _add_at(last)
 	_check(_state() == before and _sizes() == [254,256,3,2],
 		"addition is refused at the shared limit without rewriting different stored grids")

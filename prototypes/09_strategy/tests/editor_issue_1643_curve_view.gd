@@ -28,7 +28,7 @@ func _run() -> void:
 		var origin: Vector2 = view.global_position
 		print(extent, " ", origin, " ", view.size)
 		_check(view.is_visible_in_tree(), "時間制御の表示")
-		_check(view.plot_position(Vector2(0.5, 0.16)).distance_to(rect.position + rect.size * Vector2(0.16, 0.5)) < 0.01, "横が値、縦が時間")
+		_check(view.plot_position(Vector2(0.5, 0.16)).distance_to(rect.position + rect.size * Vector2(0.5, 0.84)) < 0.01, "横が時間、縦が値（AviUtl2 の時間制御編集）")
 		var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 		if not path.is_empty():
 			root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename() + "-small.png")
@@ -49,8 +49,12 @@ func _run() -> void:
 		if not popup:
 			quit(1)
 			return
-		var zoom := popup.get_item_submenu_node(6)
-		_check(zoom.item_count == 13 and zoom.is_item_checked(0) and zoom.is_item_checked(4), "横方向と倍率にチェック")
+		var zoom_index := -1
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "拡大表示":
+				zoom_index = i
+		var zoom := popup.get_item_submenu_node(zoom_index)
+		_check(zoom.item_count == 14 and zoom.is_item_separator(1) and zoom.is_item_checked(0) and zoom.is_item_checked(5), "横方向と倍率にチェック")
 		zoom.id_pressed.emit(0)
 		zoom.id_pressed.emit(12)
 		popup.hide()
@@ -142,15 +146,20 @@ func _check_empty_release(board: Board) -> void:
 		await _choose_axis(panel, "x")
 		var blank: Vector2 = view.plot_position(Vector2(0.7, 0.5))
 		var point: Vector2 = view.global_position + blank
-		_check(view.is_visible_in_tree() and view.point_at(blank, view.data().points) < 0 and view._handle_at(blank, view.data().points).is_empty(), "点と取っ手のない空所")
+		_check(view.is_visible_in_tree() and view.point_at(blank, view.data().points) < 0 and view.hit(blank, view.data().points)[1] < 0, "点と取っ手のない空所")
+		board.seek(0.4)
 		await _gesture(point, point, MOUSE_BUTTON_LEFT)
 		_check(view._grab.is_empty() and view._work.is_empty() and view._base.is_empty(), "空所で離したら作業用の点を残さない")
+		var track_now: Dictionary = board._current()
+		var clicked: float = board.Cuts.key_origin(track_now) + 0.7 * (float(track_now.end) - float(track_now.start))
+		_check(absf(board.time - clicked) <= 1.0 / 60.0 + 0.0001, "空所を押すと再生位置がそこへ動く（AviUtl2）")
+		board.seek(0.4)
 		await _choose_axis(panel, "y")
 		var points: Array = view.data().points
 		var drawn: Array = points if view._work.is_empty() else view._work
 		var y: Vector2 = view.plot_position(Vector2(0.5, 0.8))
 		_check(drawn == points and view.point_at(y, drawn) == 1 and view.point_at(y, points) == 1, "Yの描画対象と当たり判定が一致")
-		_check(board.shot == before and board.get_edit_history() == history and is_equal_approx(board.time, 0.4), "空所と切替で作品・履歴・再生位置を変えない")
+		_check(board.shot == before and board.get_edit_history() == history and is_equal_approx(board.time, 0.4), "空所と切替で作品・履歴を変えない")
 		var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 		if not path.is_empty():
 			root.get_texture().get_image().save_png(path.get_basename() + "-Y-%d.png" % extent.x)
