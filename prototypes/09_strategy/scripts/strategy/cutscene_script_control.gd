@@ -17,6 +17,7 @@ const Render := preload("cutscene_script_render.gd")
 const Assets := preload("cutscene_script_assets.gd")
 const Layers := preload("cutscene_layers.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
+const ScriptEffects := preload("cutscene_script_effects.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -502,6 +503,8 @@ function run_script_control(id, values)
     local target = "frm"
     -- multiobject の中だけ真（getoption("multi_object") の答え）。
     local in_multi = false
+    -- テキストの本文の <?…?> を動かしている間は 0 でない（かたまりの番号。obj.mes と obj.effect が見る）。
+    local chunk_at = 0
     local tmp_exists = false
     -- 下の絵（フレームバッファ）を読んだか（#2673 2h）。Godot 側が、読む物の分だけ下の絵の子画面を作る。
     local reads_frame = false
@@ -681,17 +684,7 @@ function run_script_control(id, values)
     o.interpolation = interpolation
     function o.data() return nil, 0 end
 
-    -- obj.effect("ぼかし", "範囲", 10, ...)：名前と、項目名と値の組を覚える。名前を省いた呼び出しは「後の効果を前へ移す」印。
     local effects = {}
-    function o.effect(name, ...)
-        if name == nil then effect_all = true; return end
-        if #effects >= 16 then return end
-        local call = {tostring(name)}
-        local args = table.pack(...)
-        for i = 1, args.n do call[#call + 1] = args[i] end
-        effects[#effects + 1] = call
-        add_entry({op = "effect", name = tostring(name), args = plain_args(...)})
-    end
 
     -- obj.draw(ox, oy, oz, zoom, alpha, rx, ry, rz)：描く命令を1つ記録する（命令数を節約するため引数はそのまま入れる）。
     -- 呼んだ時の obj の値は、値が変わった時だけ写しを取って使い回す。
@@ -884,6 +877,75 @@ function run_script_control(id, values)
         if type(m) ~= "table" or type(m[1]) ~= "number" or m[1] <= 0 or m[2] <= 0 then return nil end
         return m
     end
+    -- ---- obj.effect（#2673 段階4b）：効果の種類で道を分ける ----
+    -- 前置き（描画リストが空・画素の関数なし・multiobject の外）の絵・写しの効果は effects へ。
+    -- 途中の絵の効果は描画リストの "effect" の命令に（描き手は 4d まで素通し。4b〜4c は effects にも入れて旧動作を保つ）。
+    -- 動きの効果は obj の値にその場で足す。無い効果は何もしない（名前ごとに1回ログ）。
+    local effect_calls, effect_logged = 0, {}
+    local function effect_log(key, text)
+        if effect_logged[key] then return end
+        effect_logged[key] = true
+        log_line("@warn", text)
+    end
+
+    function o.effect(name, ...)
+        if name == nil then effect_all = true; return end
+        if chunk_at ~= 0 or not effect_of then return end
+        if effect_calls >= 16 then
+            effect_log("limit", "obj.effect は 1回の文で 16 回までです")
+            return
+        end
+        effect_calls = effect_calls + 1
+        local call = {tostring(name)}
+        local args = table.pack(...)
+        for i = 1, args.n do
+            local v = args[i]
+            local kind = type(v)
+            if kind == "number" or kind == "string" or kind == "boolean" then call[i + 1] = v else call[i + 1] = "" end
+        end
+        local ow, oh = floor(number_of(o.w)), floor(number_of(o.h))
+        local middle = n_entries > 0 or pany or in_multi
+        local m = effect_of(call, ow, oh, number_of(o.time), number_of(o.totaltime), base_seed,
+            number_of(o.ox), number_of(o.oy), middle and 1 or 0)
+        if type(m) ~= "table" then return end
+        local kind = m.kind
+        if kind == "pose" then
+            o.ox = o.ox + m.ox; o.oy = o.oy + m.oy; o.oz = o.oz + m.oz
+            o.rx = o.rx + m.rx; o.ry = o.ry + m.ry; o.rz = o.rz + m.rz
+            o.zoom = o.zoom * m.zoom; o.alpha = o.alpha * m.alpha
+            o.sx = o.sx * m.sx; o.sy = o.sy * m.sy
+        elseif kind == "copy" then
+            if middle then
+                effect_log("copy:" .. tostring(m.name), "obj.effect(" .. tostring(m.name) .. ") は描く途中では使えません（おおよそ）")
+            else
+                effects[#effects + 1] = call
+            end
+        elseif kind == "picture" then
+            if m.skip then
+                effect_log("size", "obj.effect(" .. tostring(m.name) .. ") は大きさが上限を超えるので掛けません")
+                return
+            end
+            if not middle then
+                effects[#effects + 1] = call
+                o.w, o.h = m.w, m.h
+                return
+            end
+            if n_entries >= ENTRY_LIMIT then return end
+            px_flush(0)
+            local prev = cur_img
+            local entry = {op = "effect", call = call, prev = prev, w = m.w, h = m.h, w0 = ow, h0 = oh,
+                t = number_of(o.time), len = number_of(o.totaltime)}
+            entry.img = replace_image()
+            add_entry(entry)
+            px_reset(0, GPU_BASE)
+            o.w, o.h = m.w, m.h
+            -- 旧動作の保持（4b〜4c の間だけ。4d で消す）：段階3までと同じく物全体にも掛ける。
+            effects[#effects + 1] = call
+        else
+            effect_log("none:" .. tostring(m.name), "obj.effect(" .. tostring(m.name) .. ") はこの作品では使えません")
+        end
+    end
+
     local figure_names = {["背景"] = true, ["円"] = true, ["四角形"] = true, ["三角形"] = true, ["五角形"] = true,
         ["六角形"] = true, ["星型"] = true, ["ハート"] = true}
 
@@ -1252,7 +1314,7 @@ function run_script_control(id, values)
 
     -- ---- obj.mes：テキストの物の本文の <?…?> の位置に文字を足す（#2673 段階2g） ----
     -- Godot 側は本文のかたまりごとに __chunk(番号) を呼んでから文を動かす。mes は今のかたまりの出力に足す。
-    local mes_text, mes_bytes, chunk_at = {}, 0, 0
+    local mes_text, mes_bytes = {}, 0
     function o.mes(text)
         if chunk_at == 0 then return end
         if type(text) == "number" then text = tostring(text) end
@@ -1496,33 +1558,7 @@ static func scale_axes(pose: Dictionary, sx: float, sy: float) -> void:
 # 名前は AviUtl2 のフィルタ効果の名前、項目名は設定画面の名前（「範囲」など）。知らない名前・項目は使わない。
 # 数の項目は設定画面と同じ範囲に収める。
 static func effect_item(call: Array) -> Dictionary:
-	if call.is_empty():
-		return {}
-	var title := str(call[0])
-	if Filters.kind_for(title, true) != Filters.EFFECT:
-		return {}
-	var item := {"kind": Filters.EFFECT, "enabled": true}
-	Filters.initialize(item, title)
-	var rows: Array = Fields.ROWS.get(title, [])
-	for i in range(1, call.size() - 1, 2):
-		var label := str(call[i])
-		var value: Variant = call[i + 1]
-		var done := false
-		for key: String in rows:
-			if Fields.NUMBERS.has(key) and Fields.NUMBERS[key][0] == label and (value is float or value is int):
-				item.properties[key] = clampf(float(value), float(Fields.NUMBERS[key][1]), float(Fields.NUMBERS[key][2]))
-				done = true
-				break
-		if done or not item.filter_options.has(label):
-			continue
-		var current: Variant = item.filter_options[label]
-		if current is bool:
-			item.filter_options[label] = (value is bool and value) or ((value is float or value is int) and float(value) != 0.0)
-		elif (current is float or current is int) and (value is float or value is int):
-			item.filter_options[label] = float(value)
-		elif current is String:
-			item.filter_options[label] = str(value)
-	return item
+	return ScriptEffects.item_of(call)
 
 
 # ---- 描画リスト（Lua が記録した描く命令の並び）を、Godot で扱いやすい形に整える（#2673 段階2a） ----
@@ -1598,11 +1634,30 @@ static func _plain_op(entry: Dictionary) -> Dictionary:
 	for key: Variant in entry:
 		op[str(key)] = entry[key]
 	var kind := str(op.get("op"))
-	if kind == "load" or kind == "effect":
+	if kind == "effect":
+		return _effect_op(op)
+	if kind == "load":
 		op["args"] = _list(op.get("args", []))
 	for key: String in ["w", "h", "img", "color", "pic", "prev", "n"]:
 		if op.has(key):
 			op[key] = int(_num(op[key], 0.0))
+	return op
+
+
+# 途中の effect の命令：call から item（帯の効果と同じ形）を作る。item が空なら前の画像をそのまま通す素通し。
+# t・len は時間で動く効果だけに残す（止まった効果の命令に毎コマ変わる時刻が入らないように）。
+static func _effect_op(entry: Dictionary) -> Dictionary:
+	var op := {"op": "effect", "prev": int(_num(entry.get("prev"), 0.0)), "img": int(_num(entry.get("img"), 0.0)),
+		"w0": int(_num(entry.get("w0"), 0.0)), "h0": int(_num(entry.get("h0"), 0.0))}
+	var item := ScriptEffects.item_of(_list(entry.get("call", [])))
+	if item.is_empty():
+		return op
+	op["item"] = item
+	op["w"] = int(_num(entry.get("w"), 0.0))
+	op["h"] = int(_num(entry.get("h"), 0.0))
+	var timed := ScriptEffects.timed(item)
+	op["t"] = _num(entry.get("t"), 0.0) if timed else 0.0
+	op["len"] = _num(entry.get("len"), 0.0) if timed else 0.0
 	return op
 
 
@@ -1827,6 +1882,8 @@ static func _compile_problem(source: String) -> String:
 		_vm.bind_libraries(["base", "math", "string", "table", "debug", "os"])
 		# 大きさを測る道具（段階2e）。Lua はファイルに触らず、この関数に聞く。
 		_vm.push_variant("asset_measure", Callable(Assets, "measure"))
+		# obj.effect の道の分け方（段階4b）。
+		_vm.push_variant("effect_of", Callable(ScriptEffects, "lua_effect"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
 				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
