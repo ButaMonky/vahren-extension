@@ -65,7 +65,7 @@
             "source": "res://library/共通/motions/temae_yarare_sample/glass_crack.png",
             "start": 0.35,
             "end": 3.15,
-            "properties": {"x": 628, "y": 758, "scale": 1.16},
+            "properties": {"x": 628, "y": 494.68, "scale": 1.16},
             "keys": {
               "opacity": [[0, 0, "out"], [0.06, 0.94], [1.6, 0.94, "inout"], [2.8, 0]]
             }

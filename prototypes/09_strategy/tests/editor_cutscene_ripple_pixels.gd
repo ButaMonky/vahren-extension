@@ -115,7 +115,8 @@ func run() -> void:
 
 	var under := track("under","background",{})
 	under.source = blue
-	var figure := track("figure","portrait",{"x":600.0,"y":600.0,"scale":1.0,"opacity":0.5})
+	# 200×200 の一枚絵は X・Y が絵の中央なので、x 500〜700、y 400〜600 に出る。
+	var figure := track("figure","portrait",{"x":600.0,"y":500.0,"scale":1.0,"opacity":0.5})
 	figure.source = red
 	var lens := ripple("lens",Rect2(400,428,600,450),{"amount":48.0,"wavelength":64.0,"rate":0.0,"angle":0.0,"feather":0.0})
 	var nested := track("nested","composition",{})

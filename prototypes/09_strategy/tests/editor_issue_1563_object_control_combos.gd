@@ -101,6 +101,8 @@ func _group(layer: int, properties := {}) -> Dictionary:
 		"properties": properties}
 
 
+# 一枚絵の立ち絵は AviUtl2 の画像ファイルと同じく X・Y が絵の中央。画素を見る試験は、前に足元で置いていた所と
+# 同じ所に絵が来るよう、y を足元から「絵の高さ÷2」だけ上げて渡す。
 func _portrait(id: String, layer: int, source: String, x: float, y: float, extra := {}) -> Dictionary:
 	var track := {"id": id, "kind": "portrait", "layer": layer, "source": source, "start": 0.0, "end": 2.0,
 		"properties": {"x": x, "y": y, "scale": 1.0}}
@@ -119,7 +121,7 @@ func _ids(list: Array) -> Array:
 # 1. 画像合成でまとめた絵が、上のカメラ制御の対象になる。中の物には上のカメラ制御は掛からない。
 func _composite_camera() -> void:
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
-		_camera(1, {"z": -2048.0}), _composite(2), _portrait("a", 3, "red.png", 400, 300)]}
+		_camera(1, {"z": -2048.0}), _composite(2), _portrait("a", 3, "red.png", 400, 300 - 30)]}
 	_check(Cuts.validate(shot).is_empty(), "カメラ制御と画像合成の作品は正しい")
 	var pose := Cuts.sample(shot, 0.5)
 	_check(pose.compositions.size() == 1 and pose.portraits.is_empty(), "中の物は親では描かない")
@@ -152,7 +154,7 @@ func _composite_camera() -> void:
 func _composite_camera_pixels() -> void:
 	var textures := {"red.png": _square(60, 60, Color.RED)}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
-		_camera(1, {"z": -2048.0}), _composite(2), _portrait("a", 3, "red.png", 400, 300)]}
+		_camera(1, {"z": -2048.0}), _composite(2), _portrait("a", 3, "red.png", 400, 300 - 30)]}
 	var image := await _show(shot, 0.5, textures)
 	if image:
 		# 赤の中心 (400, 270) は、画面の中央へ半分寄って (680, 405) に見える。
@@ -163,8 +165,8 @@ func _composite_camera_pixels() -> void:
 # 範囲の中のカメラ制御は、まとめる前の物に効く。範囲の外の物には効かず、上のカメラ制御の範囲も切らない。
 func _composite_inner_camera() -> void:
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
-		_composite(1, {"layers": 2.0}), _camera(2, {"z": -2048.0}), _portrait("a", 3, "red.png", 400, 300),
-		_portrait("c", 5, "blue.png", 400, 700)]}
+		_composite(1, {"layers": 2.0}), _camera(2, {"z": -2048.0}), _portrait("a", 3, "red.png", 400, 300 - 30),
+		_portrait("c", 5, "blue.png", 400, 700 - 30)]}
 	var pose := Cuts.sample(shot, 0.5)
 	_check(_ids(pose.compositions[0].shot.tracks) == ["camera2", "a"], "範囲の中のカメラ制御をまとめる中身に入れる")
 	var inside := Cuts.sample(pose.compositions[0].shot, 0.5)
@@ -216,18 +218,18 @@ func _time_camera() -> void:
 	shot.tracks = [hold, _camera(2, {"target_layer": 4.0, "layers": 1.0}), _portrait("a", 3, "a.png", 1460, 540),
 		_portrait("target", 4, "b.png", 1460, 540, {"keys": {"x": [[0.0, 1460.0, "linear"], [2.0, 1860.0]]}})]
 	var frame: Dictionary = Cuts.sample(shot, 1.0).portraits[0]
-	var foot := Cuts.draw_transform(frame.pose) * Vector2(frame.pose.x, frame.pose.y)
-	_check(foot.distance_to(Vector2(960, 540)) < 0.05, "目標レイヤーの物は変えた時刻（0 秒）の位置を向く")
+	var point := Cuts.draw_transform(frame.pose) * Vector2(frame.pose.x, frame.pose.y)
+	_check(point.distance_to(Vector2(960, 540)) < 0.05, "目標レイヤーの物は変えた時刻（0 秒）の位置を向く")
 
 
 # 3. 上のオブジェクトでクリッピング：カメラ制御で奥行きの順に並べ直しても、土台のすぐ後ろに残す。
 func _upper_with_camera() -> void:
 	var textures := {"base.png": _square(200, 200, Color.BLUE, "left"), "red.png": _square(400, 400, Color.RED),
 		"green.png": _square(200, 200, Color.GREEN)}
-	var far := _portrait("clip", 3, "red.png", 960, 740, {"heading": UPPER.duplicate()})
+	var far := _portrait("clip", 3, "red.png", 960, 740 - 200, {"heading": UPPER.duplicate()})
 	far.properties.z = 300.0
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
-		_camera(1, {}), _portrait("base", 2, "base.png", 960, 640), far]}
+		_camera(1, {}), _portrait("base", 2, "base.png", 960, 640 - 100), far]}
 	var pose := Cuts.sample(shot, 0.5)
 	_check(_ids(pose.order) == ["base", "clip"], "遠い物でも、切り抜く物は土台のすぐ後ろ")
 	var image := await _show(shot, 0.5, textures)
@@ -236,7 +238,7 @@ func _upper_with_camera() -> void:
 		_check(_pixel(image, Vector2i(930, 600), Color.RED) and _pixel(image, Vector2i(1000, 600), BACKDROP),
 			"土台の不透明な所だけに描く")
 	# ほかの物が間に来る奥行きでも、組は離れない。
-	var middle := _portrait("middle", 4, "green.png", 1400, 640)
+	var middle := _portrait("middle", 4, "green.png", 1400, 640 - 100)
 	middle.properties.z = 150.0
 	shot.tracks.append(middle)
 	pose = Cuts.sample(shot, 0.5)
@@ -244,7 +246,7 @@ func _upper_with_camera() -> void:
 	_check(order.find("clip") == order.find("base") + 1, "間の奥行きの物が来ても組は離れない")
 	# グループ制御へのクリッピングはできない：グループ制御に切り替えを付けても、対象は普通に描く。
 	shot = {"duration": 2.0, "layer_order": "free", "tracks": [
-		_portrait("base", 1, "base.png", 960, 640), _group(2, {}), _portrait("a", 3, "red.png", 960, 740)]}
+		_portrait("base", 1, "base.png", 960, 640 - 100), _group(2, {}), _portrait("a", 3, "red.png", 960, 740 - 200)]}
 	shot.tracks[1].heading = UPPER.duplicate()
 	image = await _show(shot, 0.5, textures)
 	_check(_canvas._upper_runs.is_empty(), "グループ制御には上のオブジェクトでクリッピングが効かない")
@@ -257,8 +259,8 @@ func _clip_object() -> void:
 	var textures := {"mask.png": _square(200, 200, Color.BLUE, "left"), "mask_right.png": _square(200, 200, Color.BLUE, "right"),
 		"red.png": _square(400, 400, Color.RED), "green.png": _square(60, 60, Color.GREEN)}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
-		_portrait("mask", 1, "mask.png", 960, 640, {"heading": LIGHT.duplicate()}),
-		_portrait("target", 2, "red.png", 960, 740)]}
+		_portrait("mask", 1, "mask.png", 960, 640 - 100, {"heading": LIGHT.duplicate()}),
+		_portrait("target", 2, "red.png", 960, 740 - 200)]}
 	_check(Cuts.validate(shot).is_empty(), "クリッピングオブジェクトの作品は正しい")
 	var pose := Cuts.sample(shot, 0.5)
 	_check(pose.get("clip_masks", []) == [{"masks": ["mask"], "targets": ["target"]}], "すぐ下の物を切り抜く組")
@@ -269,15 +271,15 @@ func _clip_object() -> void:
 		_check(_pixel(image, Vector2i(1000, 500), BACKDROP), "形の透明な所には描かない")
 		_check(_pixel(image, Vector2i(800, 400), BACKDROP), "形の外には描かない")
 	# 形そのものは見えない：切り抜く物が無い所は背景のまま。
-	shot.tracks[1] = _portrait("target", 2, "green.png", 900, 500)
+	shot.tracks[1] = _portrait("target", 2, "green.png", 900, 500 - 30)
 	image = await _show(shot, 0.5, textures)
 	if image:
 		_check(_pixel(image, Vector2i(900, 480), Color.GREEN) and _pixel(image, Vector2i(900, 600), BACKDROP),
 			"クリッピングオブジェクトの形は見えない")
 	# 続けて置いたクリッピングオブジェクトは合わせた形で切り抜く。
-	shot.tracks = [_portrait("mask", 1, "mask.png", 960, 640, {"heading": LIGHT.duplicate()}),
-		_portrait("mask2", 2, "mask_right.png", 960, 640, {"heading": LIGHT.duplicate()}),
-		_portrait("target", 3, "red.png", 960, 740)]
+	shot.tracks = [_portrait("mask", 1, "mask.png", 960, 640 - 100, {"heading": LIGHT.duplicate()}),
+		_portrait("mask2", 2, "mask_right.png", 960, 640 - 100, {"heading": LIGHT.duplicate()}),
+		_portrait("target", 3, "red.png", 960, 740 - 200)]
 	pose = Cuts.sample(shot, 0.5)
 	_check(pose.get("clip_masks", []) == [{"masks": ["mask", "mask2"], "targets": ["target"]}], "続けた形を1組にする")
 	image = await _show(shot, 0.5, textures)
@@ -286,7 +288,7 @@ func _clip_object() -> void:
 			"合わせた形の両方に描く")
 		_check(_pixel(image, Vector2i(800, 400), BACKDROP), "合わせた形の外には描かない")
 	# 下に何も無いクリッピングオブジェクトは、組にせず今まで通り描く（未確認）。
-	shot.tracks = [_portrait("mask", 1, "mask.png", 960, 640, {"heading": LIGHT.duplicate()})]
+	shot.tracks = [_portrait("mask", 1, "mask.png", 960, 640 - 100, {"heading": LIGHT.duplicate()})]
 	pose = Cuts.sample(shot, 0.5)
 	_check(not pose.has("clip_masks"), "下に物が無ければ組にしない")
 
@@ -296,9 +298,9 @@ func _clip_object_controls() -> void:
 	var textures := {"mask.png": _square(200, 200, Color.BLUE, "left"), "red.png": _square(400, 400, Color.RED),
 		"green.png": _square(400, 400, Color.GREEN), "blue.png": _square(60, 60, Color.BLUE)}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
-		_portrait("mask", 1, "mask.png", 960, 640, {"heading": LIGHT.duplicate()}), _group(2, {"layers": 2.0}),
-		_portrait("a", 3, "red.png", 960, 740), _portrait("b", 4, "green.png", 960, 940),
-		_portrait("c", 5, "blue.png", 300, 300)]}
+		_portrait("mask", 1, "mask.png", 960, 640 - 100, {"heading": LIGHT.duplicate()}), _group(2, {"layers": 2.0}),
+		_portrait("a", 3, "red.png", 960, 740 - 200), _portrait("b", 4, "green.png", 960, 940 - 200),
+		_portrait("c", 5, "blue.png", 300, 300 - 30)]}
 	var pose := Cuts.sample(shot, 0.5)
 	_check(pose.get("clip_masks", []) == [{"masks": ["mask"], "targets": ["a", "b"]}], "グループ制御の対象の全てを切り抜く")
 	var image := await _show(shot, 0.5, textures)

@@ -52,8 +52,8 @@ func _run() -> void:
 		var png := items[1]
 		_check(png.position == Vector2(1200, 700) and png.anchor.is_equal_approx(Vector2(680, 370)),
 				"注目点と倍率、下見の縮小を通した立ち絵の支点")
-		_check(png.quad[0].is_equal_approx(Vector2(704, 358)) and png.quad[2].is_equal_approx(Vector2(680, 382)),
-				"足元基準の8×8画像を３倍・90度回転した二つの対角")
+		_check(png.quad[0].is_equal_approx(Vector2(692, 358)) and png.quad[2].is_equal_approx(Vector2(668, 382)),
+				"絵の中央基準（AviUtl2 の画像ファイル）の8×8画像を３倍・90度回転した二つの対角")
 		_check(png.texture.get_size() == Vector2(8, 8) and png.source_rect == Rect2(0, 0, 8, 8),
 				"透明な画素を調べるための元画像と範囲")
 		var back := items[2]

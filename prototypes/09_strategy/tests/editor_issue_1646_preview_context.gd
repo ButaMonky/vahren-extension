@@ -113,7 +113,7 @@ func _drag_ring(board: Board, alt: bool) -> void:
 	var values: Dictionary = board.shot.tracks[0].properties
 	var axis := "rotation" if alt else "rotation_y"
 	_check(is_equal_approx(float(values.get(axis, 0.0)), 10.0) and values.x == 960.0
-		and values.y == 690.0 and values.scale == 3.0
+		and values.y == 540.0 and values.scale == 3.0
 		and is_zero_approx(float(values.get("rotation_x", 0.0)))
 		and is_zero_approx(float(values.get("rotation_y" if alt else "rotation", 0.0))), "輪の上端で" + axis + "だけを回す")
 	_check(board.get_edit_history().position == history + 1 and board.undo_edit()
@@ -161,7 +161,8 @@ func _run() -> void:
 		var file := ProjectSettings.globalize_path("user://context-circle.png")
 		_check(circle.save_png(file)==OK,"白円素材")
 		board.edit_shot({"duration":8.0,"tracks":[{"kind":"portrait","id":"circle","source":file,"start":0.0,"end":8.0,
-			"properties":{"x":960.0,"y":690.0,"scale":3.0}}]})
+			# 一枚絵の立ち絵は絵の中央が X・Y（AviUtl2 の画像ファイルと同じ）。白円の中央を画面の中央に置く。
+			"properties":{"x":960.0,"y":540.0,"scale":3.0}}]})
 		board.select_track(0)
 		board.seek(1.0)
 		var guide := board._object_guide
@@ -273,7 +274,9 @@ func _check_rotation_tooltip(board: Board, enabled: bool, alt_as_right := false)
 	var before := [board.shot.duplicate(true), board.get_edit_history(), board.selected, board.time, board._playing]
 	var ring: Vector2 = pivot + Vector2.UP * 8.0 * pixel
 	var corner: Vector2 = points.vertices[0]
-	var body: Vector2 = (points.vertices[0] + points.vertices[2]) * 0.5
+	# 絵の中央は回転アンカーなので、本体は中央から下の辺へ7割寄った所（白円の内側）で確かめる。
+	var middle: Vector2 = (points.vertices[0] + points.vertices[2]) * 0.5
+	var body: Vector2 = middle + ((points.vertices[2] + points.vertices[3]) * 0.5 - middle) * 0.7
 	var background: Vector2 = guide.size * 0.5 - Vector2(200, 0)
 	var next: Button = board._preview_row.next
 	var next_hint := next.get_tooltip(next.size * 0.5)

@@ -26,10 +26,11 @@ func _make_source(folder: String) -> bool:
 		return false
 	var shot: Dictionary = doc.data.events[0].nodes[0].shot
 	var area := {"x": 800.0, "y": 400.0, "width": 250.0, "height": 320.0}
+	# 一枚絵の立ち絵は X・Y が絵の中央。足元を前と同じ所に置くため、y は絵の高さ×拡大率÷2 だけ上げる。
 	shot.tracks.append_array([
 		{"id": "stage", "kind": "background", "source": "stage.png", "start": 0.0, "end": 2.0},
 		{"id": "framed", "kind": "portrait", "source": "orange.png", "start": 0.0, "end": 2.0,
-			"properties": {"x": 480.0, "y": 640.0, "scale": 1.0},
+			"properties": {"x": 480.0, "y": 640.0 - 320.0 * 0.5, "scale": 1.0},
 			"keys": {"x": [[0.0, 480.0], [1.0, 400.0]]},
 			"frame": {"mode": "open_top", "x": 450.0, "y": 455.0, "width": 135.0, "height": 210.0},
 			"trail": {"count": 2, "interval": 0.15, "opacity": 0.35}},
@@ -37,12 +38,12 @@ func _make_source(folder: String) -> bool:
 			"mask": {"kind": "rectangle", "x": 1150.0, "y": 200.0, "width": 430.0, "height": 460.0},
 			"shot": {"duration": 2.0, "tracks": [
 				{"id": "nested_art", "kind": "portrait", "source": "green.png", "start": 0.0, "end": 2.0,
-					"properties": {"x": 1230.0, "y": 620.0, "scale": 1.0}},
+					"properties": {"x": 1230.0, "y": 620.0 - 300.0 * 0.5, "scale": 1.0}},
 				{"id": "nested_color", "kind": "region_grayscale", "start": 0.0, "end": 2.0,
 					"region": {"x": 1170.0, "y": 330.0, "width": 165.0, "height": 200.0},
 					"properties": {"strength": 100.0}}]}},
 		{"id": "lamp", "kind": "portrait", "source": "lamp.png", "start": 0.0, "end": 2.0,
-			"properties": {"x": 930.0, "y": 700.0, "scale": 1.0}},
+			"properties": {"x": 930.0, "y": 700.0 - 280.0 * 0.5, "scale": 1.0}},
 		{"id": "glow", "kind": "region_glow", "start": 0.2, "end": 1.5, "region": area,
 			"properties": {"strength": 125.0, "threshold": 40.0}},
 		{"id": "wave", "kind": "region_distortion", "start": 0.2, "end": 1.5, "region": area.duplicate(),

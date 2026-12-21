@@ -307,7 +307,8 @@ func _square(width: int, height: int, color: Color) -> Texture2D:
 func _depth_order() -> void:
 	var textures := {"red.png": _square(400, 400, Color.RED)}
 	var red := {"id": "red", "kind": "portrait", "layer": 3, "source": "red.png", "start": 0.0, "end": 4.0,
-		"properties": {"x": 960.0, "y": 900.0, "scale": 1.0}}
+		"properties": {"x": 960.0, "y": 700.0, "scale": 1.0}}
+	# 400×400 の赤い板は X・Y が絵の中央なので、x 760〜1160、y 500〜900 に出る。
 	var square := Rect2i(762, 502, 396, 396)
 	for z in [-200.0, 300.0]:
 		# モデルだけの絵で、赤い板と重なる所の画素を集める。

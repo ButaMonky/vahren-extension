@@ -9,7 +9,7 @@ const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.g
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 const Alpha := preload("res://scripts/strategy/cutscene_object_alpha_effects.gd")
 
-# 100×100 の4色の絵。x=960, y=640（足元）に置くので x 910〜1010、y 540〜640。
+# 100×100 の4色の絵。x=960, y=590（絵の中央）に置くので x 910〜1010、y 540〜640。
 const RED := Color(0.8, 0.2, 0.2)
 const GREEN := Color(0.2, 0.8, 0.2)
 const BLUE := Color(0.2, 0.2, 0.8)
@@ -57,7 +57,7 @@ func _run() -> void:
 
 func _picture(id := "picture", layer := 1, start := 0.0, end := 2.0, x := 960.0) -> Dictionary:
 	return {"id": id, "kind": "portrait", "layer": layer, "start": start, "end": end,
-		"source": folder.path_join("quarters.png"), "properties": {"x": x, "y": 640.0, "scale": 1.0}}
+		"source": folder.path_join("quarters.png"), "properties": {"x": x, "y": 590.0, "scale": 1.0}}
 
 
 func _band(title: String, layer: int, properties := {}, options := {}, start := 0.0, end := 2.0, id := "") -> Dictionary:

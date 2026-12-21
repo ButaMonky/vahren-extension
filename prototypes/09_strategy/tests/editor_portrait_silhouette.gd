@@ -99,6 +99,8 @@ func _test_rig(shot: Dictionary, ink: PackedColorArray) -> void:
 	if not _check(saved == OK, "四隅で変形できる素材を用意する"):
 		return
 	shot.tracks[1].source = path
+	# 骨組みの立ち絵は足元（支点）が X・Y。一枚絵（絵の中央が X・Y）と同じ所に描くよう、絵の高さ100×拡大率5÷2 だけ下げる。
+	shot.tracks[1].properties.y += 100.0 * 5.0 * 0.5
 	var canvas := Canvas.new()
 	root.add_child(canvas)
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -135,6 +137,7 @@ func _capture_example(path: String) -> void:
 
 
 # 色が分かる立ち絵の中央に穴を空け、枠と重ねても後ろが見えるようにする。
+# 一枚絵の立ち絵は X・Y が絵の中央。足元を y=680 に置くため、絵の高さ100×拡大率5÷2 だけ上げた 430 に置く。
 func _shot() -> Dictionary:
 	var background := folder.path_join("back.png")
 	var portrait := folder.path_join("figure.png")
@@ -148,10 +151,10 @@ func _shot() -> Dictionary:
 	return {"duration": 2.0, "tracks": [
 		{"id":"back","kind":"background","start":0,"end":2,"source":background,"properties":{},"keys":{}},
 		{"id":"main","kind":"portrait","start":0,"end":2,"source":portrait,
-			"properties":{"x":780,"y":680,"scale":5},"keys":{},
+			"properties":{"x":780,"y":430,"scale":5},"keys":{},
 			"frame":{"mode":"open_top","x":610,"y":350,"width":330,"height":180}},
 		{"id":"other","kind":"portrait","start":0,"end":2,"source":portrait,
-			"properties":{"x":1300,"y":680,"scale":5},"keys":{}}
+			"properties":{"x":1300,"y":430,"scale":5},"keys":{}}
 	]}
 
 

@@ -1570,7 +1570,7 @@ func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 	var image := _texture(frame.source)
 	if image == null:
 		return full
-	var art := Rect2(-image.get_size() * Vector2(0.5, 1), image.get_size())
+	var art := Rect2(-image.get_size() * 0.5, image.get_size())
 	var projected := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) * art
 	var padding := 2.0 + ceilf(float(stroke.get("width", 0.0)) * maxf(resolution.x / FRAME.x, resolution.y / FRAME.y))
 	var covered := projected.grow(padding).intersection(Rect2(full))
@@ -2142,6 +2142,7 @@ func _sync_light_shadows(resolution: Vector2i) -> bool:
 
 # 物の絵の範囲（描くときの原点から）。AviUtl2 のフィルタ効果の中心X・Yはこの中心から測り、
 # 「サイズ固定」と「境界ぼかし」はこの大きさを使う。骨組みの立ち絵は分からないので原点（足元）の大きさ0。
+# 一枚絵の立ち絵は AviUtl2 の画像ファイルと同じく絵の中央が原点。
 func _object_rect(frame: Dictionary) -> Rect2:
 	if has_art(frame):
 		var art := _frame_clip_art(frame)
@@ -2154,7 +2155,7 @@ func _object_rect(frame: Dictionary) -> Rect2:
 	if image == null:
 		return Rect2()
 	var size := image.get_size()
-	return Rect2(Vector2(-size.x * 0.5, -size.y), size)
+	return Rect2(-size * 0.5, size)
 
 
 func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
@@ -3913,7 +3914,8 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 		var image := _texture(frame.source)
 		if image == null:
 			return
-		var pivot := image.get_size() * Vector2(0.5, 1)
+		# 一枚絵は AviUtl2 の画像ファイルと同じく、X・Y が絵の中央。回転・拡大もそこが軸（中心X・Yで動かせる）。
+		var pivot := image.get_size() * 0.5
 		if has_frame or is_trail:
 			var art := RigArt.part_geometry({"transform": pose_transform, "pivot": pivot}, image.get_size())
 			_draw_clipped_image(image, art, limits, ink, painter)

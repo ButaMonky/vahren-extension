@@ -9,7 +9,7 @@ const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 const ScreenEffects := preload("res://scripts/strategy/cutscene_screen_effects.gd")
 const ObjectControl := preload("res://scripts/strategy/cutscene_object_control.gd")
 
-# 100×100 の4色の絵。x=960, y=640（足元）に置くので x 910〜1010、y 540〜640。
+# 100×100 の4色の絵。x=960, y=590（絵の中央）に置くので x 910〜1010、y 540〜640。
 const RED := Color(0.8, 0.2, 0.2)
 const GREEN := Color(0.2, 0.8, 0.2)
 const BLUE := Color(0.2, 0.2, 0.8)
@@ -57,13 +57,13 @@ func _run() -> void:
 
 func _picture(id := "picture", layer := 1, x := 960.0) -> Dictionary:
 	return {"id": id, "kind": "portrait", "layer": layer, "start": 0.0, "end": 2.0,
-		"source": folder.path_join("quarters.png"), "properties": {"x": x, "y": 640.0, "scale": 1.0}}
+		"source": folder.path_join("quarters.png"), "properties": {"x": x, "y": 590.0, "scale": 1.0}}
 
 
-# 画面全体の白い絵（足元が画面の下の真ん中）。
+# 画面全体の白い絵（1920×1080。絵の中央を x=960, y=539 に置き、下の辺が画面の下の真ん中）。
 func _white(layer := 1) -> Dictionary:
 	return {"id": "white", "kind": "portrait", "layer": layer, "start": 0.0, "end": 2.0,
-		"source": folder.path_join("white.png"), "properties": {"x": 960.0, "y": 1079.0, "scale": 1.0}}
+		"source": folder.path_join("white.png"), "properties": {"x": 960.0, "y": 539.0, "scale": 1.0}}
 
 
 # 描画元の物（編集画面で置いたときと同じ形）。

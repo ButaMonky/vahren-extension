@@ -313,7 +313,7 @@
                 "source": "./assets/harbor_lantern_keeper.png",
                 "properties": {
                   "x": 1350,
-                  "y": 1045,
+                  "y": 618.31,
                   "scale": 0.66,
                   "silhouette": 100
                 },
@@ -347,7 +347,7 @@
                 "source": "./assets/harbor_lantern_keeper.png",
                 "properties": {
                   "x": 1350,
-                  "y": 1045,
+                  "y": 618.31,
                   "scale": 0.66,
                   "silhouette": 100
                 },
@@ -367,12 +367,12 @@
                   "y": [
                     [
                       0,
-                      1045,
+                      618.31,
                       "out"
                     ],
                     [
                       0.75,
-                      1010,
+                      583.31,
                       "linear"
                     ]
                   ]
@@ -393,7 +393,7 @@
                 "source": "./assets/harbor_lantern_keeper.png",
                 "properties": {
                   "x": 635,
-                  "y": 1160,
+                  "y": 662.19,
                   "scale": 0.77
                 }
               },

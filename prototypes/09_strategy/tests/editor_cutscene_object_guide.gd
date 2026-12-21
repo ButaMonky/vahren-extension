@@ -60,8 +60,8 @@ func _run() -> void:
 		await _finish()
 		return
 	var world := _stage_transform()
-	_check(front.anchor.distance_to(world * _position(FRONT)) < 0.1, "カメラと舞台を通した足元にガイドが合う")
-	var hit := _center(front)
+	_check(front.anchor.distance_to(world * _position(FRONT)) < 0.1, "カメラと舞台を通した絵の中央にガイドが合う")
+	var hit := _body(front)
 	if not _check(Geometry2D.is_point_in_polygon(hit, rear.quad), "同じ位置に奥と手前の立ち絵が重なる"):
 		await _finish()
 		return
@@ -95,20 +95,21 @@ func _fixture(folder: String) -> Dictionary:
 		_portrait(folder, OTHER, Color.GOLD, Vector2(1230, 725))]}
 
 
+# point は絵の足元の位置。一枚絵の立ち絵は X・Y が絵の中央なので、絵の高さ×拡大率÷2 だけ上へずらして置く。
 func _portrait(folder: String, id: String, color: Color, point: Vector2) -> Dictionary:
 	var path := folder.path_join(id + ".png")
 	var image := Image.create_empty(64, 72, false, Image.FORMAT_RGBA8)
 	image.fill(color)
 	_check(image.save_png(path) == OK, "%sの画像を用意する" % id)
 	return {"id": id, "kind": "portrait", "start": 0.0, "end": 4.0, "source": path,
-		"properties": {"x":point.x, "y":point.y, "scale":3.0}}
+		"properties": {"x":point.x, "y":point.y - 72.0 * 3.0 * 0.5, "scale":3.0}}
 
 
 func _move_with_key() -> void:
 	var before := _shot.duplicate(true)
 	var changes := _history()
 	var start := _position(FRONT)
-	var at := _center(_item(FRONT))
+	var at := _body(_item(FRONT))
 	_move_drag(at, at + _delta(Vector2(87, 31)))
 	var after := _position(FRONT)
 	_check(after.distance_to(start + Vector2(87, 31)) < 2.0, "本体のドラッグで舞台の距離だけ動く（吸着を切った状態）")
@@ -120,7 +121,7 @@ func _move_with_key() -> void:
 
 
 func _snap_and_marquee() -> void:
-	var at := _center(_item(FRONT))
+	var at := _body(_item(FRONT))
 	var stage: Rect2 = _guide.get("_stage")
 	var right: float = _item(FRONT).quad[1].x
 	var delta := stage.end.x - right - 3.0
@@ -139,7 +140,7 @@ func _snap_and_marquee() -> void:
 	_check((_guide.get("selected") as PackedStringArray).size() == 3, "空き場所から囲って三つの帯を選ぶ")
 	_key(KEY_ESCAPE)
 	_check(_selected_id() == "" and (_guide.get("selected") as PackedStringArray).is_empty(), "Escで時間軸と下見の選択を解除する")
-	_click(_screen(_center(_item(FRONT))))
+	_click(_screen(_body(_item(FRONT))))
 
 
 func _without_auto_key(toggle: BaseButton) -> void:
@@ -147,7 +148,7 @@ func _without_auto_key(toggle: BaseButton) -> void:
 	_check(not toggle.button_pressed, "自動キーを切り替えられる")
 	var before := _shot.duplicate(true)
 	var changes := _history()
-	var at := _center(_item(FRONT))
+	var at := _body(_item(FRONT))
 	_move_drag(at, at + _delta(Vector2(67, 42)))
 	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
 	_check(keys.size() == 2 and absf(float(keys[1][1]) - 975.0) < 0.5 and absf(float(keys[0][1]) - 927.0) < 0.5
@@ -157,10 +158,10 @@ func _without_auto_key(toggle: BaseButton) -> void:
 	_click(toggle.get_global_transform_with_canvas() * (toggle.size * 0.5))
 
 
-# AviUtl2：頂点のアンカーで拡大、頂点の Alt＋ドラッグでZ軸回転。どちらも中心座標の点（立ち絵は足元）が支点。
+# AviUtl2：頂点のアンカーで拡大、頂点の Alt＋ドラッグでZ軸回転。どちらも中心座標の点（一枚絵の立ち絵は絵の中央）が支点。
 func _scale_and_rotate() -> void:
 	var at := _center(_item(FRONT))
-	_click(_screen(at))
+	_click(_screen(_body(_item(FRONT))))
 	var points: Dictionary = _guide.call("handle_points", FRONT)
 	if not _check(points.has("scale") and points.has("rotate"), "選んだ立ち絵に拡大の頂点と回転のアンカーがある"):
 		return
@@ -187,13 +188,13 @@ func _scale_and_rotate() -> void:
 
 
 func _move_many() -> void:
-	_click(_screen(_center(_item(FRONT))))
-	_click(_screen(_center(_item(OTHER))), true)
+	_click(_screen(_body(_item(FRONT))))
+	_click(_screen(_body(_item(OTHER))), true)
 	var first := _position(FRONT)
 	var second := _position(OTHER)
 	var changes := _history()
 	var moved := Vector2(45, -28)
-	var at := _center(_item(FRONT))
+	var at := _body(_item(FRONT))
 	_move_drag(at, at + _delta(moved))
 	_check(_position(FRONT).distance_to(first + moved) < 2.0
 		and _position(OTHER).distance_to(second + moved) < 2.0 and _history() == changes + 1,
@@ -201,7 +202,7 @@ func _move_many() -> void:
 
 
 func _nudge() -> void:
-	_click(_screen(_center(_item(FRONT))))
+	_click(_screen(_body(_item(FRONT))))
 	var before := _position(FRONT)
 	_key(KEY_RIGHT)
 	_check(_position(FRONT).distance_to(before + Vector2(1, 0)) < 0.05, "右キーで舞台の1pxだけ動く")
@@ -242,7 +243,7 @@ func _large_scale(folder: String) -> void:
 	image.fill(Color.SEA_GREEN)
 	image.save_png(path)
 	_shot = {"duration": 4.0, "tracks": [{"id": FRONT, "kind": "portrait", "start": 0.0,
-		"end": 4.0, "source": path, "properties": {"x": 960.0, "y": 650.0, "scale": 30.0}}]}
+		"end": 4.0, "source": path, "properties": {"x": 960.0, "y": 650.0 - 8.0 * 30.0 * 0.5, "scale": 30.0}}]}
 	_work.edit_shot(_shot)
 	_work.select_track(0)
 	_work.seek(PLAYHEAD)
@@ -261,6 +262,12 @@ func _item(id: String) -> Dictionary:
 
 func _center(row: Dictionary) -> Vector2:
 	return (row.quad[0] + row.quad[2]) * 0.5
+
+
+# 本体をつかむ点。一枚絵の立ち絵は絵の中央が中心座標の点（回転のアンカー）なので、中央から真下へ外した絵の上を押す。
+# 横へ外すと、横へ動くキーの区間の枠（中間点の位置へずらした操作枠）の重心の方が近くなり、そちらをつかむ。
+func _body(row: Dictionary) -> Vector2:
+	return _center(row) + (row.quad[3] - row.quad[0]) * 0.15
 
 
 func _index(id: String) -> int:

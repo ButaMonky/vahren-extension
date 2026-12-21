@@ -129,7 +129,8 @@ func _run() -> void:
 	_shot.tracks[0].keys = {"zoom": [[0.0, 1.0, "linear"], [PLAYHEAD, 1.0, "linear"], [2.75, 1.4, "linear"]]}
 	_shot.tracks[2].erase("keys")
 	_shot.tracks[2].properties.x = 1790.0
-	_shot.tracks[2].properties.y = 730.0
+	# 一枚絵の立ち絵は X・Y が絵の中央。足元を前と同じ 730 に置くため、絵の高さ72×拡大率3÷2 だけ上げる。
+	_shot.tracks[2].properties.y = 730.0 - 72.0 * 3.0 * 0.5
 	_shot.tracks.append({"id": SUBTITLE, "kind": "text", "start": 0.0, "end": 4.0, "source": "",
 		"properties": {"text": "水門へ", "x": 1750.0, "y": 140.0}})
 	_work = Workbench.new()
@@ -229,7 +230,8 @@ func _run() -> void:
 		await _finish1201(3, {"hold": "the edge portrait could not be selected through the guide"})
 		return
 	var inner_right: float = GameCanvas.FRAME.x * (1.0 - INSET)
-	var at := _center(_item(FRONT))
+	# 選んだ一枚絵の中央は中心座標の点（回転のアンカー）なので、本体は中央から真下へ外した絵の上をつかむ。
+	var at := _body(_item(FRONT))
 	var x0 := _position(FRONT).x
 	var edits := _history()
 	_move_drag(at, at + _delta(Vector2(64.0, 8.0)))

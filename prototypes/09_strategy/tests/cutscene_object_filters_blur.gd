@@ -8,7 +8,7 @@ const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 
-# 100×100 の橙の絵。x=960, y=640（足元）に置くので x 910〜1010、y 540〜640、中心 (960, 590)。
+# 100×100 の橙の絵。x=960, y=590（絵の中央）に置くので x 910〜1010、y 540〜640、中心 (960, 590)。
 const BASE := Color(0.8, 0.4, 0.2)
 const CENTER := Vector2(960, 590)
 const FAR := Vector2(1300, 900)
@@ -55,7 +55,7 @@ func _effect(title: String, properties := {}, options := {}) -> Dictionary:
 
 
 func _shot(effects: Array, properties := {}) -> Dictionary:
-	var props := {"x": 960.0, "y": 640.0, "scale": 1.0}
+	var props := {"x": 960.0, "y": 590.0, "scale": 1.0}
 	props.merge(properties, true)
 	var track := {"id": "picture", "kind": "portrait", "start": 0.0, "end": 2.0,
 		"source": folder.path_join("base.png"), "properties": props}
@@ -91,7 +91,7 @@ func _cases(label: String) -> void:
 	var plain: Array = await _look(_effect("ぼかし", {"filter_11_01": 20.0}), [Vector2(1012, 590)])
 	got = await _look(_effect("ぼかし", {"filter_11_01": 20.0, "filter_11_03": 60.0}), [Vector2(1012, 590)])
 	_check(_lit(got[0]) > _lit(plain[0]) + 0.03, "%s ぼかしの光の強さ %s→%s" % [label, plain[0].to_html(false), got[0].to_html(false)])
-	got = await _look(_effect("ぼかし", {"filter_11_01": 10.0}), [Vector2(1075, 540)], {"scale": 2.0})
+	got = await _look(_effect("ぼかし", {"filter_11_01": 10.0}), [Vector2(1075, 540)], {"scale": 2.0, "y": 540.0})
 	_check(not _empty(got[0]), "%s ぼかしは物の拡大に合わせて広がる" % label)
 	# 境界ぼかし：外枠から内側へ薄くなる。透明度の境界でも縁が薄くなる。どちらも外へは広がらない。
 	got = await _look(_effect("境界ぼかし", {"effect_16_01": 20.0}), [CENTER, Vector2(912, 590), Vector2(920, 590), Vector2(905, 590)])

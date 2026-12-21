@@ -114,7 +114,7 @@ func _edit_base_values() -> void:
 	var slider := _field("y") as SpinBox
 	var menu := slider.get_line_edit().get_menu()
 	menu.id_pressed.emit(1625)
-	_check(menu.get_item_index(1625) >= 0 and is_equal_approx(float(actor.properties.y), 730.0)
+	_check(menu.get_item_index(1625) >= 0 and is_equal_approx(float(actor.properties.y), 730.0 - 72.0 * 3.0 * 0.5)
 		and is_equal_approx(float(actor.properties.scale), 3.5), "数値の初期化はその行だけを戻す")
 
 

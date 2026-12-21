@@ -35,8 +35,9 @@ func _run() -> void:
 					circle.set_pixel(x,y,Color.WHITE)
 		var file := ProjectSettings.globalize_path("user://player-circle.png")
 		_check(circle.save_png(file)==OK,"白円素材")
+		# 一枚絵の立ち絵は X・Y が絵の中央。足元を前と同じ y=540 に置くため、絵の高さ100×拡大率3÷2 だけ上げる。
 		board.edit_shot({"duration":5.0,"tracks":[{"kind":"portrait","id":"circle","source":file,
-			"start":0.0,"end":5.0,"properties":{"x":960.0,"y":540.0,"scale":3.0}}]})
+			"start":0.0,"end":5.0,"properties":{"x":960.0,"y":540.0 - 100.0 * 3.0 * 0.5,"scale":3.0}}]})
 		var layout := board._panel_layout
 		layout._set_open("player",true)
 		await _settle()

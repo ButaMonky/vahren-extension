@@ -164,34 +164,40 @@ func _rotate_window() -> void:
 			and _near(turned, Vector2i(800, 540), BACKDROP), "窓を90度回すと中心のまま縦長になる")
 
 
-# 中心をずらすと、回転・拡大の支点が動く（絵は逆へずれる）。立ち絵の支点は足元。
+# 中心をずらすと、回転・拡大の支点が動く（絵は逆へずれる）。一枚絵の立ち絵の支点は AviUtl2 の画像ファイルと同じく絵の中央。
 func _center_and_scale() -> void:
 	var textures := {"red.png": _square(100, 100, Color.RED)}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [_portrait("a", 1, "red.png", 960, 600)]}
 	shot.tracks[0].properties.scale = 2.0
 	var image := await _show(shot, 0.5, textures)
 	if image:
-		_check(_near(image, Vector2i(1050, 500), Color.RED) and _near(image, Vector2i(870, 500), Color.RED)
-			and _near(image, Vector2i(840, 500), BACKDROP),
-			"中心0の2倍は足元の中央を支点に広がる")
+		# 絵の中央 (960, 600) を支点に、縦横とも 200 に広がる：x は 860〜1060、y は 500〜700。
+		_check(_near(image, Vector2i(1050, 600), Color.RED) and _near(image, Vector2i(870, 600), Color.RED)
+			and _near(image, Vector2i(840, 600), BACKDROP)
+			and _near(image, Vector2i(960, 520), Color.RED) and _near(image, Vector2i(960, 680), Color.RED)
+			and _near(image, Vector2i(960, 480), BACKDROP) and _near(image, Vector2i(960, 720), BACKDROP),
+			"中心0の2倍は絵の中央を支点に広がる")
 	shot.tracks[0].properties.center_x = 50.0
 	image = await _show(shot, 0.5, textures)
 	if image:
-		# 支点が絵の右端の点になる：x は 960 + 2 ×（−100〜0）＝ 760〜960。
-		_check(_near(image, Vector2i(780, 500), Color.RED) and _near(image, Vector2i(940, 500), Color.RED)
-			and _near(image, Vector2i(990, 500), BACKDROP), "中心Xをずらすと支点の側へ広がる")
+		# 支点が絵の右辺の中点になる：x は 960 + 2 ×（−100〜0）＝ 760〜960。
+		_check(_near(image, Vector2i(780, 600), Color.RED) and _near(image, Vector2i(940, 600), Color.RED)
+			and _near(image, Vector2i(990, 600), BACKDROP), "中心Xをずらすと支点の側へ広がる")
 	# 中心をずらして回すと、中心の点のまわりを回る。
 	shot.tracks[0].properties = {"x": 960.0, "y": 600.0, "scale": 1.0, "center_y": -50.0, "rotation": 90.0}
 	image = await _show(shot, 0.5, textures)
 	if image:
-		# 絵の中央（足元から50上）が (960, 600) に来て、その点で回る。
-		_check(_near(image, Vector2i(960, 600), Color.RED) and _near(image, Vector2i(1000, 640), Color.RED)
-			and _near(image, Vector2i(960, 540), BACKDROP), "中心を絵の中央にして回す")
+		# 中心Y −50 で絵の上辺の中点が (960, 600) に来る（回す前の絵は x 910〜1010、y 600〜700）。
+		# その点で右回りに90度回すと、絵は支点の左へ倒れて x 860〜960、y 550〜650 になる。
+		_check(_near(image, Vector2i(940, 600), Color.RED) and _near(image, Vector2i(880, 640), Color.RED)
+			and _near(image, Vector2i(990, 600), BACKDROP) and _near(image, Vector2i(960, 670), BACKDROP),
+			"中心を絵の上辺の中点にして回す")
 	# 縦横比 50：横が半分。
 	shot.tracks[0].properties = {"x": 960.0, "y": 600.0, "scale": 1.0, "aspect": 50.0}
 	image = await _show(shot, 0.5, textures)
 	if image:
-		_check(_near(image, Vector2i(970, 550), Color.RED) and _near(image, Vector2i(990, 550), BACKDROP),
+		# 絵の中央 (960, 600) のまわりで横幅だけ 50 に縮む：x は 935〜985。
+		_check(_near(image, Vector2i(970, 600), Color.RED) and _near(image, Vector2i(990, 600), BACKDROP),
 			"縦横比を上げると横幅が縮む（向きは未確認）")
 
 
@@ -201,7 +207,8 @@ func _opacity() -> void:
 	var half := BACKDROP.lerp(Color.RED, 0.5)
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
 		_background("back", 1, "red.png", {"x": 100.0, "y": 100.0, "scale": 0.1, "opacity": 0.5}),
-		_portrait("a", 2, "red.png", 600, 300, {"properties": {"x": 600.0, "y": 300.0, "scale": 1.0, "opacity": 0.5}}),
+		# 一枚絵の立ち絵は X・Y が絵の中央。足元を (600, 300) に置いていた 100px の絵と同じ所に置く。
+		_portrait("a", 2, "red.png", 600, 250, {"properties": {"x": 600.0, "y": 250.0, "scale": 1.0, "opacity": 0.5}}),
 		_window("box", 3, "#ff0000ff", {"y": 700.0, "opacity": 0.5})]}
 	var image := await _show(shot, 0.5, textures)
 	if image:
@@ -219,7 +226,8 @@ func _blend() -> void:
 			"multiply": Color(0.16, 0.16, 0.16), "screen": Color(0.64, 0.64, 0.64)}[mode]
 		var shot := {"duration": 2.0, "layer_order": "free", "tracks": [base,
 			_window("box", 2, "#666666ff", {}, {"blend": mode}),
-			_portrait("a", 3, "front.png", 400, 300, {"blend": mode}),
+			# 一枚絵の立ち絵は X・Y が絵の中央。足元を (400, 300) に置いていた 100px の絵と同じ所に置く。
+			_portrait("a", 3, "front.png", 400, 250, {"blend": mode}),
 			_background("over", 4, "front.png", {"x": 1500.0, "y": 100.0, "scale": 0.05}, {"blend": mode})]}
 		var image := await _show(shot, 0.5, textures)
 		if image:
@@ -238,21 +246,24 @@ func _blend() -> void:
 
 
 # Z：奥へ置くと小さく見える（1024 / (1024 + Z)、画面中央が基準）。X軸回転は縦が縮む。
+# 一枚絵の立ち絵は X・Y が絵の中央。足元を (960, 640) に置いていた 200px の絵と同じ所（中央 (960, 540)）に置く。
 func _depth_and_tilt() -> void:
 	var textures := {"red.png": _square(200, 200, Color.RED)}
-	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [_portrait("a", 1, "red.png", 960, 640)]}
+	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [_portrait("a", 1, "red.png", 960, 540)]}
 	shot.tracks[0].properties.z = 1024.0
 	var image := await _show(shot, 0.5, textures)
 	if image:
-		# 足元 (960, 640) は中央から 100 下 → 50 下 (590)、大きさは 100。
+		# 絵の中央 (960, 540) は画面中央なので動かず、大きさは 100：y は 490〜590（足元は 590）。
 		_check(_near(image, Vector2i(960, 560), Color.RED) and _near(image, Vector2i(960, 600), BACKDROP)
 			and _near(image, Vector2i(1030, 560), BACKDROP), "Z=1024 で半分の大きさ")
-	shot.tracks[0].properties = {"x": 960.0, "y": 640.0, "scale": 1.0, "rotation_x": 60.0}
+	shot.tracks[0].properties = {"x": 960.0, "y": 540.0, "scale": 1.0, "rotation_x": 60.0}
 	image = await _show(shot, 0.5, textures)
 	if image:
-		_check(_near(image, Vector2i(1040, 560), Color.RED) and _near(image, Vector2i(960, 520), BACKDROP),
+		# 絵の中央を通る横の軸で倒すので、縦は中央 540 のまわりで 100 に縮む：y は 490〜590。
+		_check(_near(image, Vector2i(1040, 560), Color.RED) and _near(image, Vector2i(960, 480), BACKDROP)
+			and _near(image, Vector2i(960, 600), BACKDROP),
 			"X軸回転60度で縦が半分（平行投影、未確認）")
-	shot.tracks[0].properties = {"x": 960.0, "y": 640.0, "scale": 1.0, "rotation_y": 60.0}
+	shot.tracks[0].properties = {"x": 960.0, "y": 540.0, "scale": 1.0, "rotation_y": 60.0}
 	image = await _show(shot, 0.5, textures)
 	if image:
 		_check(_near(image, Vector2i(1000, 450), Color.RED) and _near(image, Vector2i(1030, 450), BACKDROP),
@@ -264,7 +275,8 @@ func _group_on_top() -> void:
 	var textures := {"red.png": _square(100, 100, Color.RED)}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
 		{"id": "group", "kind": Cuts.GROUP_CONTROL, "layer": 1, "start": 0.0, "end": 2.0, "properties": {"x": 200.0}},
-		_portrait("a", 2, "red.png", 760, 600, {"properties": {"x": 760.0, "y": 600.0, "scale": 1.0, "center_x": 50.0}}),
+		# 一枚絵の立ち絵は X・Y が絵の中央。足元を (760, 600) に置いていた 100px の絵と同じ所に置く。
+		_portrait("a", 2, "red.png", 760, 550, {"properties": {"x": 760.0, "y": 550.0, "scale": 1.0, "center_x": 50.0}}),
 		_window("box", 3, "#ff0000ff", {"x": 560.0, "y": 800.0, "width": 200.0, "rotation": 90.0})]}
 	var pose := Cuts.sample(shot, 0.5)
 	_check(pose.portraits[0].pose.x == 960.0 and pose.portraits[0].pose.has("draw_transform"), "立ち絵は位置と行列の両方")
