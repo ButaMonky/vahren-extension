@@ -111,7 +111,7 @@ func _exercise(extent: Vector2i, source: String) -> void:
 	if dialog == null:
 		return
 	_check(dialog.title == "モデルファイル", "モデル選択窓のタイトル")
-	_check(dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE and dialog.filters == PackedStringArray(["*.obj ; モデルファイル"]), "単一選択とOBJフィルター")
+	_check(dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE and dialog.filters == PackedStringArray(["*.obj, *.pmx, *.pmd ; モデルファイル"]), "単一選択とモデル（OBJ・PMX・PMD）フィルター")
 	dialog.current_dir = source.get_base_dir()
 	await _settle()
 	var lists := dialog.get_vbox().find_children("*", "Tree", true, false)

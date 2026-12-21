@@ -95,6 +95,8 @@ const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false, "upper"
 const HEADING_CLIPPED_DEFAULTS := {"camera": false, "link": true, "light": false, "upper": true}
 # カメラ制御（AviUtl2 のオブジェクト制御）：下の段の「カメラ制御の対象」の物を、カメラの座標と目標点で描く（#1563 O2）。
 const CameraControl := preload("cutscene_camera_control.gd")
+# モデルファイルに置いた MMD のモデルの置き方（#683・#1652）。
+const MmdPlace := preload("cutscene_mmd_place.gd")
 const CameraLights := preload("cutscene_camera_lights.gd")
 const CAMERA_CONTROL := "camera_control"
 const COMPOSITION_MAX_DEPTH := 4
@@ -563,11 +565,12 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			if frame_source.type == "frame_buffer" and (not frame_source.get("keep_alpha") is bool or not frame_source.get("clear_buffer") is bool):
 				return "フレームバッファの設定を確認してください。"
 		if track.has("model_object"):
-			var model: Variant = track.model_object
-			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") or track.has("figure") \
-					or not model is Dictionary or not model.get("file") is String or not model.get("adjust") is bool \
-					or (not model.file.is_empty() and model.file.get_extension().to_lower() != "obj"):
+			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") or track.has("figure"):
 				return "モデルファイルと座標系の設定を確認してください。"
+			# .obj（AviUtl2 と同じ）と MMD の PMX/PMD、MMD の動き（VMD）と物理。
+			var model_problem := MmdPlace.validate_settings(track.model_object)
+			if not model_problem.is_empty():
+				return model_problem
 		if track.has("figure"):
 			var figure: Variant = track.figure
 			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") \
@@ -1336,6 +1339,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			pose.draw_transform = outer * extra * outer.affine_inverse() \
 				if outer != Transform2D.IDENTITY and absf(outer.determinant()) > 0.0 else extra
 		var matrix := outer * extra
+		# MMD のモデルは本物の 3D で描くので、カメラを掛ける前の値を取っておく（グループ制御は値で重ねた後）。
+		var model_pose := pose.duplicate() if kind == FRAME_CLIP and MmdPlace.handles(track) else {}
 		if not lens.is_empty():
 			# カメラはグループ制御と標準描画の外側（最後）に掛ける。
 			var unlit: Transform2D = pose.get("draw_transform", Transform2D.IDENTITY)
@@ -1373,6 +1378,12 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				frame["blend"] = layers[0].get("blend", track.get("blend", "normal"))
 				if layers.size() > 1:
 					frame["custom_layers"] = layers.slice(1)
+			elif kind == FRAME_CLIP and not model_pose.is_empty():
+				# MMD のモデル：カメラ制御のカメラ（無ければ標準のカメラ）で 3D で描く絵を、2D の変形を掛けずに置く。
+				var model_camera: Dictionary = lens.state if not lens.is_empty() else MmdPlace.standard_camera()
+				frame["model"] = MmdPlace.frame_data(track, model_pose, key_time, model_camera)
+				frame.pose = MmdPlace.flat_pose(pose, frame.model, float(model_pose.get("opacity", 1.0)))
+				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
