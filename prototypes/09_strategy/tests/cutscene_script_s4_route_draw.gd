@@ -1,5 +1,5 @@
 # スクリプト制御の obj.effect の道の分け方（#2673 段階4b）を、実際の画素で確かめる。
-# 4b では途中の effect は旧動作の保持で、段階3までと同じ見た目（物全体に掛かる）。順番どおりに掛かるのは 4d から。
+# 4d から、途中の effect は順番どおり（その位置の物の画像だけ）に掛かる。
 # 物は中心 800,400・幅 400・高さ 200 の不透明なメッセージ窓。Canvas と PreviewCanvas の両方で見る。
 extends SceneTree
 
@@ -69,10 +69,10 @@ func _cases(label: String) -> void:
 	_show([_window("obj.effect('単色化','色',0xff0000,'輝度を保持する',0); obj.draw(-100,0)")])
 	var got: Array = await _read([Vector2(700, 400), Vector2(1000, 400)])
 	_check(_near(got[0], red) and _empty(got[1]), "%s 前置きの単色化の後の draw %s %s" % [label, got[0].to_html(false), got[1].to_html(false)])
-	# 16：退行しない。draw の後の effect も、旧動作の保持で物全体に掛かる（両方の写しが赤）。
+	# 16：4d から順番どおり。draw の後の effect は後の draw だけに掛かる（左の写しは窓の色、右の写しが赤）。
 	_show([_window("obj.draw(-150,0); obj.effect('単色化','色',0xff0000,'輝度を保持する',0); obj.draw(150,0)")])
 	got = await _read([Vector2(600, 400), Vector2(1000, 400)])
-	_check(_near(got[0], red) and _near(got[1], red), "%s 途中の effect は物全体に掛かる（旧動作の保持） %s %s" % [label, got[0].to_html(false), got[1].to_html(false)])
+	_check(_near(got[0], SOLID) and _near(got[1], red), "%s 途中の effect は後の draw だけに掛かる %s %s" % [label, got[0].to_html(false), got[1].to_html(false)])
 	# 動きの効果は描く時の物の値に効く（座標 X 300 で窓が右へ）。
 	_show([_window("obj.effect('座標','X',300)")])
 	got = await _read([Vector2(1000, 400), Vector2(400, 400)])
