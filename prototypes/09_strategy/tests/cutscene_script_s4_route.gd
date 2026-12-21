@@ -1,5 +1,5 @@
 # スクリプト制御の obj.effect の道の分け方（#2673 段階4b）を確かめる。画面なし：
-# 前置き／途中／動き／無い効果の分け方、obj.w・obj.h、描画リストの "effect"、旧動作の保持、multiobject、画素の関数との関係。
+# 前置き／途中／動き／無い効果の分け方、obj.w・obj.h、描画リストの "effect"、multiobject、画素の関数との関係。
 # 描く試験は cutscene_script_s4_route_draw.gd。
 extends SceneTree
 
@@ -85,11 +85,11 @@ func _prelude() -> void:
 	_check(r.ox == 424.0 and r.oy == 224.0, "前置きで obj.w・obj.h が広がる %s %s" % [r.ox, r.oy])
 
 
-# 2：途中（旧動作の保持）。
+# 2：途中（4d から effects には入らず、描き手が効果の鎖で掛ける）。
 func _middle() -> void:
 	var r := _lua("obj.draw(); obj.effect('ぼかし','範囲',12); obj.draw()")
 	_check(r.problem == "" and _ops(r) == ["draw", "effect", "draw"], "途中は draw・effect・draw の順 %s" % [_ops(r)])
-	_check(_effect_names(r) == ["ぼかし"], "旧動作の保持で effects にも入る")
+	_check(_effect_names(r).is_empty(), "途中の effect は effects に入らない（順番どおりの回になる）")
 	var op: Dictionary = r.list[1]
 	var item: Dictionary = op.get("item", {})
 	_check(item.get("filter_name") == "ぼかし" and _near(float(item.properties.filter_11_01), 12.0), "effect の item")
@@ -97,14 +97,14 @@ func _middle() -> void:
 		and op.t == 0.0 and op.len == 0.0, "effect の img・prev・w・h・w0・h0・t・len %s" % [op])
 	_check(r.list[2].to == "frm" and r.list[2].img == op.img, "2つ目の draw の img が effect の img")
 	_check(r.obj_changed, "途中の effect で obj_changed")
-	# apply の後の物の効果の並びにも入る。
+	# apply の後の物の効果の並びには入らない。
 	var shot := {"duration": 2.0, "tracks": [_track("t", "text", {"text": "あ"}, "obj.draw(); obj.effect('ぼかし','範囲',12); obj.draw()")]}
 	var effects: Array = Cuts.sample(shot, 0.5, false).texts[0].pose.get("object_effects", [])
-	_check(effects.any(func(e: Dictionary) -> bool: return e.get("filter_name") == "ぼかし" and float(e.properties.filter_11_01) == 12.0),
-		"旧動作の保持：物の効果の並びにぼかしが入る")
-	# 描き手は素通し。
+	_check(not effects.any(func(e: Dictionary) -> bool: return e.get("filter_name") == "ぼかし"),
+		"物の効果の並びにぼかしが入らない")
+	# 描き手は効果の回にする。
 	var plan := Render.plan_of(r.list, true)
-	_check(plan.final.kind == "input", "描き手は途中の effect を素通し（4d まで）")
+	_check(plan.final.kind == "pass", "描き手は途中の effect を効果の回にする")
 
 
 func _track(id: String, kind: String, properties: Dictionary, source: String) -> Dictionary:

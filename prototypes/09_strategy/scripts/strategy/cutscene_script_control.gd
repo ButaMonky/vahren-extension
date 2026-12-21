@@ -879,7 +879,7 @@ function run_script_control(id, values)
     end
     -- ---- obj.effect（#2673 段階4b）：効果の種類で道を分ける ----
     -- 前置き（描画リストが空・画素の関数なし・multiobject の外）の絵・写しの効果は effects へ。
-    -- 途中の絵の効果は描画リストの "effect" の命令に（描き手は 4d まで素通し。4b〜4c は effects にも入れて旧動作を保つ）。
+    -- 途中の絵の効果は描画リストの "effect" の命令に（描き手が効果の鎖で、その位置の物の画像に掛ける）。
     -- 動きの効果は obj の値にその場で足す。無い効果は何もしない（名前ごとに1回ログ）。
     local effect_calls, effect_logged = 0, {}
     local function effect_log(key, text)
@@ -939,8 +939,6 @@ function run_script_control(id, values)
             add_entry(entry)
             px_reset(0, GPU_BASE)
             o.w, o.h = m.w, m.h
-            -- 旧動作の保持（4b〜4c の間だけ。4d で消す）：段階3までと同じく物全体にも掛ける。
-            effects[#effects + 1] = call
         else
             effect_log("none:" .. tostring(m.name), "obj.effect(" .. tostring(m.name) .. ") はこの作品では使えません")
         end

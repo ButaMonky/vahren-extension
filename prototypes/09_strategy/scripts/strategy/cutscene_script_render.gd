@@ -58,6 +58,14 @@ static func pixel_texture_count() -> int:
 	for key: Variant in Drawer._pixel_count:
 		total += int(Drawer._pixel_count[key])
 	return total
+
+
+# 今ある効果の回の鎖の数（試験用。全部の Drawer の合計）。
+static func effect_chain_count() -> int:
+	var total := 0
+	for key: Variant in Drawer._chain_use:
+		total += int(Drawer._chain_use[key])
+	return total
 # 舞台（下の絵）の大きさ。
 # 下の絵を指す描く回の番号（本物の回は 0 から）。
 const FRAME_PASS := -1
@@ -428,10 +436,7 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 			"readback":
 				_plan_readback(state, entry)
 			"effect":
-				# 途中の effect は 4d まで素通し（前の画像をそのまま新しい番号にする）。
-				var made: int = int(entry.get("img", 0))
-				state.refs[made] = state.refs.get(int(entry.get("prev", 0)), {"kind": "input"})
-				state.object_image = made
+				_plan_effect(state, entry)
 	var final: Dictionary = state.refs.get(state.object_image, {"kind": "none"})
 	var roots: Array = state.frm_refs.duplicate()
 	if auto_final:
@@ -751,7 +756,7 @@ static func _plan_readback(state: Dictionary, entry: Dictionary) -> void:
 		"w": int(size.x), "h": int(size.y)})
 
 
-# 途中の effect の計画（4c。plan_of からはまだ呼ばない）。前の物の画像を読む、重さ w×h×(1＋段の数) の閉じた回を開く。
+# 途中の effect の計画（4c。4d で plan_of からつないだ）。前の物の画像を読む、重さ w×h×(1＋段の数) の閉じた回を開く。
 # item が無い命令は素通し。上限を超えて開けなかったら、効果を掛けずに前の画像を素通しにする。
 static func _plan_effect(state: Dictionary, entry: Dictionary) -> void:
 	var img: int = int(entry.get("img", 0))
@@ -1008,6 +1013,11 @@ class Drawer extends Control:
 	# 差分の ImageTexture の数（Drawer ごと）。ScriptRender.pixel_texture_count が合計する。
 	static var _pixel_count := {}
 	var _pixel_cache := {}
+	# 効果の回の鎖（4d）。鍵は子画面の番号、値は効果の鎖。chain_script・loader は効果の鎖が渡す。
+	static var _chain_use := {}
+	var chain_script: Script = null
+	var loader := Callable()
+	var _chains := {}
 	var _groups: Array[Control] = []
 	var _slots: Array[BufferPass] = []
 	var _textures := {}
@@ -1076,7 +1086,10 @@ class Drawer extends Control:
 		var passes: Array = spec.get("passes", [])
 		var mine := 0
 		for built: Dictionary in passes:
-			mine += (built.size as Vector2i).x * (built.size as Vector2i).y
+			var weight := 1
+			if _chained(built):
+				weight += int(built.effect.get("stages", 0))
+			mine += (built.size as Vector2i).x * (built.size as Vector2i).y * weight
 		var others := 0
 		for key: Variant in _pixel_use:
 			if key != get_instance_id():
@@ -1091,6 +1104,9 @@ class Drawer extends Control:
 			_pixel_use[get_instance_id()] = mine
 		else:
 			_pixel_use.erase(get_instance_id())
+		# 時間で動く効果は t が spec に入るので、回の子画面も毎コマ描き直す。回の中身が同じ場合だけ省くことも考えたが、
+		# 効果の出力は後ろの回が絵として読み、描く順番も「入力の絵と同じコマに決まっていない」ため（rearm の2回描き）、
+		# 後ろの回・鎖・読み戻しの描き直しを回ごとに分けると取りこぼしが出る。数も上限（重さ）で抑えているので、まとめて描き直す。
 		var changed := spec != _spec or not is_same(after_image, _after) or not is_same(below_image, _below)
 		_spec = spec
 		_after = after_image
@@ -1101,6 +1117,10 @@ class Drawer extends Control:
 			for read: Dictionary in _reads:
 				if bool(read.get("frame", false)):
 					_store.fail(str(read.key), int(read.index), int(read.w), int(read.h))
+		# 二相の1：効果の回でなくなった番号の鎖は、先に外す。そのあと子画面の数をそろえる。
+		for key: Variant in _chains.keys():
+			if int(key) >= passes.size() or not _chained(passes[int(key)]):
+				_release_chain(int(key))
 		_fit_slots(passes.size())
 		_textures.clear()
 		if below_image != null:
@@ -1111,14 +1131,55 @@ class Drawer extends Control:
 			for number: Variant in layer_textures:
 				if layer_textures[number] is Texture2D:
 					_textures[int(number)] = layer_textures[number]
+		# 二相の2：効果の回は、鎖があれば鎖の出力。無ければまだ入れない。
 		for i in passes.size():
-			_textures[int(passes[i].id)] = _slots[i].get_texture()
+			if _chained(passes[i]):
+				if _chains.has(i):
+					_textures[int(passes[i].id)] = _chains[i].output
+			else:
+				_textures[int(passes[i].id)] = _slots[i].get_texture()
 		_update_pixels(passes, tables)
+		# 二相の3：番号の順に show_spec（大きさが決まる）。効果の回はその後で鎖を sync し、出力を入れ直す。
 		for i in passes.size():
-			if _slots[i].show_spec(passes[i], _textures, after_image):
+			var built: Dictionary = passes[i]
+			var drawn := built
+			if built.has("effect"):
+				# 時刻は鎖へ渡す値。子画面の絵の比べ値には入れない（時間で動く効果で毎コマ作り直さないため）。
+				drawn = built.duplicate()
+				drawn.erase("effect")
+			if _slots[i].show_spec(drawn, _textures, after_image):
 				changed = true
+			if _chained(built):
+				if _sync_chain(i, built, _slots[i]):
+					changed = true
+				_textures[int(built.id)] = _chains[i].output
+		_chain_use[get_instance_id()] = _chains.size()
+		if _chains.is_empty():
+			_chain_use.erase(get_instance_id())
 		if changed and (not passes.is_empty() or not _reads.is_empty()):
 			rearm()
+
+	# 効果の回で、鎖で掛けるか（鎖の部品が渡されていて、効果の段がある）。
+	func _chained(built: Dictionary) -> bool:
+		if chain_script == null or not built.has("effect"):
+			return false
+		return int(built.effect.get("stages", 0)) > 0
+
+	# 効果の回 i の鎖を（無ければ作って）sync する。作り直したら true。
+	func _sync_chain(i: int, built: Dictionary, slot: BufferPass) -> bool:
+		if not _chains.has(i):
+			_chains[i] = chain_script.new()
+		var effect: Dictionary = built.effect
+		var parent: Node = self if i == _slots.size() - 1 else _slots[i + 1]
+		var half: Vector2 = effect.half
+		var basis := Transform2D(Vector2(1, 0), Vector2(0, 1), Vector2(built.size) / 2.0)
+		return bool(_chains[i].sync(parent, slot, self, [effect.item], basis, {}, loader, half,
+				float(effect.get("t", 0.0)), float(effect.get("len", 0.0))))
+
+	func _release_chain(i: int) -> void:
+		if _chains.has(i):
+			_chains[i].release()
+			_chains.erase(i)
 
 	# 読む物が全部 frm の読み戻しか（描く回が無くても読む。3d）。
 	func _only_frame_reads(spec: Dictionary) -> bool:
@@ -1162,11 +1223,20 @@ class Drawer extends Control:
 		for i in needed:
 			var parent: Node = self if i == needed - 1 else _slots[i + 1]
 			var slot := _slots[i]
+			if _chains.has(i):
+				# 鎖のある番号は、子画面でなく鎖の root を新しい親へ移す（あとで親の子画面を捨てても巻き込まれない）。
+				var root: Node = _chains[i].root
+				if root != null and is_instance_valid(root) and root.get_parent() != parent:
+					if root.get_parent() != null:
+						root.get_parent().remove_child(root)
+					parent.add_child(root)
+				continue
 			if slot.get_parent() != parent:
 				if slot.get_parent() != null:
 					slot.get_parent().remove_child(slot)
 				parent.add_child(slot)
 		while _slots.size() > needed:
+			_release_chain(_slots.size() - 1)
 			var extra: BufferPass = _slots.pop_back()
 			if extra.get_parent() != null:
 				extra.get_parent().remove_child(extra)
@@ -1177,6 +1247,8 @@ class Drawer extends Control:
 	func rearm() -> void:
 		for slot: BufferPass in _slots:
 			slot.render_target_update_mode = SubViewport.UPDATE_ONCE
+		for chain: Variant in _chains.values():
+			chain.arm()
 		var waits := not _slots.is_empty() or not _reads.is_empty()
 		if not _reads.is_empty() and waits:
 			_read_pending = true
@@ -1190,6 +1262,8 @@ class Drawer extends Control:
 			return
 		for slot: BufferPass in _slots:
 			slot.render_target_update_mode = SubViewport.UPDATE_ONCE
+		for chain: Variant in _chains.values():
+			chain.arm()
 		var stage := get_viewport()
 		if stage is SubViewport:
 			stage.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -1225,7 +1299,8 @@ class Drawer extends Control:
 				continue
 			if not _store.allow_read(key, index, w, h):
 				continue
-			var texture := slot.get_texture()
+			# 効果の回では鎖の出力（回の子画面と同じ大きさ）を読む。
+			var texture: Texture2D = _textures.get(int(read.pass), slot.get_texture())
 			var device := RenderingServer.get_rendering_device()
 			if device != null:
 				var source := RenderingServer.texture_get_rd_texture(texture.get_rid())
@@ -1278,8 +1353,11 @@ class Drawer extends Control:
 			remove_child(group)
 			group.queue_free()
 		_groups.clear()
+		for key: Variant in _chains.keys():
+			_release_chain(int(key))
 		_fit_slots(0)
 		_textures.clear()
+		_chain_use.erase(get_instance_id())
 		_spec = {}
 		_after = null
 		_below = null
@@ -1291,6 +1369,7 @@ class Drawer extends Control:
 		_pixel_use.erase(get_instance_id())
 
 	func _exit_tree() -> void:
+		_chain_use.erase(get_instance_id())
 		_pixel_use.erase(get_instance_id())
 		_pixel_count.erase(get_instance_id())
 
@@ -1395,7 +1474,7 @@ class BufferPass extends SubViewport:
 
 	func _clear_layers() -> void:
 		for child: Node in get_children():
-			if not child is BufferPass:
+			if not child is SubViewport:
 				remove_child(child)
 				child.queue_free()
 

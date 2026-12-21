@@ -31,7 +31,7 @@ func _run() -> void:
 	_limit()
 	_through()
 	_spec()
-	_not_connected()
+	_connected_to_plan()
 	_stages()
 	await _timed()
 	_lua_limit()
@@ -126,14 +126,14 @@ func _spec() -> void:
 	_check(not plain_reached[0].has("effect") and not plain_spec.passes[0].has("effect"), "試験5 effect の無い回の形は今と同じ（effect の鍵なし）")
 
 
-# 6：plan_of にはまだつながない。
-func _not_connected() -> void:
+# 6：4d から plan_of につながっている（途中の effect が効果の回になる）。
+func _connected_to_plan() -> void:
 	var r := _lua("obj.draw(); obj.effect('ぼかし','範囲',12); obj.draw()")
 	var plan: Dictionary = Render.plan_of(r.list, true)
 	var any := false
 	for built: Dictionary in plan.passes:
 		any = any or built.has("effect")
-	_check(r.problem == "" and _ops(r).has("effect") and not any and plan.frm_refs.size() == 2, "試験6 plan_of は effect の回を作らない %s" % [_ops(r)])
+	_check(r.problem == "" and _ops(r).has("effect") and any and plan.frm_refs.size() == 2, "試験6 plan_of は effect の回を作る（4d でつないだ） %s" % [_ops(r)])
 
 
 func _lua(source: String) -> Dictionary:

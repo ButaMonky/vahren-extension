@@ -405,6 +405,10 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 				var drawer: Control = ScriptRender.Drawer.new() if title == SCRIPT_COPIES else Pieces.new()
 				drawer.size = Vector2(_source.size)
 				drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				if title == SCRIPT_COPIES:
+					# 描き手は効果の鎖を preload しない（循環を避ける）。途中の effect を掛ける鎖と絵の読み込みを渡す。
+					drawer.chain_script = get_script()
+					drawer.loader = _loader
 				shaped.viewport.add_child(drawer)
 				info.pieces = drawer
 				info.after = current
