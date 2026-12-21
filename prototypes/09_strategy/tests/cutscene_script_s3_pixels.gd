@@ -373,9 +373,9 @@ func _reset_and_memory() -> void:
 	# 誤りの文でも記憶が空になる。
 	r = _lua("obj.clearbuffer('obj',4,4,0xff0000); obj.putpixel(1,1,0); error('x')")
 	_check(r.problem != "" and Pixels.open_count() == 0 and not r.has("pixels"), "誤りの文は記憶を捨てる")
-	# frm（3d まで）は開けない：誤りにならず 0。
+	# frm（3d から）：読み戻しが届く前は 0、書いた差分は文の最後に1つ出る。
 	r = _lua("obj.pixeloption('get','frm'); obj.pixeloption('put','frm'); local c,a = obj.getpixel(1,1); obj.ox = c; obj.oy = a; obj.putpixel(1,1,0xff0000,1)")
-	_check(r.problem == "" and r.ox == 0.0 and _count(r, "pixels") == 0, "frm は 3d まで何もしない %s" % [r])
+	_check(r.problem == "" and r.ox == 0.0 and _count(r, "pixels") == 1, "frm は読み戻し前は 0、差分が1つ出る %s" % [r])
 	# multiobject：画素も各回の後に戻る。
 	r = _lua("obj.clearbuffer('obj',4,4,0xff0000); obj.multiobject(3, function() obj.putpixel(1,1,0x00ff00,1) end)\n"
 		+ "local c = obj.getpixel(1,1); obj.ox = c")

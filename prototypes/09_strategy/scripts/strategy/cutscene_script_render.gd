@@ -257,7 +257,7 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 	var plan: Dictionary = data.get("plan", {})
 	var buffers := buffer_spec(plan, basis, surface, object_rect(rect, basis, surface))
 	buffers["layers"] = data.get("layers", {})
-	if not buffers.passes.is_empty():
+	if not buffers.passes.is_empty() or not (buffers.reads as Array).is_empty():
 		# 差分の絵（Image）は比べる値に入れない。Drawer が取り出す（show_pieces）。
 		result.append({"buffers": buffers, "tables": data.get("pixels", {}), "store": data.get("store")})
 	# frm への書き込み（段階2h）：色で画面を覆う→画面に合わせた絵を重ねる、の順（draw・drawpoly より下）。
@@ -430,10 +430,15 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 	for overlay: Dictionary in state.overlays:
 		if overlay.has("ref"):
 			roots.append(overlay.ref)
+	var frame_read := false
 	for read: Dictionary in state.reads:
+		if bool(read.get("frame", false)):
+			frame_read = true
+			continue
 		roots.append({"kind": "pass", "pass": int(read.pass)})
 	var reached := _reachable(state.passes, roots)
-	var needs_frame := false
+	# frm の読み戻し（3d）は、下の絵そのものを読むので、下の絵の子画面を作らせる。
+	var needs_frame := frame_read
 	var layers := []
 	for built: Dictionary in reached:
 		for item: Dictionary in built.items:
@@ -644,10 +649,13 @@ static func _plan_draw(state: Dictionary, entry: Dictionary) -> void:
 
 
 # 画素の差分（段階3b）。その時点のバッファの絵を敷いた新しい描く回に、差分を重ねる。
-# obj は新しい物の画像（img）になり、tmp・cache は今の絵がその回になる。frm は 3d まで何もしない。
+# obj は新しい物の画像（img）になり、tmp・cache は今の絵がその回になる。frm は _plan_frame_pixels。
 static func _plan_pixels(state: Dictionary, entry: Dictionary) -> void:
 	var buf := str(entry.get("buf"))
-	if buf == "frm" or not entry.has("hash"):
+	if not entry.has("hash"):
+		return
+	if buf == "frm":
+		_plan_frame_pixels(state, entry)
 		return
 	var size := _op_size(entry, Vector2.ZERO)
 	if size.x < 1.0 or size.y < 1.0:
@@ -684,12 +692,33 @@ static func _plan_pixels(state: Dictionary, entry: Dictionary) -> void:
 		state.buffers[buf] = {"ref": ref, "size": size}
 
 
+# frm への画素の差分（段階3d）。画面と同じ大きさの透明な回に差分だけを置き、物の出力の上に重ねる（overlays の copy と同じ道）。
+# 重ねるだけなので、下の段は消せない（透明を書いても下は見えたまま。9章の判断4）。差分は「書いた所の全部」なので、
+# 前に出した frm の差分（同じ文の途中の分）はこれで置き換える。
+static func _plan_frame_pixels(state: Dictionary, entry: Dictionary) -> void:
+	var made: Variant = _open_pass(state, FRAME_SIZE, {"kind": "none"})
+	if made == null:
+		return
+	made.items.append({"ref": {"kind": "pixels", "hash": int(entry.hash), "size": FRAME_SIZE}, "place": _still_place(),
+		"blend": "none", "sampler": "clip"})
+	made.closed = true
+	for k in state.overlays.size():
+		if bool(state.overlays[k].get("pixels", false)):
+			state.overlays.remove_at(k)
+			break
+	state.overlays.append({"kind": "copy", "pixels": true,
+		"ref": {"kind": "pass", "pass": made.id, "size": FRAME_SIZE, "region": Rect2(), "src": FRAME_SIZE}})
+
+
 # 読み戻し（段階3c）。その時点のバッファの版を w×h（物の画素、左上が原点）の描く回にして、描かれた後に Drawer が CPU へ読む。
 # 版がもうその大きさの描く回ならそのまま使う。読めない版（none）は透明の回にする（透明が読まれて「届いた」ことになる）。
-# frm の読み戻しは 3d。
+# frm の読み戻しは下の絵を直接読む（3d）。
 static func _plan_readback(state: Dictionary, entry: Dictionary) -> void:
 	var buf := str(entry.get("buf"))
 	if buf == "frm":
+		# 下の絵（2h の子画面、段の項目の before）を Drawer が直接読む。描く回は要らない（3d）。
+		state.reads.append({"frame": true, "pass": -1, "index": int(entry.get("n", 0)), "key": str(entry.get("key", "")),
+			"w": int(FRAME_SIZE.x), "h": int(FRAME_SIZE.y)})
 		return
 	var size := _op_size(entry, Vector2.ZERO)
 	if size.x < 1.0 or size.y < 1.0:
@@ -1029,7 +1058,12 @@ class Drawer extends Control:
 		_spec = spec
 		_after = after_image
 		_below = below_image
-		_reads = spec.get("reads", []) if not passes.is_empty() else []
+		_reads = spec.get("reads", []) if not passes.is_empty() or _only_frame_reads(spec) else []
+		# 下の絵を読む物（3d）で、下の絵がまだ無いとき：読めないので待ちを外す（下の絵ができたら changed で読み直す）。
+		if below_image == null and _store != null:
+			for read: Dictionary in _reads:
+				if bool(read.get("frame", false)):
+					_store.fail(str(read.key), int(read.index), int(read.w), int(read.h))
 		_fit_slots(passes.size())
 		_textures.clear()
 		if below_image != null:
@@ -1046,8 +1080,18 @@ class Drawer extends Control:
 		for i in passes.size():
 			if _slots[i].show_spec(passes[i], _textures, after_image):
 				changed = true
-		if changed and not passes.is_empty():
+		if changed and (not passes.is_empty() or not _reads.is_empty()):
 			rearm()
+
+	# 読む物が全部 frm の読み戻しか（描く回が無くても読む。3d）。
+	func _only_frame_reads(spec: Dictionary) -> bool:
+		var reads: Array = spec.get("reads", [])
+		if reads.is_empty():
+			return false
+		for read: Dictionary in reads:
+			if not bool(read.get("frame", false)):
+				return false
+		return true
 
 	# 差分・印の ImageTexture を、hash が同じなら使い回し、使わなくなった物は捨てる。
 	func _update_pixels(passes: Array, tables: Dictionary) -> void:
@@ -1096,15 +1140,16 @@ class Drawer extends Control:
 	func rearm() -> void:
 		for slot: BufferPass in _slots:
 			slot.render_target_update_mode = SubViewport.UPDATE_ONCE
-		if not _reads.is_empty() and not _slots.is_empty():
+		var waits := not _slots.is_empty() or not _reads.is_empty()
+		if not _reads.is_empty() and waits:
 			_read_pending = true
-		if not _second and not _slots.is_empty() and not RenderingServer.frame_post_draw.is_connected(_again):
+		if not _second and waits and not RenderingServer.frame_post_draw.is_connected(_again):
 			_second = true
 			RenderingServer.frame_post_draw.connect(_again, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 
 	func _again() -> void:
 		_second = false
-		if not is_inside_tree() or _slots.is_empty():
+		if not is_inside_tree() or (_slots.is_empty() and _reads.is_empty()):
 			return
 		for slot: BufferPass in _slots:
 			slot.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -1126,6 +1171,9 @@ class Drawer extends Control:
 			return
 		var passes: Array = _spec.get("passes", [])
 		for read: Dictionary in _reads:
+			if bool(read.get("frame", false)):
+				_read_frame(read)
+				continue
 			var slot: BufferPass = null
 			for i in mini(passes.size(), _slots.size()):
 				if int(passes[i].id) == int(read.pass):
@@ -1153,6 +1201,34 @@ class Drawer extends Control:
 				_store.remember(key, index, image)
 			else:
 				_store.fail(key, index, w, h)
+
+	# 下の絵（段の項目の before、2h の子画面）を CPU へ読む（3d）。子画面は画面の大きさなので、1920×1080 に拡大・縮小して覚える。
+	func _read_frame(read: Dictionary) -> void:
+		var key := str(read.key)
+		var index := int(read.index)
+		var w := int(read.w)
+		var h := int(read.h)
+		if _below == null:
+			_store.fail(key, index, w, h)
+			return
+		if not _store.allow_read(key, index, w, h):
+			return
+		var from := _below.get_size()
+		var device := RenderingServer.get_rendering_device()
+		if device != null:
+			var source := RenderingServer.texture_get_rd_texture(_below.get_rid())
+			if source.is_valid() and device.texture_get_data_async(source, 0,
+					_store.receive_scaled.bind(key, index, int(from.x), int(from.y), w, h)) == OK:
+				return
+		var image := _below.get_image()
+		if image == null or image.is_empty():
+			_store.fail(key, index, w, h)
+			return
+		if image.get_width() != w or image.get_height() != h:
+			image = image.duplicate()
+			image.convert(Image.FORMAT_RGBA8)
+			image.resize(w, h, Image.INTERPOLATE_NEAREST)
+		_store.remember(key, index, image)
 
 	# 読み戻しを諦める：読む物すべての待ちを外す。
 	func _fail_all() -> void:

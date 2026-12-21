@@ -142,6 +142,16 @@ class Store extends RefCounted:
 			return
 		remember(object_key, index, Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data))
 
+	# 画面の大きさの絵（下の絵、3d）の非同期の読み戻し。from の大きさで届くので、w×h に最近傍で拡大・縮小してから覚える。
+	func receive_scaled(data: PackedByteArray, object_key: String, index: int, from_w: int, from_h: int, w: int, h: int) -> void:
+		if from_w <= 0 or from_h <= 0 or data.size() != from_w * from_h * 4:
+			fail(object_key, index, w, h)
+			return
+		var image := Image.create_from_data(from_w, from_h, false, Image.FORMAT_RGBA8, data)
+		if from_w != w or from_h != h:
+			image.resize(w, h, Image.INTERPOLATE_NEAREST)
+		remember(object_key, index, image)
+
 	# 落ち着いたか：読み戻しを待っている物も、届いて採時し直す前の物も無い。
 	func settled() -> bool:
 		return pending.is_empty() and not arrived

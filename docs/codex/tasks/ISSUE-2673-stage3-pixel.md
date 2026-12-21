@@ -285,7 +285,7 @@ Lua は今の描画リストの記録に加えて、バッファ（obj・tmp・f
 12. `pixels_settled()`：帯を出した直後のコマでは偽、落ち着いた後は真。画素の関数を使わない作品ではいつも真。
 
 ### 3d フレームバッファ
-触るファイル：`cutscene_script_render.gd`（下の絵 `before` の読み戻し、frm の `"pixels"`）、`cutscene_script_pixels.gd`、`cutscene_script_control.gd`（frm を開く前の枠取り、`reads_frame`）、`cutscene_canvas.gd`（触らない見込み。4.4 のとおり `_frame_readers` が拾えない場合の判定の直しだけ）、試験 `tests/cutscene_script_s3_frame.gd`。
+触るファイル：`cutscene_script_render.gd`（下の絵 `before` の読み戻し、frm の `"pixels"`）、`cutscene_script_pixels.gd`、`cutscene_script_control.gd`（frm を開く前の枠取り、`reads_frame`）、`cutscene_canvas.gd`（触らない見込み。4.4 のとおり `_frame_readers` が拾えない場合の判定の直しだけ）、試験 `tests/cutscene_script_s3_frame.gd`、`tests/cutscene_script_s3_pixels.gd`（「frm は 3d まで何もしない」の古い期待を直す1か所だけ。2026-12-21 追記）。
 作ること：4.4（下の絵の CPU への読み戻しは今の実装に無いので、ここで新しく作る）。
 合格の試験（画素。下の段に青い窓、上の段にスクリプトの物）：
 1. `pixeloption("get","framebuffer"); local c = obj.getpixel(800,400); obj.clearbuffer("obj",50,50,c)`：落ち着いた後、物の中心に 50×50 の青。`getpixel()` が 1920,1080。
