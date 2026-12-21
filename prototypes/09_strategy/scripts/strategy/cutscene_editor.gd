@@ -3273,6 +3273,12 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 		value.merge(upgraded, true)
 	if Layers.layered(value):
 		Layers.normalize(value)
+	# 前に作った物でも、中間点の時刻に各項目のキーを置く（値はその時刻の補間値なので見た目は変わらない）。
+	# 同じ場面の読み直しでは履歴の起点と食い違うので行わない。
+	if not same_shot:
+		for track: Variant in value.get("tracks", []):
+			if track is Dictionary and track.has("midpoints"):
+				BandPoints.fill_keys(track)
 	shot = value
 	_timeline.frame_range.cancel_drag(_timeline)
 	_timeline.dragging = false
@@ -9882,10 +9888,12 @@ func _apply_timeline_edge(track: Dictionary, edge: String, position: float) -> v
 	var origin := Cuts.key_origin(track)
 	_apply_track_edge(track, edge, position)
 	if edge == "start" and track.has("midpoints"):
+		var before: Array = track.midpoints
 		var offsets: Array = track.midpoints.duplicate()
 		for i in offsets.size():
 			offsets[i] = (origin + float(offsets[i])) - Cuts.key_origin(track)
 		track.midpoints = offsets
+		BandPoints.sync_keys(track, before)
 
 
 # 端を縮めても曲線と素材の読み始めを数値欄と同じ規則で扱う。

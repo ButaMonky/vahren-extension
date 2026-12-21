@@ -138,10 +138,12 @@ func _submit() -> void:
 		var before: Dictionary = board._edit_view()
 		var origin := Cuts.key_origin(track)
 		var offsets: Array = track.get("midpoints", [])
+		var points_before := offsets.duplicate()
 		for i in offsets.size():
 			if origin + float(offsets[i]) >= last - EPS:
 				offsets[i] += shift
 		board._apply_track_edge(track, "end", end)
+		Points.sync_keys(track, points_before)
 		board._rebuild()
 		board._changed(title, before)
 	_dismiss()
