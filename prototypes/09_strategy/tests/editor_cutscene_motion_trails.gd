@@ -51,12 +51,14 @@ func _author_trails(source: String) -> bool:
 	var spear_path: String = Loader.load_json("res://data/units.json").workshop_spearman.motion
 	var rig := Rig.load_file(spear_path)
 	_check(rig.clips.has("spear"), "既存の自作の槍の動きを使う")
+	# 一枚絵の立ち絵は AviUtl2 の画像ファイルと同じく X・Y が絵の中央。前に足元で置いていた所と
+	# 同じ所に絵が来るよう、y は足元から「絵の高さ÷2」だけ上げる（96px の絵は 48、48px の絵は 24）。
 	var hero_track := {"id":"target", "kind":"portrait", "start":0.0, "end":2.0, "source":hero_path,
-		"properties":{"x":200.0, "y":320.0, "scale":1.0}, "keys":{"x":[[0.0, 200.0], [1.0, 1000.0]]},
+		"properties":{"x":200.0, "y":320.0 - 48.0, "scale":1.0}, "keys":{"x":[[0.0, 200.0], [1.0, 1000.0]]},
 		"mask":{"kind":"rectangle", "x":400.0, "y":190.0, "width":680.0, "height":220.0}}
 	shot.tracks.append(hero_track)
 	shot.tracks.append({"id":"front", "kind":"portrait", "start":0.0, "end":2.0, "source":cover_path,
-		"properties":{"x":COVERED.x, "y":GHOST_Y + 18.0, "scale":1.0}})
+		"properties":{"x":COVERED.x, "y":GHOST_Y + 18.0 - 24.0, "scale":1.0}})
 	shot.tracks.append({"id":"spear", "kind":"portrait", "start":0.0, "end":2.0, "source":spear_path,
 		"properties":{"x":1020.0, "y":840.0, "scale":4.0, "clip":"spear"}})
 	var monster := {"id":"beast", "kind":"portrait", "start":0.0, "end":2.0, "source":GUARDIAN,
@@ -67,7 +69,7 @@ func _author_trails(source: String) -> bool:
 	shot.tracks.append({"id":"jump", "kind":"composition", "start":0.0, "end":2.0, "shot":child,
 		"mask":{"kind":"rectangle", "x":1050, "y":210, "width":825, "height":685}})
 	shot.tracks.append({"id":"offstage", "kind":"portrait", "start":0.0, "end":2.0, "source":hero_path,
-		"properties":{"x":-60.0, "y":750.0, "scale":1.0},
+		"properties":{"x":-60.0, "y":750.0 - 48.0, "scale":1.0},
 		"keys":{"x":[[0.0, -60.0], [0.2, -60.0], [0.4, -540.0], [0.8, -540.0]]},
 		"trail":{"count":3, "interval":0.2, "opacity":0.65}})
 	var edit := Workbench.new()

@@ -20,7 +20,8 @@ func _run() -> void:
 		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		board.edit_shot({"duration":4.0,"tracks":[
 			{"id":"actor","kind":"portrait","source":file,"start":0.0,"end":4.0,
-			"properties":{"x":960.0,"y":1108.0,"scale":3.0}}]})
+			# 一枚絵の立ち絵は X・Y が絵の中央。100px×3倍の絵の下端が作品の下端より28px下（y=1108）に来るよう、高さの半分だけ上に置く。
+			"properties":{"x":960.0,"y":1108.0 - 100.0 * 3.0 * 0.5,"scale":3.0}}]})
 		board.select_track(0)
 		board.seek(1.0)
 		var canvas := board._canvas
@@ -31,7 +32,7 @@ func _run() -> void:
 			await _settle()
 			var view: Transform2D = canvas._stage_view()
 			var image := root.get_texture().get_image()
-			# 立ち絵の足元(960,1108)には AviUtl2 どおり回転アンカー（半径16の中空円）と中心点が出るので、左の画素で下端を見る。
+			# 回転アンカー（半径16の中空円）と中心点は絵の中央(960,958)に出る。作品の下端は、中央の列を避けて左の画素で見る。
 			var edge := Vector2i((canvas.global_position + view * Vector2(880,1080)).round())
 			_check(edge.y + 22 < canvas.get_global_rect().end.y, "作品下端に余白がある")
 			_check(image.get_pixelv(edge-Vector2i.DOWN).r > 0.90, "作品面の下端まで素材を表示")

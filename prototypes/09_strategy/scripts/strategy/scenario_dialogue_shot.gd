@@ -87,8 +87,9 @@ static func _portrait(person: Dictionary, expression: String, prefer_rig: bool) 
 		var path: String = faces[key]
 		var image := Rig.read_image(Canvas.SOURCE_BASE, path)
 		if image != null:
-			return {"source": _asset_source(path), "properties": {
-				"scale": minf(680.0 / image.get_width(), 570.0 / image.get_height())}}
+			# 一枚絵の立ち絵は絵の中央が X・Y なので、足元が今までと同じ所に来るよう絵の高さの半分だけ上げる。
+			var fit := minf(680.0 / image.get_width(), 570.0 / image.get_height())
+			return {"source": _asset_source(path), "properties": {"scale": fit, "y": -image.get_height() * fit * 0.5}}
 	return {}
 
 

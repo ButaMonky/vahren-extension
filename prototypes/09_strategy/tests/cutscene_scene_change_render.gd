@@ -53,9 +53,10 @@ func _run() -> void:
 	_finish()
 
 
+# 画面いっぱいの 1920×1080 の絵を、絵の中央が舞台の中央に来るように置く。
 func _picture(id: String, file: String, start: float, end: float, layer := 1) -> Dictionary:
 	return {"id": id, "kind": "portrait", "layer": layer, "start": start, "end": end,
-		"source": folder.path_join(file), "properties": {"x": 960.0, "y": 1080.0, "scale": 1.0}}
+		"source": folder.path_join(file), "properties": {"x": 960.0, "y": 540.0, "scale": 1.0}}
 
 
 func _change(kind: String, options := {}, properties := {}, layer := 3) -> Dictionary:
@@ -218,7 +219,8 @@ func _pixels(label: String) -> void:
 		_check(reds > 0 and blues > 0, "%s：砕け散る %s 秒は前と後の場面が混ざる（赤 %d・青 %d）" % [label, at, reds, blues])
 	# 下の段の物はシーンチェンジに関係なく上に描く。
 	var lower := _picture("lower", "old.png", 0.0, 2.0, 4)
-	lower.properties = {"x": 1620.0, "y": 640.0, "scale": 0.05}
+	# 1920×1080 の 0.05 倍（96×54）を、絵の中央 y=613 に置くので y 586〜640 に出る。
+	lower.properties = {"x": 1620.0, "y": 613.0, "scale": 0.05}
 	_show(_shot(_change("スライド"), [lower]), 1.25)
 	var got: Array = await _read([Vector2(1620, 620)])
 	_check(_near(got[0], RED), "%s：下の段の物はそのまま %s" % [label, got[0]])

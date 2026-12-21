@@ -8,7 +8,7 @@ const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.g
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 const Alpha := preload("res://scripts/strategy/cutscene_object_alpha_effects.gd")
 
-# 100×100 の4色の絵。x=960, y=640（足元）に置くので x 910〜1010、y 540〜640、中心 (960, 590)。
+# 100×100 の4色の絵。x=960, y=590（絵の中央）に置くので x 910〜1010、y 540〜640、中心 (960, 590)。
 const RED := Color(0.8, 0.2, 0.2)
 const GREEN := Color(0.2, 0.8, 0.2)
 const BLUE := Color(0.2, 0.2, 0.8)
@@ -81,7 +81,7 @@ func _effect(title: String, properties := {}, options := {}) -> Dictionary:
 
 
 func _shot(effects: Array, properties := {}) -> Dictionary:
-	var props := {"x": 960.0, "y": 640.0, "scale": 1.0}
+	var props := {"x": 960.0, "y": 590.0, "scale": 1.0}
 	props.merge(properties, true)
 	var track := {"id": "picture", "kind": "portrait", "start": 0.0, "end": 2.0,
 		"source": folder.path_join(picture), "properties": props}

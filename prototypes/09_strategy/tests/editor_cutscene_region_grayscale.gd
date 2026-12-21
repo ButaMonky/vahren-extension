@@ -169,7 +169,8 @@ func _original_shot() -> Dictionary:
 		{"id": "背景", "kind": "background", "source": scene_path, "start": 0, "end": 2,
 			"properties": {}, "keys": {}},
 		{"id": "立ち絵", "kind": "portrait", "source": portrait_path, "start": 0, "end": 2,
-			"properties": {"x": 910, "y": 620, "scale": 2, "opacity": 0.8}, "keys": {}},
+			# 160×160 の2倍を絵の中央 (910, 460) に置くので、x 750〜1070、y 300〜620 に出る。
+			"properties": {"x": 910, "y": 460, "scale": 2, "opacity": 0.8}, "keys": {}},
 		{"id": "字幕", "kind": "text", "start": 0, "end": 2,
 			"properties": {"x": 700, "y": 535, "text": "範囲の上の字幕"}, "keys": {}},
 	]}
@@ -251,7 +252,7 @@ func _measure(shot: Dictionary) -> void:
 		var extra: Dictionary = scene.tracks[1].duplicate(true)
 		extra.id = "extra_%d" % i
 		extra.properties.x = 120 + i * 105
-		extra.properties.y = 580 + i % 3 * 100
+		extra.properties.y = 420 + i % 3 * 100
 		scene.tracks.insert(2, extra)
 	var canvas := Canvas.new()
 	root.add_child(canvas)

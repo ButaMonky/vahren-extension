@@ -225,7 +225,7 @@ static func _portrait(canvas: Canvas, frame: Dictionary) -> Dictionary:
 		if image == null:
 			return {}
 		var size := image.get_size()
-		return _image(image, Rect2(Vector2.ZERO, size), Rect2(-size * Vector2(0.5, 1.0), size))
+		return _image(image, Rect2(Vector2.ZERO, size), Rect2(-size * 0.5, size))
 	var rig := canvas._rig(frame.source)
 	if rig.is_empty():
 		return {}

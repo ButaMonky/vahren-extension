@@ -10,6 +10,8 @@ const Guide := preload("res://scripts/strategy/cutscene_object_guide.gd")
 const ACTOR := "actor"
 const STILL := "still"
 const WINDOW := "window"
+# 一枚絵の立ち絵は X・Y が絵の中央。足元を前と同じ所に置くため、y と y のキーは絵の高さ72×拡大率2÷2 だけ上げる。
+const LIFT := 72.0 * 2.0 * 0.5
 
 
 func _run() -> void:
@@ -60,10 +62,12 @@ func _run() -> void:
 func _anchor_fixture(folder: String) -> Dictionary:
 	var actor := _portrait(folder, ACTOR, Color.CORAL, Vector2(700, 800))
 	actor.properties.scale = 2.0
+	actor.properties.y = 800.0 - LIFT
 	actor.keys = {"x": [[0.0, 600.0, "linear"], [2.0, 900.0, "linear"], [4.0, 1100.0, "linear"]],
-		"y": [[0.0, 800.0, "linear"], [4.0, 700.0, "linear"]]}
+		"y": [[0.0, 800.0 - LIFT, "linear"], [4.0, 700.0 - LIFT, "linear"]]}
 	var still := _portrait(folder, STILL, Color.STEEL_BLUE, Vector2(1400, 620))
 	still.properties.scale = 2.0
+	still.properties.y = 620.0 - LIFT
 	var window := {"id": WINDOW, "kind": "message_window", "start": 0.0, "end": 4.0,
 		"properties": {"x": 300.0, "y": 860.0, "width": 400.0, "height": 120.0}}
 	return {"duration": 4.0, "tracks": [actor, still, window]}
@@ -71,22 +75,23 @@ func _anchor_fixture(folder: String) -> Dictionary:
 
 # O4・O9：軌跡の点の数と位置、区間の枠（開始・終了・中間点）、中心点、アンカーの色を画素で確かめる。
 func _path_and_colors() -> void:
-	_click(_screen(_center(_item(ACTOR))))
+	_click(_screen(_grip(_item(ACTOR))))
 	var item := _item(ACTOR)
 	var world: Transform2D = item.world
 	var path: PackedVector2Array = item.get("path", PackedVector2Array())
 	_check(path.size() == 241, "4秒の帯の軌跡は1フレームごとに241点（%d）" % path.size())
 	if path.size() != 241:
 		return
-	_check(path[0].distance_to(world * Vector2(600, 800)) < 0.1
-		and path[-1].distance_to(world * Vector2(1100, 700)) < 0.1, "軌跡の始めと終わりは帯の開始・終了の位置")
+	_check(path[0].distance_to(world * Vector2(600, 800 - LIFT)) < 0.1
+		and path[-1].distance_to(world * Vector2(1100, 700 - LIFT)) < 0.1, "軌跡の始めと終わりは帯の開始・終了の位置")
 	_check(path[75].distance_to(item.pivot) < 0.1, "再生位置（1.25秒＝75フレーム目）の点は今の中心座標の点に重なる")
 	var sections: PackedVector2Array = item.get("path_sections", PackedVector2Array())
-	_check(sections.size() == 1 and sections[0].distance_to(world * Vector2(900, 750)) < 0.1,
+	_check(sections.size() == 1 and sections[0].distance_to(world * Vector2(900, 750 - LIFT)) < 0.1,
 		"途中の中間点（2秒）にも区間の印がある")
 	_check(_item(STILL).get("path", PackedVector2Array()).is_empty(), "中間点の無い物には軌跡が無い")
 	var points: Dictionary = _guide.handle_points(ACTOR)
-	_check(points.center.distance_to(item.anchor) < 0.1, "立ち絵の中心点は足元（x・y の点）")
+	_check(points.center.distance_to(item.anchor) < 0.1 and points.center.distance_to(_center(item)) < 0.5,
+		"一枚絵の立ち絵の中心点は絵の中央（x・y の点）")
 	var dots: PackedVector2Array = item.get("path_dots", PackedVector2Array())
 	_check(dots.size() == 17 and dots[1].distance_to(path[15]) < 0.1 and dots[-1].distance_to(path[-1]) < 0.1,
 		"軌跡の点は帯を16に分けたフレームごと（4秒＝240フレームは15フレームごと）と終わりの17点（%d）" % dots.size())
@@ -116,12 +121,12 @@ func _path_and_colors() -> void:
 	image = root.get_texture().get_image()
 	_check(not _color_near(image, _screen(dot), Guide.ANCHOR, 0), "点の表示を切ると線だけになる")
 	_guide.show_move_points = true
-	_click(_screen(_center(_item(STILL))), true)
+	_click(_screen(_grip(_item(STILL))), true)
 	await RenderingServer.frame_post_draw
 	image = root.get_texture().get_image()
 	_check(_color_near(image, _screen(_guide.handle_points(STILL).center), Guide.CENTER_GROUP, 0),
 		"二つ選ぶと中心点は CenterGroup の色")
-	_click(_screen(_center(_item(STILL))))
+	_click(_screen(_grip(_item(STILL))))
 	# AviUtl2 の実機：中間点の無い物は、今の位置に細い実線の枠だけ。緑の破線は出ない。
 	_guide.call("_set_hover", {})
 	_guide.queue_redraw()
@@ -140,7 +145,7 @@ func _path_and_colors() -> void:
 
 # 本体のドラッグで移動、頂点のドラッグと本体の Alt＋ドラッグで拡大（中心座標の点は動かない）。
 func _move_and_scale() -> void:
-	var at := _center(_item(STILL))
+	var at := _grip(_item(STILL))
 	var origin := _position(STILL)
 	var count := _history()
 	_drag(at, at + _delta(Vector2(40, -25)), false, false)
@@ -155,7 +160,7 @@ func _move_and_scale() -> void:
 	_check(absf(float(_pose(STILL).scale) - 3.0) < 0.05 and _position(STILL).distance_to(origin) < 0.01
 		and _history() == count + 1, "頂点のアンカーで拡大率だけが変わる")
 	_work.undo_edit()
-	at = _center(_item(STILL))
+	at = _grip(_item(STILL))
 	count = _history()
 	_drag(at, pivot + (at - pivot) * 0.75, false, true)
 	_check(absf(float(_pose(STILL).scale) - 1.5) < 0.05 and _position(STILL).distance_to(origin) < 0.01
@@ -183,7 +188,7 @@ func _rotate_z() -> void:
 
 # 本体の Ctrl＋Alt＋ドラッグ：見た目がマウスに付いて動き、変わるのは中心X・中心Yだけ。
 func _center_move() -> void:
-	var at := _center(_item(STILL))
+	var at := _grip(_item(STILL))
 	var before: PackedVector2Array = _item(STILL).quad.duplicate()
 	var origin := _position(STILL)
 	var count := _history()
@@ -215,7 +220,7 @@ func _tilt_and_front() -> void:
 	_drag(vertex, pivot + (vertex - pivot).rotated(deg_to_rad(25.0)), false, true)
 	_check(float(_pose(STILL).rotation) != 0.0, "Z軸も回しておく")
 	count = _history()
-	var body := _center(_item(STILL))
+	var body := _grip(_item(STILL))
 	_double_click(_screen(body), true)
 	pose = _pose(STILL)
 	_check(float(pose.rotation_x) == 0.0 and float(pose.rotation_y) == 0.0 and float(pose.rotation) == 0.0
@@ -237,12 +242,12 @@ func _tilt_and_front() -> void:
 func _shift_snap() -> void:
 	var stage: Rect2 = _guide.get("_stage")
 	var right: float = _item(STILL).quad[1].x
-	var at := _center(_item(STILL))
+	var at := _grip(_item(STILL))
 	var shift := stage.end.x - right - 3.0
 	_drag(at, at + Vector2(shift, 0), false, false)
 	_check(absf(_item(STILL).quad[1].x - (stage.end.x - 3.0)) < 0.5, "吸着を切った本体のドラッグは端へ寄せない")
 	_work.undo_edit()
-	at = _center(_item(STILL))
+	at = _grip(_item(STILL))
 	_drag(at, at + Vector2(shift, 0), true, false)
 	_check(absf(_item(STILL).quad[1].x - stage.end.x) < 0.5, "Shift＋ドラッグで画面の端へ吸着する")
 	_work.undo_edit()
@@ -273,30 +278,30 @@ func _window_anchors() -> void:
 func _section_moves() -> void:
 	_work.seek(PLAYHEAD)
 	await process_frame
-	_click(_screen(_center(_item(ACTOR))))
+	_click(_screen(_grip(_item(ACTOR))))
 	var track: Dictionary = _shot.tracks[_index(ACTOR)]
 	var before := _shot.duplicate(true)
 	var count := _history()
-	var at := _center(_item(ACTOR))
+	var at := _grip(_item(ACTOR))
 	_drag(at, at + _delta(Vector2(40, -30)), false, false)
 	var x: Array = track.keys.x
 	var y: Array = track.keys.y
 	_check(x.size() == 3 and absf(float(x[0][1]) - 640.0) < 0.5 and absf(float(x[1][1]) - 940.0) < 0.5
 		and absf(float(x[2][1]) - 1140.0) < 0.5, "区間の途中のドラッグは X のすべての中間点に同じ量を足す")
-	_check(y.size() == 2 and absf(float(y[0][1]) - 770.0) < 0.5 and absf(float(y[1][1]) - 670.0) < 0.5,
+	_check(y.size() == 2 and absf(float(y[0][1]) - (770.0 - LIFT)) < 0.5 and absf(float(y[1][1]) - (670.0 - LIFT)) < 0.5,
 		"Y もすべてのキーに同じ量を足し、キーは増やさない")
-	_check(_position(ACTOR).distance_to(Vector2(600.0 + 300.0 * PLAYHEAD / 2.0, 800.0 - 100.0 * PLAYHEAD / 4.0) + Vector2(40, -30)) < 1.0
+	_check(_position(ACTOR).distance_to(Vector2(600.0 + 300.0 * PLAYHEAD / 2.0, 800.0 - LIFT - 100.0 * PLAYHEAD / 4.0) + Vector2(40, -30)) < 1.0
 		and _history() == count + 1, "今の位置はマウスに付いて動き、一度の編集になる")
 	_work.undo_edit()
 	_check(_shot == before, "元に戻せる")
 	_work.seek(0.0)
 	await process_frame
 	track = _shot.tracks[_index(ACTOR)]
-	at = _center(_item(ACTOR))
+	at = _grip(_item(ACTOR))
 	_drag(at, at + _delta(Vector2(-20, 10)), false, false)
 	# AviUtl2 の解析：区間の開始フレームでは本体と開始の枠が同じ所に重なり、番号の小さい開始の枠が勝つ。
 	_check(absf(float(track.keys.x[0][1]) - 580.0) < 0.5 and absf(float(track.keys.x[1][1]) - 900.0) < 0.5
-		and absf(float(track.keys.y[0][1]) - 810.0) < 0.5 and absf(float(track.keys.y[1][1]) - 700.0) < 0.5,
+		and absf(float(track.keys.y[0][1]) - (810.0 - LIFT)) < 0.5 and absf(float(track.keys.y[1][1]) - (700.0 - LIFT)) < 0.5,
 		"区間の開始フレームで本体の所を押すと、重なった開始の枠をつかみ、開始の値だけを動かす")
 	_work.undo_edit()
 	_work.seek(PLAYHEAD)
@@ -308,7 +313,7 @@ func _section_moves() -> void:
 	var middle := (corners[0] + corners[2]) * 0.5
 	count = _history()
 	_drag(middle, middle + _delta(Vector2(-60, 25)), false, false)
-	_check(absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[1][1]) - 725.0) < 0.5
+	_check(absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[1][1]) - (725.0 - LIFT)) < 0.5
 		and float(track.keys.x[1][1]) == 900.0 and track.keys.x.size() == 3 and _history() == count + 1,
 		"灰の枠（4秒の中間点）をつかむと、その中間点の X・Y だけが動く")
 	var pin: Dictionary = _guide.section_pin
@@ -347,7 +352,7 @@ func _section_moves() -> void:
 	track.keys["rotation"] = [[0.0, 0.0, "linear"], [2.0, 80.0, "linear"]]
 	_work.seek(PLAYHEAD)
 	await process_frame
-	_double_click(_screen(_center(_item(ACTOR))), true)
+	_double_click(_screen(_grip(_item(ACTOR))), true)
 	var turned: Array = _shot.tracks[_index(ACTOR)].keys.rotation
 	_check(turned.size() == 2 and float(turned[1][1]) == 0.0 and float(turned[0][1]) == 0.0,
 		"区間の途中の Alt＋ダブルクリックは終了の値を0にする（足し算にしない）")
@@ -359,7 +364,7 @@ func _section_moves() -> void:
 # 動かない物には破線の枠を出さず、今の位置に AnchorSelect（白に近い色）の細い実線の枠だけを出す。
 # 重なった枠と本体は、重心が近くて小さい印が勝ち、同じなら番号の小さい開始の枠が勝つ（AviUtl2 の解析）。
 func _same_value_boxes() -> void:
-	_click(_screen(_center(_item(STILL))))
+	_click(_screen(_grip(_item(STILL))))
 	await RenderingServer.frame_post_draw
 	var quad: PackedVector2Array = _item(STILL).quad
 	var image := root.get_texture().get_image()
@@ -372,7 +377,7 @@ func _same_value_boxes() -> void:
 	still.keys = {"x": [[0.0, 1400.0, "linear"], [4.0, 1400.0, "linear"]]}
 	_work.seek(PLAYHEAD)
 	await process_frame
-	var at := _center(_item(STILL))
+	var at := _grip(_item(STILL))
 	_drag(at, at + _delta(Vector2(-150, 0)), false, false)
 	var keys: Array = _shot.tracks[_index(STILL)].keys.x
 	_check(absf(float(keys[0][1]) - 1250.0) < 0.5 and float(keys[1][1]) == 1400.0,
@@ -386,8 +391,14 @@ func _same_value_boxes() -> void:
 	_shot.tracks[_index(STILL)].erase("keys")
 	_guide.section_pin = {}
 	_check(_shot.tracks[_index(STILL)] == before.tracks[_index(STILL)], "元に戻す")
-	_click(_screen(_center(_item(ACTOR))))
+	_click(_screen(_grip(_item(ACTOR))))
 	await process_frame
+
+
+# 本体をつかむ点。一枚絵の立ち絵は絵の中央が中心座標の点（回転のアンカー）で、一つだけ選んだ時は
+# XYZ回転の円（画面で半径16px）も当たるので、中央から真下へ絵の高さの35%外した絵の上を押す。
+func _grip(row: Dictionary) -> Vector2:
+	return _center(row) + (row.quad[3] - row.quad[0]) * 0.35
 
 
 func _window_pose() -> Dictionary:

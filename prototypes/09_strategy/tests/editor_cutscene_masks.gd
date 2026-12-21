@@ -23,6 +23,13 @@ func _author(source: String) -> bool:
 	if not _check(matte.save_png(png) == OK and from.open(source.path_join(SOURCE)) == OK,
 			"透明・半透明・不透明を含むPNGと保存した演出を用意する"):
 		return false
+	# 一枚絵の立ち絵は AviUtl2 の画像ファイルと同じく X・Y が絵の中央。親の試験の作りは足元を
+	# (FOCUS.x, FOCUS.y + 48) に置く値なので、24px×10倍の絵が前と同じ所（縦 328〜568）に来るよう、
+	# 絵の中央を高さの半分だけ上に置く。四角いマスクと PNG のマスクで切る位置は、この絵の広がりで決めている。
+	var actor: Dictionary = from.data.events[1].nodes[0].shot.tracks[0]
+	if not _check(actor.id == "actor" and actor.kind == "portrait", "マスクを付ける立ち絵の帯を用意する"):
+		return false
+	actor.properties.y = FOCUS.y + 48.0 - 24.0 * 10.0 * 0.5
 	var editor := Editor.new()
 	editor.initial_data = from.data
 	root.add_child(editor)

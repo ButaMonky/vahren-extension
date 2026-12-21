@@ -52,7 +52,7 @@ func _run() -> void:
 
 # 半分の解像度は2倍に拡大して画面を埋める。正方形の枠は左右を隠し、背景色は枠の中だけに塗る。
 func _size_and_mask(label: String, outside: Color) -> void:
-	var red := _picture("r", "red.png", 1, Vector2(960, 1080))
+	var red := _picture("r", "red.png", 1, Vector2(960, 540))
 	_show({"duration": 2.0, "layer_order": "free", "tracks": [red],
 		"scene_settings": {"width": "960", "height": "540"}})
 	await _wait()
@@ -75,7 +75,7 @@ func _size_and_mask(label: String, outside: Color) -> void:
 
 # レイヤー設定の X・Y の分だけ、その段の物が動く。
 func _layer_shift(label: String) -> void:
-	var blue := _picture("b", "blue.png", 2, Vector2(960, 640))
+	var blue := _picture("b", "blue.png", 2, Vector2(960, 540))
 	_show({"duration": 2.0, "layer_order": "free", "tracks": [blue], "layer_settings": {"2": {"x": 400.0, "y": -200.0}}})
 	await _wait()
 	var at := _stage([Vector2(1360, 340), Vector2(960, 540)])
@@ -85,7 +85,7 @@ func _layer_shift(label: String) -> void:
 
 # シーン（演出の参照）の子は、子の解像度の枠で切り出して、子の背景色を塗る。
 func _child_scene(label: String) -> void:
-	var red := _picture("r", "red.png", 1, Vector2(960, 1080))
+	var red := _picture("r", "red.png", 1, Vector2(960, 540))
 	var child := {"duration": 2.0, "layer_order": "free", "tracks": [red],
 		"scene_settings": {"width": "640", "height": "360", "background": "#e6cc1a"}}
 	var empty_child := {"duration": 2.0, "layer_order": "free", "tracks": [],
@@ -112,6 +112,7 @@ func _child_scene(label: String) -> void:
 		and is_equal_approx(float(sounds[0].pose.pan), 20.0), label + " シーンの子の音に段の音量・左右")
 
 
+# 一枚絵の立ち絵は X・Y が絵の中央になる。
 func _picture(id: String, file: String, layer: int, at: Vector2) -> Dictionary:
 	return {"id": id, "kind": "portrait", "layer": layer, "start": 0.0, "end": 2.0,
 		"source": folder.path_join(file), "properties": {"x": at.x, "y": at.y, "scale": 1.0}}

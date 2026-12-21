@@ -7,7 +7,7 @@ const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 
-# 左半分が橙、右半分が青の 100×100 の絵。x=960, y=640（足元）に置くので x 910〜1010、y 540〜640。
+# 左半分が橙、右半分が青の 100×100 の絵。x=960, y=590（絵の中央）に置くので x 910〜1010、y 540〜640。
 const LEFT_COLOR := Color(0.8, 0.4, 0.2)
 const RIGHT_COLOR := Color(0.2, 0.4, 0.8)
 const LEFT := Vector2(935, 590)
@@ -62,7 +62,7 @@ func _effect(title: String, properties := {}, options := {}) -> Dictionary:
 
 
 func _shot(effects: Array, properties := {}) -> Dictionary:
-	var props := {"x": 960.0, "y": 640.0, "scale": 1.0}
+	var props := {"x": 960.0, "y": 590.0, "scale": 1.0}
 	props.merge(properties, true)
 	var track := {"id": "picture", "kind": "portrait", "start": 0.0, "end": 2.0,
 		"source": folder.path_join("halves.png"), "properties": props}
@@ -140,7 +140,7 @@ func _cases(label: String) -> void:
 		and _near(top_bottom[2], Color.RED.lerp(Color.BLUE, 0.5), 4),
 		"%s グラデーション 上から下 %s %s %s" % [label, top_bottom[0].to_html(false), top_bottom[1].to_html(false), top_bottom[2].to_html(false)])
 	# 物を2倍にすると、グラデーションも物と一緒に伸びる（中心は y=540）。
-	_show(_shot([linear], {"scale": 2.0}))
+	_show(_shot([linear], {"scale": 2.0, "y": 540.0}))
 	var scaled: Array = await _read([Vector2(935, 450), Vector2(935, 630)])
 	_check(_near(scaled[0], Color.RED.lerp(Color.BLUE, _linear_t(-44.75, 101.0)), 4)
 		and _near(scaled[1], Color.RED.lerp(Color.BLUE, _linear_t(45.25, 101.0)), 4),

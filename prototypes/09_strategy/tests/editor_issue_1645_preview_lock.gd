@@ -36,7 +36,8 @@ func _run() -> void:
 
 # 操作枠だけで編集したとき、時間軸に選択や編集権限が移らないことを確かめる。
 func _exercise_lock() -> void:
-	var at := _center(_item(OTHER))
+	# 絵の中央は回転のアンカーなので、そこから外した本体をつかむ。
+	var at := _body(_item(OTHER))
 	var distance := Vector2(75, -32)
 	var line := _work._timeline
 	var body := Vector2(line.pixel(2.0), line.HEADER + line.BAND_TOP + line.band_height * 0.5)

@@ -76,6 +76,8 @@ func _near(image: Image, point: Vector2i, color: Color, tolerance := 0.06) -> bo
 	return absf(pixel.r - color.r) <= tolerance and absf(pixel.g - color.g) <= tolerance and absf(pixel.b - color.b) <= tolerance
 
 
+# 一枚絵の立ち絵は AviUtl2 の画像ファイルと同じく X・Y が絵の中央。下の試験は、前に足元で置いていた所と
+# 同じ所に絵が来るよう、y を足元から「絵の高さ÷2」だけ上げて渡す。
 func _portrait(id: String, layer: int, source: String, x: float, y: float, extra := {}) -> Dictionary:
 	var track := {"id": id, "kind": "portrait", "layer": layer, "source": source, "start": 0.0, "end": 2.0,
 		"properties": {"x": x, "y": y, "scale": 1.0}}
@@ -89,8 +91,8 @@ func _clipping() -> void:
 		"green.png": _square(400, 400, Color.GREEN)}
 	var upper := {"heading": {"camera": false, "link": true, "light": false, "upper": true}}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
-		_portrait("base", 1, "base.png", 960, 640),
-		_portrait("clip", 2, "red.png", 960, 740, upper)]}
+		_portrait("base", 1, "base.png", 960, 640 - 100),
+		_portrait("clip", 2, "red.png", 960, 740 - 200, upper)]}
 	_check(Cuts.validate(shot).is_empty(), "見出しの切り替えを保存した作品は正しい")
 	var image := await _show(shot, 0.5, textures)
 	_check(_canvas._upper_base_of == {"clip": "base"}, "1つ上の段の物を土台にする")
@@ -106,7 +108,7 @@ func _clipping() -> void:
 		_check(_near(image, Vector2i(1000, 500), Color.RED) and _near(image, Vector2i(800, 400), Color.RED), "切り替えなしは普通に描く")
 	# 続けて切り替えた段は同じ土台を使い、後の段ほど手前に描く。
 	shot.tracks[1].merge(upper, true)
-	shot.tracks.append(_portrait("chain", 3, "green.png", 960, 590, upper.duplicate(true)))
+	shot.tracks.append(_portrait("chain", 3, "green.png", 960, 590 - 200, upper.duplicate(true)))
 	image = await _show(shot, 0.5, textures)
 	_check(_canvas._upper_base_of == {"clip": "base", "chain": "base"}, "続けた段は同じ土台")
 	if image:
@@ -115,7 +117,7 @@ func _clipping() -> void:
 	# 背景を土台にする。背景は左上が座標で、絵の大きさは画面×拡大率。
 	var background := {"id": "window", "kind": "background", "layer": 1, "source": "base.png", "start": 0.0, "end": 2.0,
 		"properties": {"x": 760.0, "y": 340.0, "scale": 0.25}}
-	shot.tracks = [background, _portrait("inside", 2, "red.png", 960, 800, upper.duplicate(true))]
+	shot.tracks = [background, _portrait("inside", 2, "red.png", 960, 800 - 200, upper.duplicate(true))]
 	image = await _show(shot, 0.5, textures)
 	_check(_canvas._upper_base_of == {"inside": "window"}, "背景を土台にできる")
 	if image:
@@ -133,7 +135,7 @@ func _camera_target() -> void:
 	var textures := {"red.png": _square(100, 100, Color.RED)}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
 		{"id": "camera", "kind": "camera", "layer": 1, "start": 0.0, "end": 2.0, "properties": {"x": 1160.0, "y": 540.0, "zoom": 1.0}},
-		_portrait("actor", 2, "red.png", 960, 600)]}
+		_portrait("actor", 2, "red.png", 960, 600 - 50)]}
 	var image := await _show(shot, 0.5, textures)
 	if image:
 		_check(_near(image, Vector2i(760, 550), Color.RED) and _near(image, Vector2i(960, 550), BACKDROP), "対象の物はカメラで動く")
@@ -160,9 +162,9 @@ func _group_control() -> void:
 		"blue.png": _square(60, 60, Color.BLUE)}
 	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [
 		_group(1, {"x": 200.0, "layers": 2.0}),
-		_portrait("a", 2, "red.png", 400, 300),
-		_portrait("b", 3, "green.png", 400, 500, {"heading": {"camera": true, "link": false, "light": false, "upper": false}}),
-		_portrait("c", 4, "blue.png", 400, 700)]}
+		_portrait("a", 2, "red.png", 400, 300 - 30),
+		_portrait("b", 3, "green.png", 400, 500 - 30, {"heading": {"camera": true, "link": false, "light": false, "upper": false}}),
+		_portrait("c", 4, "blue.png", 400, 700 - 30)]}
 	_check(Cuts.validate(shot).is_empty(), "グループ制御の帯は正しい")
 	var pose := Cuts.sample(shot, 0.5)
 	_check(pose.portraits[0].pose.x == 600.0 and pose.portraits[1].pose.x == 400.0 and pose.portraits[2].pose.x == 400.0,
@@ -180,10 +182,11 @@ func _group_control() -> void:
 	shot.tracks[0].properties.layers = 0.0
 	_check(Cuts.sample(shot, 0.5).portraits[2].pose.x == 600.0, "対象レイヤー数0は下の段すべて")
 	# 拡大率と透明度は画面の中央を原点に、グループの位置を中心に掛ける。
-	shot.tracks = [_group(1, {"scale": 2.0, "opacity": 0.5}), _portrait("a", 2, "red.png", 960, 590)]
+	shot.tracks = [_group(1, {"scale": 2.0, "opacity": 0.5}), _portrait("a", 2, "red.png", 960, 590 - 30)]
 	pose = Cuts.sample(shot, 0.5)
 	var moved: Dictionary = pose.portraits[0].pose
-	_check(is_equal_approx(moved.y, 640.0) and is_equal_approx(moved.scale, 2.0) and is_equal_approx(moved.opacity, 0.5), "拡大率と透明度を重ねる")
+	# 絵の中央 560 は画面中央 540 から 20 下 → 2倍で 40 下（580）。足元は前と同じ 640。
+	_check(is_equal_approx(moved.y, 580.0) and is_equal_approx(moved.scale, 2.0) and is_equal_approx(moved.opacity, 0.5), "拡大率と透明度を重ねる")
 	image = await _show(shot, 0.5, textures)
 	if image:
 		var half := BACKDROP.lerp(Color.RED, 0.5)
@@ -193,21 +196,22 @@ func _group_control() -> void:
 	shot.tracks[0].properties = {"rotation": 90.0}
 	pose = Cuts.sample(shot, 0.5)
 	moved = pose.portraits[0].pose
-	_check(is_equal_approx(moved.x, 910.0) and is_equal_approx(moved.y, 540.0) and is_equal_approx(moved.rotation, 90.0), "回転は位置と向きの両方")
+	# 絵の中央 (960, 560) は画面中央の 20 下 → 右回りに90度で 20 左（940, 540）。
+	_check(is_equal_approx(moved.x, 940.0) and is_equal_approx(moved.y, 540.0) and is_equal_approx(moved.rotation, 90.0), "回転は位置と向きの両方")
 	image = await _show(shot, 0.5, textures)
 	if image:
 		_check(_near(image, Vector2i(940, 540), Color.RED) and _near(image, Vector2i(960, 590), BACKDROP), "回した位置に描く")
 	# 入れ子：外側の範囲の中に内側のグループ制御があると、両方が重なる。
 	shot.tracks = [_group(1, {"x": 100.0}), _group(2, {"x": 50.0, "layers": 1.0}),
-		_portrait("a", 3, "red.png", 400, 300), _portrait("b", 4, "green.png", 400, 500)]
+		_portrait("a", 3, "red.png", 400, 300 - 30), _portrait("b", 4, "green.png", 400, 500 - 30)]
 	pose = Cuts.sample(shot, 0.5)
 	_check(pose.portraits[0].pose.x == 550.0 and pose.portraits[1].pose.x == 500.0, "入れ子のグループ制御は重なる")
 	shot.tracks[0].properties = {"scale": 2.0}
 	shot.tracks[2].properties.x = 1000.0
-	shot.tracks[2].properties.y = 600.0
+	shot.tracks[2].properties.y = 600.0 - 30.0
 	pose = Cuts.sample(shot, 0.5)
-	# 内側で +50、外側で中央から2倍：960 + (1000 + 50 - 960) * 2 = 1140、540 + (600 - 540) * 2 = 660。
-	_check(is_equal_approx(pose.portraits[0].pose.x, 1140.0) and is_equal_approx(pose.portraits[0].pose.y, 660.0)
+	# 内側で +50、外側で中央から2倍：960 + (1000 + 50 - 960) * 2 = 1140、540 + (570 - 540) * 2 = 600（絵の中央）。
+	_check(is_equal_approx(pose.portraits[0].pose.x, 1140.0) and is_equal_approx(pose.portraits[0].pose.y, 600.0)
 		and is_equal_approx(pose.portraits[0].pose.scale, 2.0), "内側の移動に外側の拡大が掛かる")
 	image = await _show(shot, 0.5, textures)
 	if image:

@@ -109,8 +109,9 @@ func _patch_only(before: Dictionary, target: int, keyed: bool, displacement: Vec
 
 
 func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int, delta: Vector2, requested_at: float, single: bool, exclusion := "") -> void:
+	# 一枚絵の立ち絵は X・Y が絵の中央。足元を前と同じ y=640 に置くため、絵の高さ180×拡大率1÷2 だけ上げる。
 	var band := {"id": PROBE_ID, "kind":"portrait", "layer":2, "start":0.0, "end":4.0,
-		"source":SOURCE, "properties":{"x":960.0, "y":640.0, "scale":1.0}}
+		"source":SOURCE, "properties":{"x":960.0, "y":640.0 - 180.0 * 0.5, "scale":1.0}}
 	if keyed:
 		band.keys = {"x":[[0.0,900.0,"linear"],[1.25,960.0,"linear"],[2.5,1020.0,"linear"]]}
 	if exclusion == "link-off":
@@ -156,7 +157,9 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 			and (_guide.get_viewport() != _work.get_viewport()) == (exclusion == "detached"),
 			tag + " 編集画面、選択、手動キーが有効"):
 		return
-	var start := _center(shown)
+	# 絵の中央は中心座標の点（回転のアンカー）なので、本体は中央から真下へ外した絵の上をつかむ。
+	# 親のない一枚だけの選択では XYZ回転の円（画面で半径16px）が当たるので、50%表示でも円の外になるよう絵の高さの35%だけ外す。
+	var start: Vector2 = _center(shown) + (shown.quad[3] - shown.quad[0]) * 0.35
 	if not _check(guide._anchor_at(start).is_empty() and guide.hit_test(start) == PackedStringArray([PROBE_ID]),
 			tag + " アンカー外の立ち絵に実際に当たる"):
 		return

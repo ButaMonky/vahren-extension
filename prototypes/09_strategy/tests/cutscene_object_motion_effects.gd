@@ -9,7 +9,7 @@ const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 const Chain := preload("res://scripts/strategy/cutscene_object_filter_chain.gd")
 const Moves := preload("res://scripts/strategy/cutscene_object_motion_effects.gd")
 
-# 100×100 の4色の絵。x=960, y=640（足元）に置くので x 910〜1010、y 540〜640。
+# 100×100 の4色の絵。x=960, y=590（絵の中央）に置くので x 910〜1010、y 540〜640。
 const RED := Color(0.8, 0.2, 0.2)
 const GREEN := Color(0.2, 0.8, 0.2)
 const BLUE := Color(0.2, 0.2, 0.8)
@@ -66,7 +66,7 @@ func _effect(title: String, properties := {}, options := {}) -> Dictionary:
 
 func _shot(effects: Array) -> Dictionary:
 	var track := {"id": "picture", "kind": "portrait", "start": 0.0, "end": 2.0,
-		"source": folder.path_join("quarters.png"), "properties": {"x": 960.0, "y": 640.0, "scale": 1.0}}
+		"source": folder.path_join("quarters.png"), "properties": {"x": 960.0, "y": 590.0, "scale": 1.0}}
 	if not effects.is_empty():
 		track.attached_effects = effects
 	return {"duration": 2.0, "tracks": [track]}
@@ -91,7 +91,7 @@ func _scripts() -> void:
 	_about(pose.x, 960.0, "空のスクリプトは何もしない")
 	pose = _script("obj.ox = 100\nobj.oy = -50\nobj.rz = 30\nobj.zoom = 2\nobj.alpha = 0.5")
 	_about(pose.x, 1060.0, "obj.ox で右へ")
-	_about(pose.y, 590.0, "obj.oy で上へ")
+	_about(pose.y, 540.0, "obj.oy で上へ")
 	_about(pose.rotation, 30.0, "obj.rz で回る")
 	_about(pose.scale, 2.0, "obj.zoom で拡大")
 	_about(pose.opacity, 0.5, "obj.alpha で薄く")
@@ -99,7 +99,7 @@ func _scripts() -> void:
 	pose = _script("obj.ox = obj.time * 100", 1.5)
 	_about(pose.x, 1110.0, "obj.time で動く")
 	pose = _script("obj.oy = obj.x + obj.frame", 0.5)
-	_about(pose.y, 640.0 + 0.0 + 30.0, "obj.x と obj.frame を読める")
+	_about(pose.y, 590.0 + 0.0 + 30.0, "obj.x と obj.frame を読める")
 	pose = _script("obj.rx = math.sin(math.pi / 2) * 45\nobj.ry = 10")
 	_about(pose.rotation_x, 45.0, "math を使える")
 	_about(pose.rotation_y, 10.0, "obj.ry")
@@ -126,7 +126,7 @@ func _poses() -> void:
 	# 座標・拡大率・透明度・回転は値をそのまま足す・掛ける。
 	pose = _pose(_effect("座標", {"effect_86_01": 100.0, "effect_86_02": -40.0}), 0.5)
 	_about(pose.x, 1060.0, "座標 X")
-	_about(pose.y, 600.0, "座標 Y")
+	_about(pose.y, 550.0, "座標 Y")
 	pose = _pose(_effect("拡大率", {"effect_87_01": 200.0}), 0.5)
 	_about(pose.scale, 2.0, "拡大率 200%")
 	pose = _pose(_effect("拡大率", {"effect_87_02": 50.0}), 0.5)
@@ -144,7 +144,7 @@ func _poses() -> void:
 	var steady := _effect("振動", {}, {"ランダムに強さを変える": false})
 	pose = _pose(steady, 0.5)
 	_about(pose.x, 970.0, "振動（30 コマ目）X")
-	_about(pose.y, 650.0, "振動（30 コマ目）Y")
+	_about(pose.y, 600.0, "振動（30 コマ目）Y")
 	pose = _pose(steady, 31.0 / 60.0)
 	_about(pose.x, 950.0, "振動（31 コマ目）X")
 	pose = _pose(_effect("振動", {"effect_68_04": 4.0}, {"ランダムに強さを変える": false}), 1.0 / 60.0)
@@ -161,7 +161,7 @@ func _poses() -> void:
 	var shakes := []
 	for frame in 6:
 		var p := _pose(_effect("震える"), frame / 60.0)
-		shakes.append(Vector3(float(p.x) - 960.0, float(p.y) - 640.0, float(p.get("rotation", 0.0))))
+		shakes.append(Vector3(float(p.x) - 960.0, float(p.y) - 590.0, float(p.get("rotation", 0.0))))
 	_check(shakes.all(func(v: Vector3) -> bool: return absf(v.x) <= 5.0 and absf(v.y) <= 5.0 and absf(v.z) <= 10.0),
 		"震える（振幅・角度の中）%s" % [shakes])
 	_check(shakes[0] != shakes[1] or shakes[1] != shakes[2], "震える（毎コマ変わる）")
@@ -172,11 +172,11 @@ func _poses() -> void:
 	_about(_pose(_effect("振り子"), 0.25).rotation, 30.0, "振り子（0.25 秒）")
 	_about(_pose(_effect("振り子"), 0.75).rotation, -30.0, "振り子（0.75 秒）")
 	# 弾む：速さ 20 で 0.5 秒ごとに弾み、真ん中で高さ 150 まで上がる。
-	_about(_pose(_effect("弾む"), 0.25).y, 490.0, "弾む（頂点）")
-	_about(_pose(_effect("弾む"), 0.5).y, 640.0, "弾む（着地）")
+	_about(_pose(_effect("弾む"), 0.25).y, 440.0, "弾む（頂点）")
+	_about(_pose(_effect("弾む"), 0.5).y, 590.0, "弾む（着地）")
 	_about(_pose(_effect("弾む", {"effect_72_03": 90.0}), 0.25).x, 1110.0, "弾む（角度 90 は右へ）")
 	# 反復移動：sin(経過秒 × 速さ × π / 10) × 距離 を角度の向きへ。
-	_about(_pose(_effect("反復移動"), 0.25).y, 540.0, "反復移動（角度 0 は上へ）")
+	_about(_pose(_effect("反復移動"), 0.25).y, 490.0, "反復移動（角度 0 は上へ）")
 	_about(_pose(_effect("反復移動", {"effect_73_03": 90.0}), 0.75).x, 860.0, "反復移動（角度 90・0.75 秒）")
 	# 拡大縮小して登場：始めは透明で 3 倍、0.3 秒で元に戻る。
 	pose = _pose(_effect("拡大縮小して登場"), 0.0)
@@ -203,13 +203,13 @@ func _poses() -> void:
 	_about(_pose(_effect("起き上がって登場", {"effect_65_02": 0.0}), 0.3).rotation_x, -22.5, "起き上がって登場（勢い 0 は t²）")
 	# ランダム間隔で落ちながら登場：間隔 0 なら上から距離ぶん落ちてくる。
 	pose = _pose(_effect("ランダム間隔で落ちながら登場", {"effect_62_02": 0.0}), 0.25)
-	_about(pose.y, 640.0 - 400.0 * 0.25, "落ちながら登場（途中・加減速）")
+	_about(pose.y, 590.0 - 400.0 * 0.25, "落ちながら登場（途中・加減速）")
 	_about(pose.opacity, cos(PI / 8.0), "落ちながら登場（途中）透明度")
-	_about(_pose(_effect("ランダム間隔で落ちながら登場", {"effect_62_02": 0.0}), 0.6).y, 640.0, "落ちながら登場（終わった後）")
+	_about(_pose(_effect("ランダム間隔で落ちながら登場", {"effect_62_02": 0.0}), 0.6).y, 590.0, "落ちながら登場（終わった後）")
 	# 弾んで登場：横から弾みながら来る。
 	pose = _pose(_effect("弾んで登場"), 0.25)
 	_about(pose.x, 960.0 + DIAGONAL * 0.875, "弾んで登場 X", 0.1)
-	_about(pose.y, 440.0, "弾んで登場 Y（弾みの頂点）")
+	_about(pose.y, 390.0, "弾んで登場 Y（弾みの頂点）")
 	_about(_pose(_effect("弾んで登場"), 2.0).x, 960.0, "弾んで登場（終わり）")
 	# 画面外から登場：角度の向きの画面外から来て、動く向きに方向ブラーがかかる。
 	pose = _pose(_effect("画面外から登場"), 0.25)
@@ -225,7 +225,7 @@ func _poses() -> void:
 	_check(names == ["色調補正", "方向ブラー", "ぼかし"], "フィルタの並びは効果の位置に入る %s" % [names])
 	# ランダム方向から登場：遠くから回りながら来て、明るさが変わる。
 	pose = _pose(_effect("ランダム方向から登場"), 0.0)
-	_check(Vector2(float(pose.x) - 960.0, float(pose.y) - 640.0).length() > 2000.0, "ランダム方向から登場（始めは遠く）")
+	_check(Vector2(float(pose.x) - 960.0, float(pose.y) - 590.0).length() > 2000.0, "ランダム方向から登場（始めは遠く）")
 	_about(pose.scale, 2.0, "ランダム方向から登場（始めは 2 倍）")
 	nested = pose.get("object_effects", [])
 	_check(nested.size() == 1 and nested[0].filter_name == "色調補正", "ランダム方向から登場は明るさを変える")

@@ -8,7 +8,7 @@ const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 
-# 100×100 の4色の絵。x=960, y=640（足元）に置くので x 910〜1010、y 540〜640。
+# 100×100 の4色の絵。x=960, y=590（絵の中央）に置くので x 910〜1010、y 540〜640。
 const RED := Color(0.8, 0.2, 0.2)
 const GREEN := Color(0.2, 0.8, 0.2)
 const BLUE := Color(0.2, 0.2, 0.8)
@@ -56,7 +56,7 @@ func _run() -> void:
 
 func _picture(id := "picture", layer := 1, start := 0.0, end := 2.0, x := 960.0) -> Dictionary:
 	return {"id": id, "kind": "portrait", "layer": layer, "start": start, "end": end,
-		"source": folder.path_join("quarters.png"), "properties": {"x": x, "y": 640.0, "scale": 1.0}}
+		"source": folder.path_join("quarters.png"), "properties": {"x": x, "y": 590.0, "scale": 1.0}}
 
 
 func _effect(title: String, properties := {}, options := {}) -> Dictionary:
@@ -98,13 +98,13 @@ func _samples() -> void:
 	# 座標の拡大縮小(個別オブジェクト)：効果でずらした量を中心から拡大する。
 	var pose := _pose([_effect("座標", {"effect_86_01": 100.0}), _effect("座標の拡大縮小(個別オブジェクト)", {"effect_52_01": 200.0})])
 	_about(pose.x, 1160.0, "ずらした量を2倍")
-	_about(pose.y, 640.0, "縦はそのまま")
+	_about(pose.y, 590.0, "縦はそのまま")
 	pose = _pose([_effect("座標の拡大縮小(個別オブジェクト)", {"effect_52_01": 50.0, "effect_52_02": 100.0})])
 	_about(pose.x, 1010.0, "中心が離れていれば中心に寄る")
 	# 座標の回転(個別オブジェクト)：効果でずらした量を中心から回す。
 	pose = _pose([_effect("座標", {"effect_86_01": 100.0}), _effect("座標の回転(個別オブジェクト)", {"effect_53_01": 90.0})])
 	_about(pose.x, 960.0, "回したら横のずれが無くなる", 0.01)
-	_about(pose.y, 740.0, "回したら下にずれる", 0.01)
+	_about(pose.y, 690.0, "回したら下にずれる", 0.01)
 
 
 func _pixels(label: String) -> void:

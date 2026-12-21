@@ -44,7 +44,9 @@ func _run() -> void:
 	if front.is_empty() or _item(REAR).is_empty():
 		await _stop1200(3, {"why": "the displayed preview has no real overlap fixture"})
 		return
-	var point := _center(front)
+	# 一枚絵の立ち絵は絵の中央が中心座標の点（回転のアンカー）なので、選んだ後に同じ点を押すとアンカーをつかむ。
+	# 共通の補助と同じく、中央から真下へ外した絵の上（二枚が重なる所）を押す。
+	var point := _body(front)
 	var hits: PackedStringArray = _guide.call("hit_test", point)
 	var anchor: Dictionary = _guide.call("_anchor_at", point)
 	if hits != PackedStringArray([FRONT, REAR]) or not anchor.is_empty():
