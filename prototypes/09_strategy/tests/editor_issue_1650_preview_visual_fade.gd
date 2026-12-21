@@ -8,7 +8,7 @@ const Preview := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
 const PATH := "res://scripts/strategy/cutscene_object_alpha_effects.gd"
 const FI := "effect_57_01"
 const FO := "effect_57_02"
-const FPS := Board.Timeline.FPS
+const FPS := 60.0  # 試験の作品はフレームレート未設定（60）
 const OLD_ALPHA := .5
 var transform: Script
 var wired := false

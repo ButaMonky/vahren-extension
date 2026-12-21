@@ -316,6 +316,8 @@ func _duplicate_layer() -> void:
 		board.shot.layer_locks = result.shot.layer_locks
 	if result.shot.has("layer_names"):
 		board.shot.layer_names = result.shot.layer_names
+	if result.shot.has("layer_settings"):
+		board.shot.layer_settings = result.shot.layer_settings
 	if before.selected >= 0:
 		board.selected = board.KeyTools.track_index(board.shot, original)
 	board._update_kind_choice()

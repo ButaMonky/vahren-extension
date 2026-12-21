@@ -85,7 +85,10 @@ func _run() -> void:
 	board.select_track(0)
 	_check(layer._fields.X.value == 0, "別の段と分離")
 	board.select_track(1)
-	_check(layer._fields.X.value == 48 and board.shot == original, "画面内の値だけ保持")
+	# レイヤー設定は作品に書き、再生に効かせる（既定と違う段だけ）。
+	var saved := original.duplicate(true)
+	saved.layer_settings = {"2": {"x": 48.0, "y": 0.0, "volume": 100.0, "pan": 0.0}}
+	_check(layer._fields.X.value == 48 and board.shot == saved, "作品に保存")
 	layer._toggle_follow(0)
 	board.select_track(0)
 	_check(layer.target == 2, "追従を解除")

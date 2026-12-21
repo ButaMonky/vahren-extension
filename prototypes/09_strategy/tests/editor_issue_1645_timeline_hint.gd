@@ -55,6 +55,8 @@ func _run() -> void:
 		panel._fields["左右"].value_changed.emit(-12.3)
 		board._panel_layout._set_open("layer", false)
 		await _settle()
+		# レイヤー設定の値は作品に入る。案内を見るだけでは作品を変えないことを、ここから確かめる。
+		before = board.shot.duplicate(true)
 		var row := Vector2(35, line.HEADER + line.row_height * 0.5)
 		var empty := row + Vector2(0, line.row_height * 2)
 		var tip: String = line._get_tooltip(row)
@@ -83,7 +85,10 @@ func _run() -> void:
 		await _hover(line, row, path.replace(".png","-row-%d.png" % extent.y))
 		await _hover(line, band, path.replace(".png","-band-%d.png" % extent.y))
 		_check(board.shot == before and panel.target == 3, "作品と設定対象が不変")
-		board.edit_shot(before.duplicate(true))
+		# レイヤー設定の無い別の場面では、前の場面の値を引き継がない。
+		var other: Dictionary = before.duplicate(true)
+		other.erase("layer_settings")
+		board.edit_shot(other)
 		_check(panel.correction_hint(1).begins_with("X: 0　Y: 0　音量: 100.0"), "別の場面")
 		await _particle_hover(board, path.replace(".png", "-particle-%d.png" % extent.y))
 		board.free()

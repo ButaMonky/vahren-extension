@@ -328,7 +328,7 @@ func backdrop(board: Control) -> void:
 
 # 自作の小さなPNGを使い、実ユーザー作品やGPUは使わない。
 func run() -> void:
-	if not OS.get_cmdline_user_args().is_empty() or Board.MARKER_FPS != 60.0:
+	if not OS.get_cmdline_user_args().is_empty() or preload("res://scripts/strategy/cutscene_scene_values.gd").RATE_DEFAULT != 60.0:
 		print("BLINK_ENTRY_STOP: invalid mode or timeline clock")
 		quit(3)
 		return

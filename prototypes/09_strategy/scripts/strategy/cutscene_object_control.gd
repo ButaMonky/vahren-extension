@@ -205,4 +205,8 @@ static func composite_shot(shot: Dictionary, span: Vector2i, target_kinds: Array
 		elif kind in target_kinds and kind != IMAGE_COMPOSITE and composite_target(member):
 			tracks.append(member)
 			members[member.id] = true
-	return {"shot": {"duration": shot.duration, "layer_order": "free", "tracks": tracks}, "members": members}
+	var inner := {"duration": shot.duration, "layer_order": "free", "tracks": tracks}
+	# 中の物にも、それぞれの段のレイヤー設定（座標のずれ）を掛ける。
+	if shot.has("layer_settings"):
+		inner.layer_settings = shot.layer_settings
+	return {"shot": inner, "members": members}

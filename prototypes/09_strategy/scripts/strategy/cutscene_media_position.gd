@@ -2,6 +2,7 @@
 extends RefCounted
 
 const TimeUnits := preload("cutscene_time_units.gd")
+const SceneValues := preload("cutscene_scene_values.gd")
 const Layers := preload("cutscene_layers.gd")
 const Tools := preload("cutscene_key_tools.gd")
 
@@ -101,6 +102,6 @@ static func _place_stills(model: Dictionary, additions: Array[Dictionary], targe
 				until = fixed.start
 				break
 		track.start = at
-		track.end = minf(until, Tools.frame_boundary(at + track.end, TimeUnits.FPS))
+		track.end = minf(until, Tools.frame_boundary(at + track.end, SceneValues.rate(model)))
 		model.duration = maxf(model.duration, track.end)
 	Layers.sort(model)

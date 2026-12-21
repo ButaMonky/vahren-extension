@@ -1,10 +1,12 @@
 # レイヤー設定。設定対象の追従と鍵は時間軸に接続する。
-# 補正欄の値は編集画面の中だけで保持し、作品には書き込まない。
+# 補正欄の値（X・Y・音量・左右）は作品の shot.layer_settings に書き、プレビューとゲームの再生に効かせる。
 extends VBoxContainer
 
 const TrackBar := preload("res://scripts/strategy/cutscene_track_bar.gd")
 const Layers := preload("res://scripts/strategy/cutscene_layers.gd")
 const DEFAULTS := {"X": 0.0, "Y": 0.0, "音量": 100.0, "左右": 0.0}
+# 欄の名前と作品に書く項目の対応。
+const KEYS := {"X": "x", "Y": "y", "音量": "volume", "左右": "pan"}
 
 const Ui := preload("cutscene_ui_font.gd")
 
@@ -34,7 +36,6 @@ var follow := false
 var _title := Label.new()
 var _lock := Button.new()
 var _fields := {}
-var _values := {}
 var _owner_shot := {}
 var _member := -1
 
@@ -128,6 +129,8 @@ func setup(editor: Control) -> void:
 		slider.step = 1.0 if prop in ["X", "Y"] else 0.1
 		slider.value = DEFAULTS[prop]
 		slider.value_changed.connect(_change.bind(prop))
+		# つまみのドラッグは押してから離すまでを1回の操作として履歴に置く。
+		slider.bar.gui_input.connect(_pointer_input.bind(slider))
 		row.add_child(slider)
 		_fields[prop] = slider
 	visibility_changed.connect(sync_target)
@@ -156,11 +159,29 @@ func _draw_lock() -> void:
 	_lock.draw_circle(center + Vector2(0, 3), 1.5, Color("393939"))
 
 
-# 同じ場面を開いている間は段ごとに入力値を分ける。
+# 段ごとの値を作品に書き、プレビューを描き直す。
 func _change(value: float, prop: String) -> void:
-	if not _values.has(target):
-		_values[target] = DEFAULTS.duplicate()
-	_values[target][prop] = value
+	if board.shot.is_empty():
+		return
+	var before: Dictionary = board._edit_view()
+	var key: String = KEYS[prop]
+	if is_equal_approx(float(Layers.settings(board.shot, target)[key]), value):
+		return
+	Layers.set_setting(board.shot, target, key, value)
+	board._changed("レイヤー設定", before)
+
+
+func _pointer_input(event: InputEvent, slider: Control) -> void:
+	board._pointer_edit_input(event, slider)
+
+
+# 作品の値を欄の名前で読む。
+func values_of(layer: int) -> Dictionary:
+	var stored := Layers.settings(board.shot, layer) if not board.shot.is_empty() else Layers.SETTING_DEFAULTS
+	var result := {}
+	for prop: String in KEYS:
+		result[prop] = float(stored[KEYS[prop]])
+	return result
 
 
 # 別の場面の調整値を引き継がず、選択追従が有効な場合だけ段を切り替える。
@@ -181,7 +202,6 @@ func show_layer(layer: int) -> void:
 func sync_target(explicit := false) -> void:
 	if not is_same(_owner_shot, board.shot):
 		_owner_shot = board.shot
-		_values.clear()
 		target = 1
 	if not is_visible_in_tree():
 		return
@@ -198,9 +218,10 @@ func sync_target(explicit := false) -> void:
 	_lock.toggle_mode = true
 	_lock.set_pressed_no_signal(board._layer_is_locked(target))
 	_lock.queue_redraw()
+	var values := values_of(target)
 	for prop: String in _fields:
 		var slider: TrackBar = _fields[prop]
-		slider.set_value_no_signal(_values.get(target, DEFAULTS)[prop])
+		slider.set_value_no_signal(values[prop])
 		slider.bar.queue_redraw()
 
 
@@ -230,5 +251,5 @@ func _toggle_follow(_id: int) -> void:
 
 # 選択段を切り替えず、空き段も設定欄と同じ精度で表示する。
 func correction_hint(layer: int) -> String:
-	var values: Dictionary = _values.get(layer, DEFAULTS) if is_same(_owner_shot, board.shot) else DEFAULTS
+	var values := values_of(layer)
 	return "X: %d　Y: %d　音量: %.1f　左右: %.1f" % [values.X, values.Y, values["音量"], values["左右"]]

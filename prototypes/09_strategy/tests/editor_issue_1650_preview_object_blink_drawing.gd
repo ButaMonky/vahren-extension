@@ -321,7 +321,7 @@ func run() -> void:
 	var flags := OS.get_cmdline_user_args()
 	var draw := flags == PackedStringArray(["--pixels"])
 	var glow := flags == PackedStringArray(["--glow-model"])
-	if (not flags.is_empty() and not draw and not glow) or Board.MARKER_FPS!=60.0 \
+	if (not flags.is_empty() and not draw and not glow) or preload("res://scripts/strategy/cutscene_scene_values.gd").RATE_DEFAULT!=60.0 \
 			or (draw and (DisplayServer.get_name()=="headless" or AudioServer.get_driver_name()!="Dummy" \
 				or RenderingServer.get_current_rendering_method()!="gl_compatibility")):
 		print("BLINK_STOP: invalid mode, project clock or GPU renderer")

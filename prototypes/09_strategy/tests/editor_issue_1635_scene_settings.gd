@@ -105,7 +105,8 @@ func _run() -> void:
 		print(board._status.right)
 		_check(model.get("scene_name") == "Sample" and model.get("scene_settings",{}).get("label") == "Test","名前とラベル")
 		_check(board._status.right.begins_with("Sample ") and board._status.right.contains("1280×720") and board._status.right.contains("30fps") and board._status.right.ends_with("44.1kHz"),"下端に設定値")
-		_check(board._status.left.ends_with("91 / 480") and board.time == 1.5 and model.tracks == before.tracks,"時刻と帯")
+		# フレームレートはタイムラインの目盛りになる（30fps なら 1.5 秒は 46 コマ目、8 秒は 240 コマ）。
+		_check(board._status.left.ends_with("46 / 240") and board.time == 1.5 and model.tracks == before.tracks,"時刻と帯")
 		dialog = await _settings(board,false)
 		_check(dialog.fields.title.text == "Sample" and dialog.fields.label.text == "Test" and dialog.fields.width.text == "1280" and dialog.fields.height.text == "720","再表示")
 		_check_dialog_focus_ink(dialog, "再表示", true)
