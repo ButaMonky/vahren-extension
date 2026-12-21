@@ -8,6 +8,7 @@ const MenuOrder := preload("cutscene_menu_order.gd")
 const Refs := preload("cutscene_reference.gd")
 const FieldDialog := preload("cutscene_field_dialog.gd")
 const Alias := preload("cutscene_alias.gd")
+const BandPoints := preload("cutscene_band_points.gd")
 # 移動方法のエイリアスの項目番号。元の項目の番号と重ならない値から振る。
 const ALIAS_ID := 1000
 const REFERENCE_HINT := "例：above.X + 100（上の段の物の X に 100 を足す）。$ は自分の項目、layer2.X は 2段目の物の X。関数は @max(X, 0) のように @ を付けます。空にすると参照式を外します。"
@@ -254,6 +255,9 @@ func _apply(target: String, method: String, fallback: Variant, at: float) -> voi
 		else:
 			keys.push_front([first, keys[0][1], "linear"])
 		source.get_or_add("keys", {})[target] = keys
+	# 中間点ごとに値を持てるよう、中間点の時刻にもキーを置く（見た目は変わらない）。
+	BandPoints.fill_keys(source, target)
+	keys = source.keys[target]
 	var key: Array = keys[interval(keys, at)]
 	# メニューで既定の直線を選び直しても、方法の書き足しだけでやり直しを失わない。
 	if key.size() == 2 and method == "linear":

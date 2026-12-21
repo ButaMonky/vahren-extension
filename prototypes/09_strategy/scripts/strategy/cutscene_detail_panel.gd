@@ -845,6 +845,12 @@ func _frame_offset(track: Dictionary, offset: float) -> float:
 
 # リンク中は、制御点の時間の変更を中間点の移動として書く。順番が入れ替わる移動や帯の外へは動かさない。
 func _move_linked_midpoints(track: Dictionary, points: Array) -> void:
+	var before: Array = track.get("midpoints", []).duplicate()
+	_place_linked_midpoints(track, points)
+	BandPoints.sync_keys(track, before)
+
+
+func _place_linked_midpoints(track: Dictionary, points: Array) -> void:
 	var offsets: Array = track.get("midpoints", [])
 	var ratios := TimeCurve.midpoint_ratios(track)
 	var length := TimeCurve.span(track)
@@ -918,7 +924,9 @@ func _add_curve_point(at: float) -> void:
 		if TimeCurve.linked(track, key):
 			var offset := _frame_offset(track, at * length)
 			if BandPoints.can_add(track, board.Cuts.key_origin(track) + offset):
+				var before: Array = track.get("midpoints", []).duplicate()
 				TimeCurve.add_midpoint(track, offset)
+				BandPoints.sync_keys(track, before)
 			return
 		var points := TimeCurve.resolve(track, key)
 		var place := 1
@@ -940,7 +948,9 @@ func _remove_curve_point(index: int) -> void:
 		if TimeCurve.linked(track, key):
 			var ratios := TimeCurve.midpoint_ratios(track)
 			if index - 1 < ratios.size():
+				var before: Array = track.get("midpoints", []).duplicate()
 				TimeCurve.remove_midpoint(track, ratios[index - 1][1])
+				BandPoints.sync_keys(track, before)
 			return
 		points.remove_at(index)
 		_store_whole(track, points))

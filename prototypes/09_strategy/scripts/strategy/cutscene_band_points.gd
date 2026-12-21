@@ -3,6 +3,9 @@ extends RefCounted
 
 const Cuts := preload("cutscene_sample.gd")
 const Keys := preload("cutscene_key_tools.gd")
+const Motion := preload("cutscene_motion.gd")
+# 中間点とキーを同じ点とみなす時刻の幅（秒）。キーを探す既存の幅と同じ。
+const KEY_GAP := 0.00051
 const COMMANDS := {
 	"前のセクションに移動": -1, "次のセクションに移動": 1,
 	"オブジェクトの中間点を追加": 0, "オブジェクトの中間点を削除": 2,
@@ -190,6 +193,12 @@ static func edit(board: Control, track: Dictionary, at: float, remove: bool) -> 
 
 static func _apply_point(track: Dictionary, at: float, remove_index: int) -> void:
 	var offsets: Array = track.get("midpoints", [])
+	var before := offsets.duplicate()
+	_change_point(track, offsets, at, remove_index)
+	sync_keys(track, before)
+
+
+static func _change_point(track: Dictionary, offsets: Array, at: float, remove_index: int) -> void:
 	if remove_index >= 0:
 		offsets.remove_at(remove_index)
 		if offsets.is_empty():
@@ -347,10 +356,13 @@ func _drag(line: Control, event: InputEvent, seconds_per_pixel: float) -> bool:
 			# Shiftで端も動かした時だけ、通常の端操作と同じクリッピング検査を通す。
 			if absf(_preview - _at) > EPS and (not resized or board._check_clip_edge(_track, edge, _draft[edge])):
 				var before: Dictionary = board._edit_view()
+				var points_before: Array = _track.midpoints.duplicate()
 				if resized:
 					board.shot.tracks[board.selected] = _draft
+					sync_keys(_draft, points_before)
 				else:
 					_track.midpoints = _draft.midpoints
+					sync_keys(_track, points_before)
 				cancel()
 				if resized:
 					board._rebuild()
@@ -470,7 +482,9 @@ static func resize_points(draft: Dictionary, end: float, fps: float) -> float:
 		if previous >= old_span:
 			return float(draft.end)
 		end = minf(float(draft.end), (first + previous + 2) / fps)
+	var points_before: Array = draft.midpoints
 	draft.midpoints = offsets
+	sync_keys(draft, points_before)
 	return end
 
 
@@ -487,6 +501,7 @@ static func evenly(board: Control, track: Dictionary) -> void:
 	if count <= 1 or frames < count:
 		return
 	var before: Dictionary = board._edit_view()
+	var points_before := offsets.duplicate()
 	var changed := false
 	for i in slots.size():
 		var frame := roundi(float(frames) * (i + 1) / count)
@@ -495,4 +510,122 @@ static func evenly(board: Control, track: Dictionary) -> void:
 			offsets[slots[i]] = at
 			changed = true
 	if changed:
+		sync_keys(track, points_before)
 		board._changed("中間点を均等配置", before)
+
+
+# AviUtl2 では中間点ごとに、動く項目すべての値を持つ。ここでは値を項目のキー（keys[項目]）に置くので、
+# 中間点が変わったら、動く項目のキーを中間点の時刻にそろえる。before は変える前の中間点。
+#   数が同じ … 移動とみなし、各中間点にあったキーを新しい時刻へ移す。
+#   数が違う … 消えた中間点のキーを外す。
+# どちらの後も、キーの無い中間点にはその時刻の今の値でキーを足す（見た目は変わらない）。
+# 中間点ではない所のキーと、最初と最後のキーには触れない。
+# キーの並びは作り直して入れ替える。浅い写し（ドラッグの予告など）を変えても元の帯のキーは変わらない。
+static func sync_keys(track: Dictionary, before: Array) -> void:
+	var after: Array = track.get("midpoints", [])
+	var lanes: Dictionary = track.get("keys", {})
+	var changed := {}
+	for prop: String in lanes:
+		var keys: Array = lanes[prop]
+		if not moving_lane(prop, keys):
+			continue
+		var copy := keys.duplicate(true)
+		var touched := false
+		if before.size() == after.size():
+			var found: Array[int] = []
+			for offset: Variant in before:
+				found.append(_inner_key(copy, float(offset)))
+			for i in found.size():
+				if found[i] >= 0 and absf(float(copy[found[i]][0]) - float(after[i])) > EPS:
+					copy[found[i]][0] = float(after[i])
+					touched = true
+			if touched:
+				copy.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+		else:
+			for offset: Variant in before:
+				if _has_offset(after, float(offset)):
+					continue
+				var index := _inner_key(copy, float(offset))
+				if index >= 0:
+					copy.remove_at(index)
+					touched = true
+		if touched:
+			changed[prop] = copy
+	if not changed.is_empty():
+		var replaced := lanes.duplicate()
+		replaced.merge(changed, true)
+		track.keys = replaced
+	fill_keys(track)
+
+
+# キーの無い中間点に、その時刻の今の値でキーを足す。prop を渡すとその項目だけ。
+# 回転の組などは他の項目も読むので、先に全部の値を読んでから足す。
+static func fill_keys(track: Dictionary, only := "") -> void:
+	var offsets: Variant = track.get("midpoints", [])
+	var lanes: Variant = track.get("keys", {})
+	if not offsets is Array or offsets.is_empty() or not lanes is Dictionary:
+		return
+	var additions := {}
+	for prop: String in lanes:
+		var keys: Variant = lanes[prop]
+		if (not only.is_empty() and prop != only) or not keys is Array or not moving_lane(prop, keys):
+			continue
+		for offset: Variant in offsets:
+			var at := float(offset)
+			# 最初のキーより前、最後のキーより後（分割した帯の外など）には足さない。
+			if at <= float(keys[0][0]) + KEY_GAP or at >= float(keys.back()[0]) - KEY_GAP or _key_near(keys, at) >= 0:
+				continue
+			var value: Variant = Motion.sample(keys, at, track.get("split_group", track.get("id", "")), lanes, prop, track)
+			if value is Color:
+				value = "#" + value.to_html()
+			additions.get_or_add(prop, []).append([at, value])
+	if additions.is_empty():
+		return
+	var replaced: Dictionary = lanes.duplicate()
+	for prop: String in additions:
+		var copy: Array = lanes[prop].duplicate(true)
+		for item: Array in additions[prop]:
+			var at: float = item[0]
+			var place := 1
+			while place < copy.size() and float(copy[place][0]) < at:
+				place += 1
+			# 入った区間の移動方法と設定を引き継ぐ。
+			var section: Array = copy[place - 1]
+			var key: Array = [at, item[1]]
+			if section.size() > 2:
+				key.append(section[2])
+			if section.size() > 3:
+				key.append(section[3].duplicate(true) if section[3] is Dictionary or section[3] is Array else section[3])
+			copy.insert(place, key)
+		replaced[prop] = copy
+	track.keys = replaced
+
+
+# 中間点で区切って動く項目か（2つ以上のキーを持ち、切り替わるだけの値ではない）。
+static func moving_lane(prop: String, keys: Variant) -> bool:
+	return keys is Array and keys.size() >= 2 and keys[0] is Array and keys[0].size() >= 2 \
+		and not Cuts.is_discrete_channel(prop, keys[0][1])
+
+
+# 最初と最後を除いた、at にあるキーの番号。無ければ -1。
+static func _inner_key(keys: Array, at: float) -> int:
+	var index := _key_near(keys, at)
+	return index if index > 0 and index < keys.size() - 1 else -1
+
+
+static func _key_near(keys: Array, at: float) -> int:
+	var nearest := -1
+	var gap := KEY_GAP
+	for i in keys.size():
+		var distance := absf(float(keys[i][0]) - at)
+		if distance < gap:
+			nearest = i
+			gap = distance
+	return nearest
+
+
+static func _has_offset(offsets: Array, at: float) -> bool:
+	for offset: Variant in offsets:
+		if absf(float(offset) - at) < KEY_GAP:
+			return true
+	return false
