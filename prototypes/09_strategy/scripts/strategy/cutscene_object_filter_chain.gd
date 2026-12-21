@@ -26,6 +26,7 @@ const STROKE := preload("res://shaders/cutscene_object_filter_stroke.gdshader")
 const WARP := preload("res://shaders/cutscene_object_filter_warp.gdshader")
 const MASK := preload("res://shaders/cutscene_object_filter_mask.gdshader")
 const NOISE := preload("res://shaders/cutscene_object_filter_noise.gdshader")
+const PARTIAL := preload("res://shaders/cutscene_object_filter_partial.gdshader")
 const Figure := preload("cutscene_figure.gd")
 const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
 const Moves := preload("cutscene_object_motion_effects.gd")
@@ -50,6 +51,10 @@ const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)",
 	"図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # オフスクリーン描画：ここまでの物を画面の大きさの絵に描いたことにし、後の効果は画面の画素で掛ける。
 const OFFSCREEN := "オフスクリーン描画"
+# 部分フィルタ・周辺ボケ光量の最後の段（メニューには出ない内部の名前。子画面の効果の並びにだけ入れるので SUPPORTED には入れない）。
+# 前の段までの効果を、図形の所だけ元の絵に混ぜる。
+# 項目の partial に {mask（図形の名前）, center（物の画素）, angle（度）, size, ratio（-1〜1）, blur, invert, over, level} を持つ。
+const PARTIAL_TITLE := "部分フィルタ(範囲)"
 # 舞台（画面）の大きさ。オフスクリーン描画の後の物の範囲。
 const SCREEN := Vector2(1920, 1080)
 # AviUtl2 のカメラの距離（画面の奥行きの基準、舞台の画素）。
@@ -381,11 +386,19 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 		_passes.append({"index": -1, "role": "outline", "material": stroke.material})
 		current = stroke.viewport.get_texture()
 	var deferred: Array[Texture2D] = []
+	# 部分フィルタの段が混ぜる、効果を掛ける前の絵。
+	var original := current
 	for i in items.size():
 		var item: Dictionary = items[i]
 		var title := String(item.filter_name)
 		if title == OFFSCREEN:
 			# 段は作らない。後の段の物の画素を画面の画素に変える目印。
+			continue
+		if title == PARTIAL_TITLE:
+			var mixed: Dictionary = _nest(PARTIAL, current)
+			mixed.material.set_shader_parameter("original", original)
+			_passes.append({"index": i, "role": "partial", "material": mixed.material})
+			current = mixed.viewport.get_texture()
 			continue
 		if SIMPLE.has(title):
 			var simple: Dictionary = _nest(SIMPLE[title], current)
@@ -478,6 +491,9 @@ func _apply(items: Array, object_basis: Transform2D, outline: Dictionary) -> Arr
 					parameters = _simple(item, basis)
 				"shape":
 					parameters = _shape(item, basis)
+				"partial":
+					parameters = _space(basis)
+					parameters.merge(partial_values(item))
 				_:
 					parameters = _spread(pass_info.role, item, basis)
 			if pass_info.has("pieces"):
@@ -1621,6 +1637,25 @@ static func _mask(item: Dictionary, rect: Rect2) -> Dictionary:
 		"level": 1.0, "figure_clamp": false,
 		"center": rect.get_center() + Vector2(number(item, "filter_10_01"), number(item, "filter_10_02")),
 		"angle": deg_to_rad(number(item, "filter_10_04")), "figure_size": place[0], "blur": place[1]}
+
+
+# 部分フィルタの段の値（図形の絵・置き方・混ぜ方）。図形の大きさが無ければ、どこも混ぜない（反転なら全部）。
+static func partial_values(item: Dictionary) -> Dictionary:
+	var part: Dictionary = item.get("partial", {}) if item.get("partial") is Dictionary else {}
+	var shape := String(part.get("mask", "円"))
+	var result := {"invert": bool(part.get("invert", false)), "over": bool(part.get("over", false)),
+		"level": clampf(float(part.get("level", 1.0)), 0.0, 1.0), "whole": shape == "背景"}
+	var place := _figure_place(float(part.get("size", 100.0)), clampf(float(part.get("ratio", 0.0)), -1.0, 1.0),
+		float(part.get("blur", 0.0)), false, Rect2())
+	if result.whole:
+		return result
+	if place.is_empty():
+		result.merge({"figure_size": Vector2.ZERO, "blur": Vector2.ZERO})
+		return result
+	result.merge({"figure": _figure_texture(shape, place[0]), "figure_clamp": false,
+		"center": part.get("center", Vector2.ZERO) as Vector2, "angle": deg_to_rad(float(part.get("angle", 0.0))),
+		"figure_size": place[0], "blur": place[1]})
+	return result
 
 
 # マスクとディスプレイスメントマップの図形の大きさとぼかし（物の画素）。図形が無ければ空。

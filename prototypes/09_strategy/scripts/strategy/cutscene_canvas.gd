@@ -484,7 +484,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				child_clock.scene = fragment.scene_branch
 				child_clock.scene_path = clock.get("scene_path", []) + [fragment.scene_segment]
 		# 作者下見の消音はトップの配置だけを選び、画像・子の時計はそのまま。
-		var child_sound: bool = sound_branch and (not preview or fragment.get("filter_object", false)
+		# 直前オブジェクトの子画面（silent）は、元の物の音を重ねて鳴らさない。
+		var child_sound: bool = sound_branch and not fragment.get("silent", false) and (not preview or fragment.get("filter_object", false)
 			or not _preview_muted.has(fragment.id))
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
 			false, allow_trails, child_clock, child_audio_clock, child_sound)
