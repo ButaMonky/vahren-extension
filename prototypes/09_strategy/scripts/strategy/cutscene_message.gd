@@ -4,6 +4,7 @@ extends RefCounted
 
 const Units := preload("cutscene_time_units.gd")
 const ColorNames := preload("cutscene_color_names.gd")
+const Markup := preload("cutscene_text_markup.gd")
 const WAIT_TAG := "<w"
 # 色の印：<#RRGGBB> は文字の色、<#RRGGBB,RRGGBB> は文字と縁取りの色、<#名前> は色の名前の表の色、<#> で元の色に戻す。
 const COLOR_TAG := "<#"
@@ -26,27 +27,59 @@ static var _plan_revision := -1
 
 
 # テキストの物の本文：<w秒> は間、<p> はクリック待ち、<< は「<」そのもの、<#…> は色の印。
+# AviUtl2 の制御文字（<s> <@> <$> <r> <c> <p座標> <gw> <gh> <tw> <th> <tr> <&> ルビ </>・<!> コメント <//…//>）も読む。
+# 見た目を変える印は文字から外して marks に入れ、描く側（cutscene_text_markup.gd）が使う。
 # 速度と待機の文字数は画面で一つに見える文字の数。描画側と同じ境界で数える。印は文字に数えない。
 # colors は色の区間 [{at: 印を除いた本文での位置, color: 色か null（元の色）, edge: 縁取りの色か null}]。
-static func reveal_text(source: String, speed: float, elapsed := INF) -> Dictionary:
+# authored は作者が決めた表示速度。<r速度> の速さに、遊ぶ人の文字の速さの倍率（speed / authored）を掛ける。
+# clears は <c> で文字を消す所 [{chars: そこまでの文字数, at: 本文での位置, time: 消す時刻}]。
+static func reveal_text(source: String, speed: float, elapsed := INF, authored := 0.0) -> Dictionary:
 	var text_plan := _text_plan(source)
+	var factor := speed / authored if authored > 0.0 and speed > 0.0 else 1.0
 	var total := 0.0
 	var visible := 0
 	var chars := 0
 	var stops: Array[Dictionary] = []
+	var clears: Array[Dictionary] = []
 	for segment: Dictionary in text_plan.segments:
 		var count: int = segment.count
 		chars += count
-		if speed > 0.0:
-			visible += clampi(floori((elapsed - total) * speed + 0.000001), 0, count) if is_finite(elapsed) else count
-			total += count / speed
-		else:
+		var rate: Variant = segment.get("rate")
+		var pace := speed if rate == null else float(rate) * factor
+		if pace > 0.0:
+			visible += clampi(floori((elapsed - total) * pace + 0.000001), 0, count) if is_finite(elapsed) else count
+			total += count / pace
+		elif rate == null or not is_finite(elapsed) or elapsed + 0.000001 >= total:
 			visible += count
-		total += float(segment.delay)
+		var each := float(segment.get("per_char", -1.0))
+		total += float(segment.delay) if each < 0.0 else each * chars
+		if segment.get("clear", false):
+			clears.append({"chars": chars, "at": int(segment.end), "time": total})
 		if segment.stop:
 			stops.append({"index": stops.size(), "time": total, "chars": chars})
 	return {"text": text_plan.text, "duration": total, "visible": visible, "stops": stops, "count": chars,
-		"colors": text_plan.colors}
+		"colors": text_plan.colors, "marks": text_plan.marks, "clears": clears}
+
+
+# 文字ごとの出る時刻（秒、改行も数えた文字の番号の順）。reveal_text と同じ数え方。
+static func char_times(source: String, speed: float, authored := 0.0) -> PackedFloat32Array:
+	var text_plan := _text_plan(source)
+	var factor := speed / authored if authored > 0.0 and speed > 0.0 else 1.0
+	var times := PackedFloat32Array()
+	var total := 0.0
+	var chars := 0
+	for segment: Dictionary in text_plan.segments:
+		var count: int = segment.count
+		var rate: Variant = segment.get("rate")
+		var pace := speed if rate == null else float(rate) * factor
+		for k in count:
+			times.append(total + (k / pace if pace > 0.0 else 0.0))
+		if pace > 0.0:
+			total += count / pace
+		chars += count
+		var each := float(segment.get("per_char", -1.0))
+		total += float(segment.delay) if each < 0.0 else each * chars
+	return times
 
 
 # 同じ本文を毎フレーム分解しない。タグを取り除いた本文全体から文字境界を取る。
@@ -57,21 +90,21 @@ static func _text_plan(source: String) -> Dictionary:
 	if _text_plans.has(source):
 		return _text_plans[source]
 	var segments: Array[Dictionary] = []
-	var parts := PackedStringArray()
-	var words := ""
+	# 読みかけの文字（words）・ここまでに区切った文字数（written）・区切った文字（parts）・<r> の速度（rate、null は作者の速度）。
+	var st := {"words": "", "written": 0, "parts": [], "segments": segments, "rate": null}
 	var index := 0
-	var written := 0
 	var colors: Array[Dictionary] = []
+	var marks: Array[Dictionary] = []
 	var paint := {"color": null, "edge": null}
 	while index < source.length():
 		if source.substr(index, 2) == ESCAPED_TAG:
-			words += "<"
+			st.words += "<"
 			index += 2
 		elif source.substr(index, 2) == COLOR_TAG and not color_tag(source, index).is_empty():
 			var tag := color_tag(source, index)
 			paint = {"color": tag.color, "edge": tag.edge if tag.has("edge") else paint.edge} if not tag.reset \
 				else {"color": null, "edge": null}
-			var at := written + words.length()
+			var at := int(st.written) + String(st.words).length()
 			if not colors.is_empty() and int(colors[-1].at) == at:
 				colors.pop_back()
 			var previous: Dictionary = colors[-1] if not colors.is_empty() else {"color": null, "edge": null}
@@ -79,30 +112,51 @@ static func _text_plan(source: String) -> Dictionary:
 				colors.append({"at": at, "color": paint.color, "edge": paint.edge})
 			index += int(tag.length)
 		elif source.substr(index, 3) == PAUSE_TAG:
-			written += words.length()
-			parts.append(words)
-			segments.append({"length": words.length(), "delay": 0.0, "stop": true})
-			words = ""
+			_cut(st, 0.0, true)
 			index += 3
-		elif source.substr(index, 2) == WAIT_TAG:
+		elif source.substr(index, 2) == WAIT_TAG and is_finite(_wait_value(source, index)):
 			var close := source.find(">", index + 2)
-			var delay := source.substr(index + 2, close - index - 2) if close >= 0 else ""
-			var seconds := wait_seconds(delay) if close >= 0 else NAN
-			if is_finite(seconds) and seconds >= 0.0:
-				written += words.length()
-				parts.append(words)
-				segments.append({"length": words.length(), "delay": seconds, "stop": false})
-				words = ""
-				index = close + 1
+			var inside := source.substr(index + 2, close - index - 2)
+			if inside.begins_with("*"):
+				_cut(st, 0.0, false, {"per_char": inside.substr(1).to_float()})
 			else:
-				words += source[index]
-				index += 1
+				_cut(st, wait_seconds(inside), false)
+			index = close + 1
+		elif not Markup.tag(source, index).is_empty():
+			var tag := Markup.tag(source, index)
+			var at := int(st.written) + String(st.words).length()
+			match String(tag.name):
+				"comment":
+					pass
+				"r":
+					_cut(st, 0.0, false)
+					st.rate = tag.value
+				"c":
+					var wait: Variant = tag.value
+					if wait is String:
+						_cut(st, 0.0, false, {"per_char": String(wait).to_float(), "clear": true})
+					else:
+						_cut(st, float(wait) if wait != null else 0.0, false, {"clear": true})
+					# 消す印の直後の改行は読まない（説明書どおり）。
+					if source.substr(index + int(tag.length), 1) == "\n":
+						index += 1
+				"ruby":
+					# <!…> の後から </> までが、前の文字のまとまりのふりがな（本文には入れない）。
+					var finish := source.find("</>", index + int(tag.length))
+					var reading := source.substr(index + int(tag.length), (finish if finish >= 0 else source.length()) - index - int(tag.length))
+					var mark: Dictionary = tag.value.duplicate()
+					mark.merge({"at": at, "name": "ruby", "text": Markup.plain(reading)}, true)
+					marks.append(mark)
+					index = finish if finish >= 0 else source.length()
+					continue
+				_:
+					marks.append({"at": at, "name": tag.name, "value": tag.value})
+			index += int(tag.length)
 		else:
-			words += source[index]
+			st.words += source[index]
 			index += 1
-	parts.append(words)
-	segments.append({"length": words.length(), "delay": 0.0, "stop": false})
-	var text := "".join(parts)
+	_cut(st, 0.0, false)
+	var text := "".join(PackedStringArray(st.parts))
 	var boundaries := TextServerManager.get_primary_interface().string_get_character_breaks(text, "ja")
 	var offset := 0
 	var complete := 0
@@ -115,11 +169,35 @@ static func _text_plan(source: String) -> Dictionary:
 			while complete < boundaries.size() and boundaries[complete] <= offset:
 				complete += 1
 		segment.count = complete - previous
-	var plan := {"text": text, "segments": segments, "colors": colors}
+	var plan := {"text": text, "segments": segments, "colors": colors, "marks": marks}
 	if _text_plans.size() >= TEXT_PLAN_CACHE_LIMIT:
 		_text_plans.erase(_text_plans.keys()[0])
 	_text_plans[source] = plan
 	return plan
+
+
+# 読みかけの文字を一区切りにする。delay は区切りの後の待ち秒、stop はクリック待ち、extra は区切りに足す値。
+static func _cut(st: Dictionary, delay: float, stop: bool, extra := {}) -> void:
+	var words := String(st.words)
+	st.written = int(st.written) + words.length()
+	(st.parts as Array).append(words)
+	var segment := {"length": words.length(), "delay": delay, "stop": stop, "rate": st.rate, "end": st.written}
+	segment.merge(extra, true)
+	(st.segments as Array).append(segment)
+	st.words = ""
+
+
+# index の <w…> の待ち秒（* 付きは文字数を掛ける数）。印でなければ NAN。
+static func _wait_value(source: String, index: int) -> float:
+	var close := source.find(">", index + 2)
+	if close < 0:
+		return NAN
+	var inside := source.substr(index + 2, close - index - 2)
+	if inside.begins_with("*"):
+		var each := inside.substr(1)
+		return each.to_float() if each.is_valid_float() and each.to_float() >= 0.0 else NAN
+	var seconds := wait_seconds(inside)
+	return seconds if is_finite(seconds) and seconds >= 0.0 else NAN
 
 
 # index の位置から始まる色の印を読む。印でなければ（<#zz> や表に無い名前など）空を返し、文字のまま見せる。
@@ -214,7 +292,7 @@ static func text_stops(track: Dictionary, text_speed := 1.0) -> Array:
 	var onset := float(track.start)
 	var end := float(track.end)
 	var result: Array = []
-	for stop: Dictionary in reveal_text(body, rate).stops:
+	for stop: Dictionary in reveal_text(body, rate, INF, authored).stops:
 		var time := onset + float(stop.time)
 		result.append({"index": stop.index, "chars": stop.chars,
 			"time": minf(time, end - minf(0.000001, (end - onset) * 0.5))})
