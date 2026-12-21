@@ -139,6 +139,14 @@ var _frame_buffer_id := ""
 var _frame_buffer_shift := Vector2.ZERO
 var _frame_buffer_draw_pose := {}
 var _inside_composition := false
+# 子画面がシーン（演出の参照）を描くとき true。シーンの背景色を塗り、枠の外を切り取る。
+# フィルタオブジェクトや画像合成のまとめた絵では、親と同じ舞台を描くので塗らない。
+var scene_frame := false
+var _scene_settings_seen: Array = []
+# 作品の面（シーンの枠）の位置や大きさが変わったとき。編集画面の切り抜きが合わせ直す。
+signal output_changed
+# 一番上に置き、シーンの枠の外を下地の色で隠す（全画面・下見のとき）。
+var _scene_mask: Control
 var _draw_depth := {}
 # 物の出力（_portrait_outputs）のうち、立ち絵・画像・図形・動画以外の種類（背景・テキスト・窓・選択肢・単色・粒子）。
 # どの種類も同じ出力（描き手・描画面・フィルタ効果の並び・合成・重なり順）を通り、違うのは元の絵を描く一歩（_draw_object）だけ。
@@ -215,6 +223,13 @@ func _ready() -> void:
 		_choice_painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_choice_painter.draw.connect(_draw_editor_choices)
 		add_child(_choice_painter)
+	_scene_mask = Control.new()
+	_scene_mask.name = "SceneMask"
+	_scene_mask.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scene_mask.z_index = RenderingServer.CANVAS_ITEM_Z_MAX
+	_scene_mask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scene_mask.draw.connect(_draw_scene_mask)
+	add_child(_scene_mask)
 	resized.connect(_on_resize)
 	get_viewport().size_changed.connect(_sync_screen_effects)
 	set_notify_transform(true)
@@ -370,6 +385,7 @@ func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> 
 
 func seek(time: float, playing := false, clock := {}) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
+	_follow_scene_settings()
 	_last_playing = playing
 	_last_clock = clock
 	# 同じ時刻への手動 seek では _pixel_resamples を戻さない（仕様）：読み戻しの採時し直しは同じ時刻で 3 回までで、手で何度 seek しても増えない。
@@ -486,12 +502,26 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		# 作者下見の消音はトップの配置だけを選び、画像・子の時計はそのまま。
 		var child_sound: bool = sound_branch and (not preview or fragment.get("filter_object", false)
 			or not _preview_muted.has(fragment.id))
+		var first_sound := sounds.size()
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
 			false, allow_trails, child_clock, child_audio_clock, child_sound)
+		if fragment.has("layer_audio"):
+			_apply_layer_audio(sounds, first_sound, fragment.layer_audio)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
 	return {"pose": pose, "children": children, "time": at, "count": count, "clip_runs": clip_runs}
+
+
+# シーンの物が置かれた段のレイヤー設定（音量は掛け算、左右は足して -100〜100）を、子の音に重ねる。
+func _apply_layer_audio(sounds: Array, first: int, layer: Dictionary) -> void:
+	for index in range(first, sounds.size()):
+		var sound: Dictionary = sounds[index].duplicate()
+		var pose: Dictionary = sound.get("pose", {}).duplicate()
+		pose.volume = float(pose.get("volume", 1.0)) * float(layer.volume)
+		pose.pan = clampf(float(pose.get("pan", 0.0)) + float(layer.pan), -100.0, 100.0)
+		sound.pose = pose
+		sounds[index] = sound
 
 
 # 戦略の履歴は、実際に表示する子を描画の並びと同じ順でたどる。
@@ -2191,12 +2221,15 @@ func _set_output_layout(output: TextureRect) -> void:
 
 
 # 子を描いた面とUVは保ち、親に重ねる絵だけを舞台内で移動・拡大・回転する。
+# シーンの解像度が舞台と違う子は、そのシーンの枠だけを切り出して重ねる（meta の crop、舞台の座標）。
 func _set_composition_layout(output: TextureRect, placement: Transform2D) -> bool:
 	var stage_scale := _stage_view().x.x
-	var top_left := placement.origin * stage_scale
-	var size := FRAME * stage_scale
+	var crop: Rect2 = output.get_meta(&"crop", Rect2(Vector2.ZERO, FRAME))
+	var top_left := (placement * crop.position) * stage_scale
+	var size := crop.size * stage_scale
 	var factor := placement.get_scale()
 	var angle := placement.get_rotation()
+	_crop_composition_texture(output, crop)
 	if output.position == top_left and output.size == size and output.scale == factor and output.rotation == angle:
 		return false
 	output.position = top_left
@@ -2204,6 +2237,24 @@ func _set_composition_layout(output: TextureRect, placement: Transform2D) -> boo
 	output.scale = factor
 	output.rotation = angle
 	return true
+
+
+# 枠で切り出す子は、面の絵の一部を使う。舞台全体を使う子は面の絵をそのまま使う。
+func _crop_composition_texture(output: TextureRect, crop: Rect2) -> void:
+	var whole := crop == Rect2(Vector2.ZERO, FRAME)
+	var atlas := output.texture as AtlasTexture
+	if whole:
+		if atlas != null:
+			output.texture = atlas.atlas
+		return
+	if atlas == null:
+		atlas = AtlasTexture.new()
+		atlas.atlas = output.texture
+		output.texture = atlas
+	var pixels := Vector2(atlas.atlas.get_size()) / FRAME
+	var region := Rect2(crop.position * pixels, crop.size * pixels)
+	if atlas.region != region:
+		atlas.region = region
 
 
 # 同じ描画更新で交代する兄弟にだけ、同じ解像度の面と表示先を渡す。予備は次の更新へ持ち越さない。
@@ -2246,16 +2297,21 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		var stroke: Dictionary = item.get("outline", {})
 		dirty = _apply_output(output, item.mask, item.opacity, item.blend, not stroke.is_empty()) or dirty
 		output.set_meta(&"placement", item.placement)
+		var real_scene := not item.has("filter_object") and not item.has("image_composite")
+		output.set_meta(&"crop", Cuts.scene_rect(item.shot).intersection(Rect2(Vector2.ZERO, FRAME)) if real_scene \
+			else Rect2(Vector2.ZERO, FRAME))
 		dirty = _set_composition_layout(output, item.placement) or dirty
 		var resized_now := surface.size != resolution
 		if resized_now:
 			_resize_surface(surface, resolution)
+			_crop_composition_texture(output, output.get_meta(&"crop"))
 		var canvas = surface.get_child(0)
 		_sync_child_particle_map(canvas, output, surface)
 		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
 		var source_changed := not is_same(canvas.shot, item.shot)
 		var hide_changed: bool = canvas.dialogue_hidden != dialogue_hidden
 		canvas.dialogue_hidden = dialogue_hidden
+		canvas.scene_frame = real_scene
 		canvas.shot = item.shot
 		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now or hide_changed):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -2436,11 +2492,65 @@ func _refresh_frame() -> void:
 
 
 # 演出座標を余白のある下見と全画面の両方に当てはめる。
+# 全画面と下見では、シーンの設定の解像度の枠（中心は舞台の中心）を画面いっぱいに合わせる。
 func _stage_view() -> Transform2D:
-	var fitted := minf(size.x / FRAME.x, size.y / FRAME.y)
+	var area := _view_area()
+	var fitted := minf(size.x / area.size.x, size.y / area.size.y)
 	if editor_percent > 0:
 		fitted = editor_percent / 100.0 / get_viewport().get_stretch_transform().x.length()
-	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - FRAME * fitted) * 0.5)
+	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - area.size * fitted) * 0.5 - area.position * fitted)
+
+
+# 画面に合わせる範囲（舞台の座標）。子画面と戦場の上では、今までどおり舞台全体。
+func _view_area() -> Rect2:
+	if not _fits_scene():
+		return Rect2(Vector2.ZERO, FRAME)
+	return Cuts.scene_rect(shot)
+
+
+func _fits_scene() -> bool:
+	return not _inside_composition and not _particle_map_projector.is_valid()
+
+
+# シーンの解像度・背景色が変わったら、描画面の並びと編集画面の切り抜きを合わせ直す。
+func _follow_scene_settings() -> void:
+	var settings := [Cuts.scene_rect(shot), Cuts.scene_background(shot)]
+	if settings == _scene_settings_seen:
+		return
+	var resized_frame: bool = _scene_settings_seen.is_empty() or settings[0] != _scene_settings_seen[0]
+	_scene_settings_seen = settings
+	queue_redraw()
+	if resized_frame and is_inside_tree():
+		_on_resize()
+		output_changed.emit()
+
+
+# 画面上の作品の面（全画面・下見ではシーンの枠、子画面では舞台全体）。編集画面の切り抜きと操作枠に使う。
+func output_rect() -> Rect2:
+	var view := _stage_view()
+	var area := _view_area()
+	return Rect2(view * area.position, area.size * view.x.x)
+
+
+# 画面上のシーンの枠。
+func _scene_screen_rect(view: Transform2D) -> Rect2:
+	var area := Cuts.scene_rect(shot)
+	return Rect2(view * area.position, area.size * view.x.x)
+
+
+# シーンの枠の外を、下地の色で覆う（枠の外の物は AviUtl2 と同じく見せない）。
+func _draw_scene_mask() -> void:
+	if not _fits_scene() or not draws_opaque_backdrop() or Cuts.scene_size(shot) == FRAME:
+		return
+	var outside := Color("404040") if editor_backdrop else Color("#10171f")
+	var inner := _scene_screen_rect(_stage_view())
+	var whole := Rect2(Vector2.ZERO, size)
+	var right := inner.end.x
+	var bottom := inner.end.y
+	_scene_mask.draw_rect(Rect2(0, 0, whole.size.x, maxf(0.0, inner.position.y)), outside)
+	_scene_mask.draw_rect(Rect2(0, bottom, whole.size.x, maxf(0.0, whole.size.y - bottom)), outside)
+	_scene_mask.draw_rect(Rect2(0, inner.position.y, maxf(0.0, inner.position.x), inner.size.y), outside)
+	_scene_mask.draw_rect(Rect2(right, inner.position.y, maxf(0.0, whole.size.x - right), inner.size.y), outside)
 
 
 # 先の効果を含む画面を次の効果が読むよう、トラック順にコピーと描画を交互に置く。
@@ -2771,9 +2881,16 @@ func _draw() -> void:
 		if editor_backdrop:
 			var stage := _stage_view()
 			draw_rect(Rect2(Vector2.ZERO, size), Color("404040"))
-			draw_rect(Rect2(stage.origin, FRAME * stage.x.x), Color.BLACK)
+			draw_rect(_scene_screen_rect(stage) if _fits_scene() else Rect2(stage.origin, FRAME * stage.x.x), Color.BLACK)
 		else:
 			draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
+	# シーンの設定の背景色を、シーンの枠の中に一番下として塗る（透明なら塗らない）。
+	if draws_opaque_backdrop() or scene_frame:
+		var fill := Cuts.scene_background(shot)
+		if fill.a > 0.0:
+			draw_rect(_scene_screen_rect(_stage_view()), fill)
+	if _scene_mask != null:
+		_scene_mask.queue_redraw()
 	var drawn := _pose if _frame_buffer_draw_pose.is_empty() else _frame_buffer_draw_pose
 	if drawn.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
 		return

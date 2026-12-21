@@ -190,6 +190,9 @@ static func duplicate_layer(shot: Dictionary, layer: int) -> Dictionary:
 		model.layer_locks[str(layer + 1)] = true
 	if model.get("layer_names", {}).has(str(layer)):
 		model.layer_names[str(layer + 1)] = model.layer_names[str(layer)]
+	# レイヤー設定（座標・音量・左右）も複製した段に写す。
+	if model.get("layer_settings", {}).has(str(layer)):
+		model.layer_settings[str(layer + 1)] = model.layer_settings[str(layer)].duplicate()
 	preload("cutscene_band_groups.gd").remap(model, copies)
 	var names := _new_ids(model, copies)
 	var copied_ids := {}

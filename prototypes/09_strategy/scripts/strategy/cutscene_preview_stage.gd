@@ -20,6 +20,7 @@ func mount(canvas: Control) -> void:
 	_clip.add_child(_placement_guide)
 	_placement_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	resized.connect(sync_clip)
+	canvas.output_changed.connect(sync_clip)
 
 
 # 映像と操作枠の座標系は共通のまま、映像の描画範囲だけを作品面に制限する。
@@ -27,8 +28,8 @@ func sync_clip() -> void:
 	if not is_inside_tree() or not size.x or not size.y:
 		return
 	_canvas.size = size
-	var view: Transform2D = _canvas._stage_view()
-	var output := Rect2(view.origin, _canvas.FRAME * view.x.x)
+	# 作品面はシーンの設定の解像度の枠。
+	var output: Rect2 = _canvas.output_rect()
 	var area := output.intersection(Rect2(Vector2.ZERO, size))
 	_clip.position = area.position
 	_clip.size = area.size

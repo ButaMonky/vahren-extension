@@ -7,6 +7,11 @@ const LAYER_MIN := 1
 const LAYER_HARD_MAX := 349524  # floor((2^24 - 33) / 48)
 const SPARE_ROWS := 3  # タイムラインで、使っている段の下に空けて見せる段の数
 const MIN_ROWS := SPARE_ROWS  # 表示面を埋める空き行はパネル側で補う。
+# レイヤー設定（AviUtl2 のレイヤー設定ウィンドウ）。段のメディアオブジェクト全部に掛ける座標・音量・左右。
+# 作品には既定と違う段だけを shot.layer_settings に {"段番号": {"x","y","volume","pan"}} で持つ。
+const SETTING_DEFAULTS := {"x": 0.0, "y": 0.0, "volume": 100.0, "pan": 0.0}
+const SETTING_LIMITS := {"x": Vector2(-100000.0, 100000.0), "y": Vector2(-100000.0, 100000.0),
+	"volume": Vector2(0.0, 500.0), "pan": Vector2(-100.0, 100.0)}
 
 
 static func layer_of(track: Dictionary) -> int:
@@ -115,14 +120,48 @@ static func reserved(shot: Dictionary, layer: int) -> bool:
 
 static func last_named(shot: Dictionary) -> int:
 	var last := 0
-	for key: String in shot.get("layer_names", {}).keys() + shot.get("layer_locks", {}).keys():
+	for key: String in shot.get("layer_names", {}).keys() + shot.get("layer_locks", {}).keys() + shot.get("layer_settings", {}).keys():
 		last = maxi(last, int(key))
 	return last
 
 
+# 段のレイヤー設定。無い項目は既定値で読む。
+static func settings(shot: Dictionary, layer: int) -> Dictionary:
+	var result := SETTING_DEFAULTS.duplicate()
+	var stored: Variant = shot.get("layer_settings", {}).get(str(layer))
+	if stored is Dictionary:
+		for key: String in SETTING_DEFAULTS:
+			var value: Variant = stored.get(key)
+			if value is float or value is int:
+				result[key] = float(value)
+	return result
+
+
+# 1項目を書き換える。全部が既定に戻った段は作品から消す。
+static func set_setting(shot: Dictionary, layer: int, key: String, value: float) -> void:
+	var limits: Vector2 = SETTING_LIMITS[key]
+	var current := settings(shot, layer)
+	current[key] = clampf(value, limits.x, limits.y)
+	var stored: Dictionary = shot.get_or_add("layer_settings", {})
+	if current == SETTING_DEFAULTS:
+		stored.erase(str(layer))
+	else:
+		stored[str(layer)] = current
+	if stored.is_empty():
+		shot.erase("layer_settings")
+
+
+# 段の座標のずれ（px）。カメラ制御の対象には掛けない（AviUtl2 の説明書どおり）。
+static func offset(shot: Dictionary, layer: int) -> Vector2:
+	if not shot.has("layer_settings"):
+		return Vector2.ZERO
+	var current := settings(shot, layer)
+	return Vector2(current.x, current.y)
+
+
 # 並べ替え、挿入、削除を帯と同じ番号変換で処理する。0 は削除。
 static func remap_names(shot: Dictionary, target: Callable) -> void:
-	for field in ["layer_names", "layer_locks"]:
+	for field in ["layer_names", "layer_locks", "layer_settings"]:
 		if not shot.has(field):
 			continue
 		var result := {}
@@ -196,6 +235,17 @@ static func problem(shot: Dictionary) -> String:
 	for key: Variant in names:
 		if not key is String or not key.is_valid_int() or not valid_value(int(key)) or str(int(key)) != key or not names[key] is String:
 			return "レイヤー名の段番号と名前を確認してください。"
+	var settings_of: Variant = shot.get("layer_settings", {})
+	if not settings_of is Dictionary:
+		return "レイヤー設定は段番号ごとに指定してください。"
+	for key: Variant in settings_of:
+		if not key is String or not key.is_valid_int() or not valid_value(int(key)) or str(int(key)) != key or not settings_of[key] is Dictionary:
+			return "レイヤー設定の段番号を確認してください。"
+		for field: Variant in settings_of[key]:
+			var value: Variant = settings_of[key][field]
+			if not SETTING_LIMITS.has(field) or not (value is float or value is int) or not is_finite(float(value)) \
+					or float(value) < SETTING_LIMITS[field].x or float(value) > SETTING_LIMITS[field].y:
+				return "段%sのレイヤー設定の値を確認してください。" % key
 	var tracks: Array = shot.get("tracks", [])
 	if not tracks.any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer")):
 		return ""

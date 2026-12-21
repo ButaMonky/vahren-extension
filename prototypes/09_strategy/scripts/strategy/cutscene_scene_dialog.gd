@@ -1,4 +1,6 @@
-# シーンリストの作成・設定窓。数値は編集面の設定として保持し、ゲーム側の描画条件は変更しない。
+# シーンリストの作成・設定窓。値は入力欄の文字のまま scene_settings に入れる。
+# 解像度と背景色は下見とゲームの描画に効き、フレームレートはタイムラインの刻みとスクリプトの obj.frame などの基準になる
+# （ゲームの描画の速さは縛らない。読み方は cutscene_scene_values.gd）。
 extends Window
 
 const Ui := preload("cutscene_ui_font.gd")

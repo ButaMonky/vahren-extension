@@ -85,6 +85,9 @@ const GROUP_FIELDS := {
 const GROUP_DEPTH_FOCUS := 1024.0
 # 値ではなく描くときの行列でグループ制御を重ねる種類。
 const GROUP_MATRIX_KINDS := ["text", "message_window", PARTICLE]
+# レイヤー設定の X・Y が効くメディアオブジェクト。画面の色・範囲の効果・選択画面は対象にしない。
+const LAYER_SHIFT_KINDS := ["background", "portrait", FRAME_CLIP, "text", "message_window", PARTICLE, GPU_PARTICLE,
+	COMPOSITION, IMAGE_COMPOSITE]
 # グループ制御が効く種類。選択画面・音・範囲の効果は対象にしない。
 const GROUP_TARGET_KINDS := ["background", "portrait", FRAME_CLIP, "text", "message_window", PARTICLE, GPU_PARTICLE,
 	COMPOSITION, "effect", IMAGE_COMPOSITE]
@@ -280,6 +283,7 @@ const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
 const STAGE_SIZE := Vector2(1920, 1080)
 const STAGE_RECT_LIMITS := {"x": Vector2(0, STAGE_SIZE.x - 1), "y": Vector2(0, STAGE_SIZE.y - 1),
 	"width": Vector2(1, STAGE_SIZE.x), "height": Vector2(1, STAGE_SIZE.y)}
+const SceneValues := preload("cutscene_scene_values.gd")
 const GRAYSCALE_DEFAULT_RECT := {"x": 640.0, "y": 360.0, "width": 640.0, "height": 360.0}
 const DISTORTION_DEFAULT_RECT := GRAYSCALE_DEFAULT_RECT
 const GLOW_DEFAULT_RECT := DISTORTION_DEFAULT_RECT
@@ -1321,6 +1325,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind == "audio":
 			# 音声フィルタ効果（音量フェード・音量調整・モノラル化）を音の値に重ねる。
 			AudioEffects.apply(track, pose, key_time, _key_horizon(track), audio_bands.get(track.id, []))
+			layer_audio(shot, track, pose)
 		if kind in STANDARD_DRAW_KINDS:
 			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
 			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []), shot)
@@ -1334,6 +1339,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var depth_z := float(pose.get("z", 0.0))
 		var extra := standard_extra(kind, pose if lens.is_empty() else CameraControl.flat(pose))
 		var group := {} if groups.is_empty() else group_effect(shot, track, groups)
+		if lens.is_empty():
+			group = layer_shift(shot, track, group)
 		if not group.is_empty():
 			_apply_group(kind, pose, group)
 		var outer: Transform2D = group.get("transform", Transform2D.IDENTITY)
@@ -1358,6 +1365,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			_sample_composition(track, position, key_time, pose, result.compositions, branch)
 			if result.compositions.size() > previous_frames:
 				result.order.append({"kind": kind, "slot": previous_frames, "id": track.id})
+				# シーンの子の音にも、この段のレイヤー設定の音量・左右を掛ける（鳴らすときに canvas が使う）。
+				var heard := layer_audio(shot, track, {"volume": 1.0, "pan": 0.0})
+				if heard.volume != 1.0 or heard.pan != 0.0:
+					result.compositions.back().layer_audio = heard
 			if include_trails and result.compositions.size() > previous_frames and track.has("trail"):
 				_attach_trails(shot, track, position if timed else at, result.compositions.back())
 		else:
@@ -1400,7 +1411,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 					if video.loop and video.get("duration",0.0) > 0.0:
 						offset = fposmod(offset,video.duration)
 					result.audio.append({"id":track.id,"source":video.sound,"track":track,
-						"offset":offset,"video_rate":rate,"pose":{"volume":1.0,"pan":0.0}})
+						"offset":offset,"video_rate":rate,"pose":layer_audio(shot, track, {"volume":1.0,"pan":0.0})})
 				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
@@ -1415,7 +1426,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 						if video.loop and video.get("duration",0.0) > 0.0:
 							offset = fposmod(offset,video.duration)
 						result.audio.append({"id":track.id,"source":video.sound,"track":track,
-							"offset":offset,"video_rate":rate,"pose":{"volume":1.0,"pan":0.0}})
+							"offset":offset,"video_rate":rate,"pose":layer_audio(shot, track, {"volume":1.0,"pan":0.0})})
 				frame["frame_clip"] = track.frame_clip
 				frame["frame_tag"] = track.get("frame_tag", "")
 				frame["blend"] = track.get("blend", "normal")
@@ -1432,7 +1443,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, bands.get(track.id, [])):
 					result["has_portrait_trails"] = true
 			elif kind == "text":
-				_sample_text(track, frame, key_time, clock, position, result)
+				_sample_text(track, frame, key_time, clock, position, result, shot)
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
 					var series := origins.resolve(shot, track)
@@ -1743,6 +1754,8 @@ static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Di
 	var depth_z := float(pose.get("z", 0.0))
 	var extra := standard_extra(COMPOSITION, pose if lens.is_empty() else CameraControl.flat(pose))
 	var group := {} if groups.is_empty() else group_effect(shot, track, groups)
+	if lens.is_empty():
+		group = layer_shift(shot, track, group)
 	if not group.is_empty():
 		_apply_group(COMPOSITION, pose, group)
 	var outer: Transform2D = group.get("transform", Transform2D.IDENTITY)
@@ -1766,6 +1779,47 @@ static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Di
 	while insert > 0 and int(layer_of.get(result.order[insert - 1].id, 0)) > deepest:
 		insert -= 1
 	result.order.insert(insert, {"kind": COMPOSITION, "slot": slot, "id": track.id})
+
+
+# シーンの設定の値（解像度・背景色・フレームレート）は cutscene_scene_values.gd で読む。
+static func scene_size(shot: Dictionary) -> Vector2:
+	return SceneValues.size(shot)
+
+
+static func scene_rect(shot: Dictionary) -> Rect2:
+	return SceneValues.rect(shot)
+
+
+static func scene_background(shot: Dictionary) -> Color:
+	return SceneValues.background(shot)
+
+
+static func scene_rate(shot: Dictionary) -> float:
+	return SceneValues.rate(shot)
+
+
+# レイヤー設定の X・Y を、グループ制御の外側の平行移動として重ねる。カメラ制御の対象には呼ばない。
+# 段の全部のメディアオブジェクト（画像合成のまとめた絵も含む）が同じだけ動く。
+static func layer_shift(shot: Dictionary, track: Dictionary, group: Dictionary) -> Dictionary:
+	if track.kind not in LAYER_SHIFT_KINDS:
+		return group
+	var shift := Layers.offset(shot, Layers.of(shot, track))
+	if shift == Vector2.ZERO:
+		return group
+	var result := group.duplicate() if not group.is_empty() \
+		else {"transform": Transform2D.IDENTITY, "scale": 1.0, "rotation": 0.0, "opacity": 1.0}
+	result.transform = Transform2D(0.0, shift) * Transform2D(result.transform)
+	return result
+
+
+# レイヤー設定の音量（％）と左右を音の値に重ねる。音量は掛け算、左右は足して -100〜100 に収める。
+static func layer_audio(shot: Dictionary, track: Dictionary, pose: Dictionary) -> Dictionary:
+	if not shot.has("layer_settings"):
+		return pose
+	var values := Layers.settings(shot, Layers.of(shot, track))
+	pose.volume = float(pose.get("volume", 1.0)) * float(values.volume) / 100.0
+	pose.pan = clampf(float(pose.get("pan", 0.0)) + float(values.pan), -100.0, 100.0)
+	return pose
 
 
 # 物の段より上にあり、対象レイヤー数の範囲に入るグループ制御を、近い順に重ねる。
@@ -2034,12 +2088,13 @@ static func _message_onsets(clock: Dictionary, at: float) -> Dictionary:
 
 
 # テキストの物：物の始まりから文字を送り、名前・声も同じ物から出す。
-static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, clock: Dictionary, at: float, result: Dictionary) -> void:
+static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, clock: Dictionary, at: float, result: Dictionary,
+		shot: Dictionary = {}) -> void:
 	var pose: Dictionary = frame.pose
 	var body: String = pose.text
 	# 本文の <?…?> は Lua の文として動かし、mes で足した文字に置き換える（文字送りの前に。#2673 段階2g）。
 	if body.contains("<?"):
-		body = _expand_script_text(track, pose, body, key_time)
+		body = _expand_script_text(track, pose, body, key_time, shot)
 		pose.text = body
 	var authored := float(pose.reveal_speed)
 	var rate := _text_rate(track, body, authored, float(clock.get("text_speed", 1.0)))
@@ -2093,8 +2148,11 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 
 
 # テキストの物の本文の <?…?> を動かす。obj の値はそのテキストの物の値（時刻・コマ・段など）。
-static func _expand_script_text(track: Dictionary, pose: Dictionary, body: String, key_time: float) -> String:
+static func _expand_script_text(track: Dictionary, pose: Dictionary, body: String, key_time: float, shot: Dictionary = {}) -> String:
 	var context := {"options": {"text_object": true}}
+	# obj.frame などをシーンのフレームレートで数える。
+	if not shot.is_empty():
+		context.shot = shot
 	if track.get("start") is float or track.get("start") is int:
 		context.start = float(track.start)
 	if track.get("layer") is float or track.get("layer") is int:

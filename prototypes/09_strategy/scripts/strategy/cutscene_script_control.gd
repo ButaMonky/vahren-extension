@@ -26,6 +26,7 @@ const DRAW_LIMIT := 256
 # obj.draw の写しを描く段の名前（メニューには出ない内部の名前。描くのは cutscene_object_filter_chain.gd）。
 const SCREEN := Vector2(1920.0, 1080.0)
 const FPS := 60.0
+const SceneValues := preload("cutscene_scene_values.gd")
 
 const DRIVER := r"""
 local limit = debug.sethook
@@ -1809,16 +1810,21 @@ static func filter_table(items: Array) -> Array:
 
 
 # 文に渡す obj の値。位置は AviUtl2 と同じく画面の中心が原点。context は apply の説明を見る。
+# obj.frame・obj.framerate はシーンのフレームレート、obj.screen_w・obj.screen_h はシーンの解像度で数える
+# （context.shot が無ければ 60 と 1920×1080）。
 static func values_of(pose: Dictionary, age: float, length: float, seed: int, context: Dictionary = {}) -> Dictionary:
-	var frame := floori(age * FPS + 1e-6)
-	var total := floori(length * FPS + 1e-6)
-	var first := floori(float(context.get("start", 0.0)) * FPS + 1e-6)
+	var scene: Variant = context.get("shot", {})
+	var rate := SceneValues.rate(scene) if scene is Dictionary else FPS
+	var screen := SceneValues.size(scene) if scene is Dictionary else SCREEN
+	var frame := floori(age * rate + 1e-6)
+	var total := floori(length * rate + 1e-6)
+	var first := floori(float(context.get("start", 0.0)) * rate + 1e-6)
 	var size: Vector2 = context.get("size", Vector2.ZERO)
 	var values := {"x": float(pose.get("x", 0.0)) - SCREEN.x * 0.5, "y": float(pose.get("y", 0.0)) - SCREEN.y * 0.5,
 		"z": float(pose.get("z", 0.0)), "aspect": clampf(float(pose.get("aspect", 0.0)), -100.0, 100.0) / 100.0,
-		"time": age, "totaltime": length, "frame": frame, "totalframe": total, "framerate": FPS,
+		"time": age, "totaltime": length, "frame": frame, "totalframe": total, "framerate": rate,
 		"layer": int(context.get("layer", 0)), "index": 0, "num": 1,
-		"w": int(size.x), "h": int(size.y), "screen_w": SCREEN.x, "screen_h": SCREEN.y,
+		"w": int(size.x), "h": int(size.y), "screen_w": screen.x, "screen_h": screen.y,
 		"track0": 0.0, "track1": 0.0, "track2": 0.0, "track3": 0.0, "check0": false, "seed": posmod(seed, 1000000),
 		"frame_s": first, "frame_e": first + maxi(total - 1, 0)}
 	if context.get("filters") is Array:

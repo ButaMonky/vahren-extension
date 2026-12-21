@@ -71,7 +71,10 @@ const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"�
 const TRACK_MIN_LENGTH := 0.01
 const SHORT_TEXT_LENGTH := 2.0  # #1213：「ここからテキスト」の既定の長さ（秒）
 const HISTORY_LIMIT := 64
-const MARKER_FPS := 60.0
+# タイムラインの1コマの長さの元。シーンの設定のフレームレート（未設定は 60）。描画の速さは縛らない。
+var MARKER_FPS: float:
+	get:
+		return Cuts.scene_rate(shot)
 const MARKER_TIME_EPSILON := 0.000001
 const MASK_KINDS := {"rectangle":"四角", "ellipse":"楕円", "png_alpha":"PNGの透明度"}
 const REGION_EFFECTS := {
@@ -430,7 +433,10 @@ class Timeline extends Control:
 	const MIXED_WAV_PREFIX_SECONDS := 0.25
 
 	var _short_wav_pair: Array[Waveform] = []
-	const FPS := 60.0
+	# 目盛りの1コマ。編集しているシーンのフレームレート（未設定は 60）。
+	var FPS: float:
+		get:
+			return Cuts.scene_rate(workbench.shot) if workbench != null else Cuts.SceneValues.RATE_DEFAULT
 	var workbench
 	var dragging := false
 	var marker_drag := -1
@@ -1030,7 +1036,8 @@ class Timeline extends Control:
 		var track_layers := Layers.layers_in_track_order(workbench.shot)
 		var members_by_layer: Dictionary[int, Array] = {}
 		var last_layer := 0
-		for key in workbench.shot.get("layer_names", {}).keys() + workbench.shot.get("layer_locks", {}).keys() + workbench._empty_hidden.keys():
+		for key in workbench.shot.get("layer_names", {}).keys() + workbench.shot.get("layer_locks", {}).keys() \
+				+ workbench.shot.get("layer_settings", {}).keys() + workbench._empty_hidden.keys():
 			var named := int(key)
 			if _order_drag:
 				named = workbench._reordered_layer(named, _order_source, _order_target)
@@ -2272,7 +2279,7 @@ class Timeline extends Control:
 
 
 	# 小目盛りは整数コマの約数で区切る。拡大時は毎コマ描く。
-	static func _subdivisions(major: float, pixels: float) -> int:
+	func _subdivisions(major: float, pixels: float) -> int:
 		var frames := maxi(1, roundi(major * FPS))
 		for n in range(mini(frames, 10), 1, -1):
 			if frames % n == 0 and major * pixels >= 6 * n:
@@ -4120,7 +4127,7 @@ func _focus_seek() -> void:
 
 # 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。
 func seek_text(text: String) -> bool:
-	var parsed := Units.parse_position(text, int(_timeline.ruler_frames))
+	var parsed := Units.parse_position(text, int(_timeline.ruler_frames), MARKER_FPS)
 	var seconds: float = parsed.seconds
 	if seconds < 0.0:
 		_show_track_status(String(parsed.reason))
@@ -9396,11 +9403,11 @@ func _audio_group_picker(track: Dictionary) -> void:
 func _drag_limit(track: Dictionary, left: bool) -> float:
 	var first := float(track.start)
 	var last := float(track.end)
-	if last - first <= 1.0 / Timeline.FPS:
+	if last - first <= 1.0 / MARKER_FPS:
 		return first if left else last
 	# 表示判定は終了時刻を含まない。1コマ足し引きした誤差を次のコマに持ち越さない。
-	var at := last - 1.0 / Timeline.FPS if left else first + 1.0 / Timeline.FPS
-	return KeyTools.frame_boundary(at, Timeline.FPS)
+	var at := last - 1.0 / MARKER_FPS if left else first + 1.0 / MARKER_FPS
+	return KeyTools.frame_boundary(at, MARKER_FPS)
 
 
 # 分割した帯は同じグループの前後だけで制限し、残している範囲外のキーは長さに含めない。
@@ -9472,9 +9479,9 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked:
 			continue
 		if pin_points and member.has("midpoints"):
 			if start:
-				high = minf(high, BandPoints.limit(member, true, Timeline.FPS))
+				high = minf(high, BandPoints.limit(member, true, MARKER_FPS))
 			else:
-				low = maxf(low, BandPoints.limit(member, false, Timeline.FPS))
+				low = maxf(low, BandPoints.limit(member, false, MARKER_FPS))
 		var minimum := _aligned_minimum(member)
 		if resize_drag:
 			if start:
@@ -9548,14 +9555,14 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 		var left := action == Timeline.BandHit.LEFT_EDGE
 		var linked := SharedEdge.connected(shot, track, left, _timeline.move_adjacent)
 		if not linked.is_empty():
-			var requested := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS)
+			var requested := KeyTools.frame_boundary((first if left else last) + delta, MARKER_FPS)
 			return _aligned_edge_plan(track, left, requested if is_nan(snap_time) else snap_time, linked, true, false, true)
 	var limits := _track_timing_limits(track, action != Timeline.BandHit.BODY)
 	if allow_extension and action == Timeline.BandHit.BODY:
 		limits.end_max = maxf(limits.end_max, last + delta)
 	if action != Timeline.BandHit.BODY and track.has("midpoints"):
-		limits.start_max = minf(limits.start_max, BandPoints.limit(track, true, Timeline.FPS))
-		limits.end_min = maxf(limits.end_min, BandPoints.limit(track, false, Timeline.FPS))
+		limits.start_max = minf(limits.start_max, BandPoints.limit(track, true, MARKER_FPS))
+		limits.end_min = maxf(limits.end_min, BandPoints.limit(track, false, MARKER_FPS))
 	# 同じ段のとなりの物にぶつかる所で止める。
 	var layer := Layers.of(shot, track)
 	for other: Dictionary in shot.tracks:
@@ -9570,13 +9577,13 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 	match action:
 		Timeline.BandHit.LEFT_EDGE, Timeline.BandHit.RIGHT_EDGE:
 			var left := action == Timeline.BandHit.LEFT_EDGE
-			var at := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
+			var at := KeyTools.frame_boundary((first if left else last) + delta, MARKER_FPS) if is_nan(snap_time) else snap_time
 			var guide := PackedFloat64Array([first, last])
 			if left:
 				guide[0] = clampf(at, limits.start_min, limits.start_max)
 			else:
 				guide[1] = clampf(at, limits.end_min, limits.end_max)
-			var minimum_end := BandPoints.limit(track, false, Timeline.FPS) if left and track.has("midpoints") else 0.0
+			var minimum_end := BandPoints.limit(track, false, MARKER_FPS) if left and track.has("midpoints") else 0.0
 			var repeat: Variant = track.get("audio_loop", false)
 			# 右端から環境音を伸ばす時だけ、元ファイルの長さではなく既存の帯上限まで許す。
 			var repeat_to_end: bool = not left and repeat is bool and repeat and Canvas.audio_loop_supported(track) \
@@ -10074,9 +10081,9 @@ func _sync_track_edge_fields(track: Dictionary, fields: Dictionary, exact_frame_
 
 func _sync_trim_frame_field(seconds: SpinBox, value: float, minimum: float, maximum: float) -> void:
 	var frames: SpinBox = seconds.get_meta("frames_field")
-	frames.min_value = float(Units.to_frames(minimum))
-	frames.max_value = maxf(frames.min_value, float(Units.to_frames(maximum)))
-	frames.set_value_no_signal(float(Units.to_frames(value)))
+	frames.min_value = float(Units.to_frames(minimum, MARKER_FPS))
+	frames.max_value = maxf(frames.min_value, float(Units.to_frames(maximum, MARKER_FPS)))
+	frames.set_value_no_signal(float(Units.to_frames(value, MARKER_FPS)))
 
 
 # 粒子の設定を名前で探し、独立した設定として現在の帯に複製する。
@@ -12166,7 +12173,6 @@ func _sync_object_guide(track: Dictionary) -> void:
 		_object_guide.finish_gesture()
 		_object_guide.hide()
 		return
-	var view: Transform2D = _canvas._stage_view()
 	var items := ObjectGeometry.items(_canvas, shot, _timeline.lock_preview_with_layer)
 	if not _anchor_locks.is_empty():
 		items = items.filter(func(item: Dictionary) -> bool: return not _anchor_locks.has(item.id))
@@ -12184,9 +12190,9 @@ func _sync_object_guide(track: Dictionary) -> void:
 	# 選んだ物だけ、中間点で動く X・Y の道筋（移動軌跡）を足す。
 	for item in items:
 		if ids.has(item.id):
-			item.merge(ObjectGeometry.move_path(shot, item, Units.FPS))
+			item.merge(ObjectGeometry.move_path(shot, item, MARKER_FPS))
 	_object_guide.preview_time = time
-	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
+	_object_guide.present(items, ids, primary, _canvas.output_rect())
 	_object_guide.show()
 
 
@@ -12362,10 +12368,10 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 func _preview_section_end(times: Array, at: float) -> float:
 	if times.is_empty():
 		return at
-	if times.size() == 1 or at <= float(times[0]) + 0.5 / Units.FPS:
+	if times.size() == 1 or at <= float(times[0]) + 0.5 / MARKER_FPS:
 		return float(times[0])
-	var left := ObjectGeometry.section_index(times, at, 0.5 / Units.FPS)
-	if absf(at - float(times[left])) <= 0.5 / Units.FPS:
+	var left := ObjectGeometry.section_index(times, at, 0.5 / MARKER_FPS)
+	if absf(at - float(times[left])) <= 0.5 / MARKER_FPS:
 		return float(times[left])
 	return float(times[left + 1])
 
@@ -13300,8 +13306,8 @@ func _number_with_frames(title: String, value: float, minimum: float, maximum: f
 func _add_time_pair(parent: Control, value: float, minimum: float, maximum: float, callback: Callable,
 		step := 0.01, field_name: StringName = &"") -> SpinBox:
 	var seconds := _number_input(value, minimum, maximum, Callable(), step)
-	var frames := _number_input(float(Units.to_frames(value)), float(Units.to_frames(minimum)),
-		float(Units.to_frames(maximum)), Callable(), 1.0)
+	var frames := _number_input(float(Units.to_frames(value, MARKER_FPS)), float(Units.to_frames(minimum, MARKER_FPS)),
+		float(Units.to_frames(maximum, MARKER_FPS)), Callable(), 1.0)
 	seconds.value_changed.connect(_time_seconds_changed.bind(seconds, callback))
 	frames.value_changed.connect(_time_frames_changed.bind(seconds, callback))
 	seconds.suffix = "秒"
@@ -13323,7 +13329,7 @@ func _time_seconds_changed(value: float, seconds: SpinBox, callback: Callable) -
 
 
 func _time_frames_changed(value: float, seconds: SpinBox, callback: Callable) -> void:
-	var exact := Units.from_frames(roundi(value))
+	var exact := Units.from_frames(roundi(value), MARKER_FPS)
 	seconds.set_value_no_signal(exact)
 	seconds.set_meta("exact_seconds", exact)  # 秒の欄は刻みで丸まるので、フレームで入れた値は別に覚える
 	callback.call(exact)
@@ -13335,9 +13341,9 @@ func _sync_frames(seconds: SpinBox) -> void:
 	var frames: SpinBox = seconds.get_meta("frames_field", null)
 	if frames == null:
 		return
-	frames.min_value = float(Units.to_frames(seconds.min_value))
-	frames.max_value = float(Units.to_frames(seconds.max_value))
-	frames.set_value_no_signal(float(Units.to_frames(seconds.value)))
+	frames.min_value = float(Units.to_frames(seconds.min_value, MARKER_FPS))
+	frames.max_value = float(Units.to_frames(seconds.max_value, MARKER_FPS))
+	frames.set_value_no_signal(float(Units.to_frames(seconds.value, MARKER_FPS)))
 
 
 # 秒の欄の値。フレームで入れた直後は、丸めない フレーム/60 を返す。

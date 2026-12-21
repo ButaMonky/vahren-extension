@@ -6,16 +6,16 @@ var pan := Vector2.ZERO
 var author_text_arrival: Callable
 
 
+# 動かせる量は、画面からはみ出したシーンの枠（解像度の枠）の分。
 func _stage_view() -> Transform2D:
 	var view := super._stage_view()
-	var limit := (-view.origin).max(Vector2.ZERO)
+	var limit := (-(view * _view_area().position)).max(Vector2.ZERO)
 	view.origin += pan.clamp(-limit, limit)
 	return view
 
 
 func current_pan() -> Vector2:
-	var view := _stage_view()
-	return view.origin - (size - FRAME * view.x.x) * 0.5
+	return _stage_view().origin - super._stage_view().origin
 
 
 # 色調補正などのフィルタ効果は、再生と同じ cutscene_canvas.gd の処理（cutscene_object_filter_chain.gd）で描く。
