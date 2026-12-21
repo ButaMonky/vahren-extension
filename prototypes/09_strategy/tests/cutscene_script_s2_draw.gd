@@ -52,8 +52,8 @@ func _pure() -> void:
 		and absf(places[0].alpha - 1.0) < 1e-9, "呼んだ時の値の差を足す（frm の draw だけ）")
 	_check(absf(Render.tilt_matrix(60.0, 0.0).determinant() - 0.5) < 1e-6, "X軸回転60度で縦が半分")
 	_check(absf(Render.tilt_matrix(0.0, 90.0).determinant()) < Render.FLAT_LIMIT, "Y軸回転90度は幅が0")
-	_check(Render.blend_key("add") == "add" and Render.blend_key("sub") == "subtract" and Render.blend_key("diff") == "normal"
-		and Render.blend_key("none") == "normal", "合成モードの名前を5種に直す")
+	_check(Render.blend_key("add") == "add" and Render.blend_key("sub") == "subtract" and Render.blend_key("diff") == "difference"
+		and Render.blend_key("none") == "normal" and Render.blend_key("alpha_max") == "normal", "合成モードの名前を13種に直す")
 	var stage := Render.make_stage({"draw_state": false}, 1.0)
 	_check(stage.is_empty(), "frm に描かない文は段を作らない")
 	var item := {"script_draw": {"places": [{"ox": 0.0, "oy": 0.0, "oz": 0.0, "zoom": 1.0, "alpha": 1.0, "rx": 0.0, "ry": 0.0,

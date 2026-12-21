@@ -26,6 +26,7 @@ const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
 const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
+const PainterBlend := preload("res://shaders/cutscene_painter_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
 const CameraLights := preload("cutscene_camera_lights.gd")
@@ -39,11 +40,15 @@ const GPU_HIDDEN_PARTICLE_LIMIT := 400000
 
 const TextStyle := preload("cutscene_text_style.gd")
 const TextFace := preload("cutscene_text_face.gd")
+const TextMarkup := preload("cutscene_text_markup.gd")
 const TEXT_FONT_SIZE := 44
 const TEXT_LINE_SPACING := 50.0
 const TEXT_SPEAKER_SIZE := 30
 static var _text_font: SystemFont
 var _text_layouts := {}
+# 制御文字のある本文の文字ごとの置き場所（物の番号ごと）と、制御文字で選んだ書体。
+var _rich_layouts := {}
+var _rich_fonts := {}
 var _dialogue_fonts: Dictionary[String, Font] = {}
 var _message_styles := {}
 var dialogue_hidden := false
@@ -500,7 +505,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				child_clock.scene = fragment.scene_branch
 				child_clock.scene_path = clock.get("scene_path", []) + [fragment.scene_segment]
 		# 作者下見の消音はトップの配置だけを選び、画像・子の時計はそのまま。
-		var child_sound: bool = sound_branch and (not preview or fragment.get("filter_object", false)
+		# 直前オブジェクトの子画面（silent）は、元の物の音を重ねて鳴らさない。
+		var child_sound: bool = sound_branch and not fragment.get("silent", false) and (not preview or fragment.get("filter_object", false)
 			or not _preview_muted.has(fragment.id))
 		var first_sound := sounds.size()
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
@@ -974,7 +980,7 @@ static func _uses_painter_blend(pose: Dictionary) -> bool:
 	return false
 
 
-# 加算・減算は Godot の材質、乗算とスクリーンは小さなシェーダーで描く。通常は材質なし。
+# 加算・減算は Godot の材質、乗算とスクリーンは小さなシェーダー、オーバーレイ〜差分は背後を読むシェーダーで描く。通常は材質なし。
 func _painter_blend(frame: Dictionary) -> Material:
 	var mode: String = frame.get("track", {}).get("blend", "normal")
 	if mode == "normal" or not Cuts.LAYER_BLENDS.has(mode):
@@ -985,12 +991,17 @@ func _painter_blend(frame: Dictionary) -> Material:
 			var fixed := CanvasItemMaterial.new()
 			fixed.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD if mode == "add" else CanvasItemMaterial.BLEND_MODE_SUB
 			material = fixed
-		else:
+		elif mode in ["multiply", "screen"]:
 			var shader := Shader.new()
 			shader.code = MULTIPLY_CODE if mode == "multiply" else SCREEN_CODE
 			var shaded := ShaderMaterial.new()
 			shaded.shader = shader
 			material = shaded
+		else:
+			var mixing := ShaderMaterial.new()
+			mixing.shader = PainterBlend
+			mixing.set_shader_parameter("blend_mode", Cuts.LAYER_BLENDS.keys().find(mode))
+			material = mixing
 		_painter_blends[mode] = material
 	return _painter_blends[mode]
 
@@ -1317,7 +1328,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
 			if key == "texts" and (a.visible_characters != b.visible_characters
-					or a.get("font", "") != b.get("font", "") or a.get("color_runs", []) != b.get("color_runs", [])):
+					or a.get("font", "") != b.get("font", "") or a.get("color_runs", []) != b.get("color_runs", [])
+					or a.get("rich") != b.get("rich") or a.get("glyph_moves") != b.get("glyph_moves")):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
@@ -1709,7 +1721,7 @@ func _new_output(surface: SubViewport, container: Control) -> TextureRect:
 
 
 # スクリプト制御が frm に描いた物は、帯の合成モードが「通常」のとき、スクリプトが最後に選んだ合成モードで下の段へ重ねる
-# （#2673 段階2b。物の出力が持つ5種に直せない合成モードは通常になる）。
+# （#2673 段階2b。物の出力が持つ13種に直せない合成モード（仮想バッファ専用の alpha_ など）は通常になる）。
 static func _script_blend(frame: Dictionary, mode: String) -> String:
 	var pose: Variant = frame.get("pose")
 	if mode == "normal" and pose is Dictionary and pose.get("script_blend") is String:
@@ -3381,6 +3393,10 @@ func _draw_text_frames(frames: Array, painter: CanvasItem, view: Variant = null)
 					painter.draw_rect(name_box, plate_color)
 					name_pos = name_box.position + Vector2(18.0, 33.0)
 			_draw_text_line(speaker, name_pos, TEXT_SPEAKER_SIZE, thickness, ink, edge, painter, font)
+		if frame.has("rich"):
+			# 制御文字・文字毎に個別オブジェクト：文字ごとに並べて描く（cutscene_text_markup.gd）。
+			_draw_rich_text(frame, painter, stage * _group_matrix(frame), ink, edge)
+			continue
 		var ratio: float = layout.ratio
 		if ratio != 1.0:
 			painter.draw_set_transform_matrix((stage * _group_matrix(frame)).scaled_local(Vector2.ONE * ratio))
@@ -3403,6 +3419,123 @@ func _draw_text_frames(frames: Array, painter: CanvasItem, view: Variant = null)
 				_draw_colored_line(visible, int(line.start), frame.get("color_runs", []), pos, thickness, ink, edge, painter, font, size_px, layout.extra)
 			else:
 				_draw_text_line(visible, pos, size_px, thickness, ink, edge, painter, font)
+
+
+# 制御文字のある本文を、文字ごとに置いた所へ描く。影・縁を先に全部描いてから文字を重ねる。
+# 文字毎に個別オブジェクトなら、文字ごとのずれ（frame.glyph_moves）を文字の中心に掛ける。
+func _draw_rich_text(frame: Dictionary, painter: CanvasItem, matrix: Transform2D, ink: Color, edge: Color) -> void:
+	var p: Dictionary = frame.pose
+	var placed := _rich_layout(frame, ink, edge)
+	var limit: int = frame.visible_characters
+	var moves: Array = frame.get("glyph_moves", [])
+	var origin := Vector2(float(p.x), float(p.y))
+	var drawn := []
+	var shown := {}
+	for glyph: Dictionary in placed.glyphs:
+		if limit >= 0 and int(glyph.index) >= limit:
+			continue
+		shown[int(glyph.at)] = true
+		var middle := TextMarkup.center(glyph)
+		var spin := float(glyph.tr)
+		var zoom := Vector2(float(glyph.tw), float(glyph.th))
+		var fade := 1.0
+		var shift := Vector2.ZERO
+		if int(glyph.order) < moves.size():
+			var move: Dictionary = moves[int(glyph.order)]
+			shift = Vector2(float(move.x), float(move.y))
+			var arrange: Array = move.get("arrange", [])
+			if not arrange.is_empty():
+				shift = Cuts.Moves.arranged(arrange, middle + shift) - middle
+			spin += float(move.rotation)
+			var aspect := float(move.get("aspect", 0.0)) / 100.0
+			zoom *= float(move.scale) * Vector2(1.0 - maxf(aspect, 0.0), 1.0 + minf(aspect, 0.0))
+			fade = float(move.opacity)
+		if fade <= 0.0:
+			continue
+		drawn.append({"glyph": glyph, "fade": fade,
+			"place": matrix * Transform2D(deg_to_rad(spin), zoom, 0.0, origin + middle + shift)})
+	for outline in [true, false]:
+		for item: Dictionary in drawn:
+			var glyph: Dictionary = item.glyph
+			painter.draw_set_transform_matrix(item.place)
+			var font: Font = glyph.font
+			var pixels: int = glyph.pixels
+			var width := float(glyph.advance) / maxf(absf(float(glyph.tw)), 0.001)
+			var at := Vector2(-width * 0.5, float(glyph.size) * TextMarkup.MIDDLE)
+			var look := {"decoration": int(glyph.decoration), "text_size": float(glyph.size), "outline_size": float(glyph.outline)}
+			var paint: Color = glyph.ink
+			paint.a *= float(item.fade)
+			var rim: Color = glyph.edge
+			rim.a *= float(item.fade)
+			if outline:
+				var shadow := TextStyle.shadow(look)
+				if shadow or int(glyph.decoration) == 6:
+					var shade := rim
+					if int(glyph.decoration) == 2:
+						shade.a *= 0.5
+					var corners := [Vector2(shadow, shadow)] if shadow else [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1)]
+					for offset: Vector2 in corners:
+						painter.draw_string(font, at + offset, String(glyph.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, shade)
+				var thickness := TextStyle.outline(look)
+				if thickness > 0 and rim.a > 0.0:
+					painter.draw_string_outline(font, at, String(glyph.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, thickness, rim)
+			else:
+				painter.draw_string(font, at, String(glyph.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, paint)
+				if glyph.strike:
+					var line_y := at.y - float(glyph.size) * 0.3
+					painter.draw_line(Vector2(at.x, line_y), Vector2(at.x + width, line_y), paint, maxf(1.0, float(glyph.size) / 15.0))
+	# ふりがな：まとまりの文字が全部出たら、その上の真ん中に小さく描く。
+	painter.draw_set_transform_matrix(matrix)
+	for ruby: Dictionary in placed.rubies:
+		var owners: Array = placed.glyphs.filter(func(glyph: Dictionary) -> bool:
+			return int(glyph.at) >= int(ruby.from) and int(glyph.at) < int(ruby.to))
+		if owners.is_empty() or not owners.all(func(glyph: Dictionary) -> bool: return shown.has(int(glyph.at))):
+			continue
+		var left := INF
+		var right := -INF
+		var top := INF
+		for glyph: Dictionary in owners:
+			left = minf(left, float(glyph.x))
+			right = maxf(right, float(glyph.x) + float(glyph.advance))
+			top = minf(top, float(glyph.baseline) - float(glyph.size) * 0.8)
+		var first: Dictionary = owners[0]
+		var pixels := maxi(1, roundi(float(first.size) * float(ruby.scale)))
+		var font: Font = first.font
+		var width := font.get_string_size(String(ruby.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+		var at := origin + Vector2((left + right - width) * 0.5, top - pixels * 0.15)
+		var look := {"decoration": int(first.decoration), "text_size": float(pixels), "outline_size": float(first.outline) * float(ruby.scale)}
+		var thickness := TextStyle.outline(look)
+		var rim: Color = first.edge
+		if thickness > 0 and rim.a > 0.0:
+			painter.draw_string_outline(font, at, String(ruby.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, thickness, rim)
+		painter.draw_string(font, at, String(ruby.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, first.ink)
+
+
+# 文字ごとの置き場所を作る（本文・印・見た目が同じなら前に作ったものを使う）。
+func _rich_layout(frame: Dictionary, ink: Color, edge: Color) -> Dictionary:
+	var p: Dictionary = frame.pose
+	var base := {"size": float(p.get("text_size", TEXT_FONT_SIZE)), "family": String(frame.get("font_family", "")),
+		"bold": bool(p.get("bold", false)), "italic": bool(p.get("italic", false)), "decoration": int(p.get("decoration", -1)),
+		"outline": float(p.get("outline_size", 0.0)), "gw": float(p.get("letter_spacing", 0.0)), "step": text_step(p),
+		"anchor": int(p.get("anchor", -1)), "align": String(p.get("align", "center")), "width": float(p.get("line_width", 0.0)),
+		"ink": ink, "edge": edge}
+	var key := [String(p.text), frame.rich.marks, frame.get("color_runs", []), base, String(frame.get("font", ""))]
+	var cached: Dictionary = _rich_layouts.get(frame.id, {})
+	if cached.get("key") == key:
+		return cached.placed
+	var font_path := String(frame.get("font", ""))
+	var placed := TextMarkup.layout(String(p.text), frame.rich.marks, frame.get("color_runs", []), base,
+		func(family: String, bold: bool, italic: bool) -> Font: return _rich_font(font_path, family, bold, italic))
+	_rich_layouts[frame.id] = {"key": key, "placed": placed}
+	return placed
+
+
+# 制御文字で選んだ書体（無い文字は物の書体で補う）。
+func _rich_font(path: String, family: String, bold: bool, italic: bool) -> Font:
+	var key := [path, family, bold, italic]
+	if not _rich_fonts.has(key):
+		_rich_fonts[key] = TextFace.styled(_dialogue_font(path), family, 0, bold, italic)
+	return _rich_fonts[key]
 
 
 # 本文の色の印（<#…>）で分けた区間ごとに色を変えて描く。縁取りを先に全部描いてから文字を重ねる。

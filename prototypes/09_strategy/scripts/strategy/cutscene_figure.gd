@@ -14,6 +14,8 @@ func art(frame: Dictionary) -> Dictionary:
 		return _polygon_art(figure, frame.pose)
 	if figure.has("wave"):
 		return _wave_art(figure.wave, frame.pose)
+	if figure.has("stripes"):
+		return _stripe_art(figure.stripes, frame.pose)
 	var pose: Dictionary = frame.pose
 	var kind: String = figure.type
 	var rounded: bool = figure.get("rounded", false)
@@ -94,6 +96,47 @@ func _wave_art(wave: Dictionary, pose: Dictionary) -> Dictionary:
 			var top := size.y * 0.5 - height * 0.5 if centered else size.y - height
 			image.fill_rect(Rect2i(roundi(c * cell), roundi(top), roundi(bar), maxi(roundi(height), 1)), color)
 	return _keep(key, {"texture": ImageTexture.create_from_image(image), "region": Rect2(Vector2.ZERO, Vector2(size)), "foot": Vector2(size) * 0.5})
+
+
+# 走査線（画面効果）：画面の大きさの絵に、中央の行から上下へ横線を並べる。
+# 線の幅は width、線と線の間は width + gap（gap は間隔補正。幅 + 補正が 0 以下にならないよう収める）。
+# 中央から下へ「線・すき間」と置き、同じ間隔で上へも置く。線の始まりは (幅 + 補正) / 2 の切り捨てだけ下にずらす。
+# 濃さ density（0〜1）を線の透明度に掛ける。半端な画素は線が覆う割合で薄く塗る。
+func _stripe_art(stripes: Dictionary, pose: Dictionary) -> Dictionary:
+	var screen: Vector2 = stripes.get("screen", Vector2(1920, 1080))
+	var half := Vector2i(ceili(screen.x / 2.0), ceili(screen.y / 2.0))
+	var size := half * 2
+	var width := maxf(float(stripes.get("width", 2.0)), 1.0)
+	var gap := float(stripes.get("gap", 0.0))
+	if width + gap <= 0.0:
+		gap = -width
+	var density := clampf(float(stripes.get("density", 0.4)), 0.0, 1.0)
+	var color: Color = pose.get("color", Color.BLACK)
+	var key := ["stripes", size, width, gap, density, color.to_rgba32()]
+	if _cache.has(key):
+		return _cache[key]
+	var shift := floorf((width + gap) / 2.0)
+	var cover := PackedFloat32Array()
+	cover.resize(size.y)
+	var lines: Array[float] = []
+	var y := 0.0
+	while y < half.y:
+		lines.append(y + shift)
+		y += width * 2.0 + gap
+		lines.append(-y + shift)
+	for top: float in lines:
+		# 線の上端・下端（画素の行は、中央が 0 の座標で row - half.y から 1 画素）。
+		var a := top + half.y
+		var b := a + width
+		for row in range(maxi(floori(a), 0), mini(ceili(b), size.y)):
+			cover[row] += clampf(minf(b, row + 1.0) - maxf(a, float(row)), 0.0, 1.0)
+	var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	for row in size.y:
+		var amount := clampf(cover[row], 0.0, 1.0) * density * color.a
+		if amount > 0.0:
+			image.fill_rect(Rect2i(0, row, size.x, 1), Color(color, amount))
+	return _keep(key, {"texture": ImageTexture.create_from_image(image), "region": Rect2(Vector2.ZERO, Vector2(size)),
+		"foot": Vector2(half)})
 
 
 # 多角形（カスタムオブジェクト）：頂点 polygon（中心が原点）を、幅 line の線（角は丸く）でつなぐ。fill なら中も塗る。
