@@ -8,6 +8,7 @@
   - C++ の計算の中心は Godot に頼らない普通の C++ として書き、Godot とは薄い「つなぎ役」だけでつなぐ（計算と表示を分ける柱と同じ。将来エンジンを替えても持って行ける）。
   - C++ の組み立て（ビルド）：Windows 用の .dll は、作業用の環境で MinGW-w64 のクロスコンパイル（`scons platform=windows target=template_release use_mingw=yes`）でも作れる。Codex が PC で作ってもよい。Claude は確認のとき Linux 用の .so も作り直して照合値を比べる。組み立ての設定（SConstruct）は Claude だけが変える。
   - 「同じ種なら同じ結果」を守るため、C++ では自前の乱数を使い、浮動小数点の最適化（-ffast-math、FMA の自動使用）を切る。
+- 動画を変換せずに読む部品（`prototypes/09_strategy/addons/gde_gozen/`、GDE GoZen・LGPL-2.1）は、`bash tools/native/build_gozen.sh <作業フォルダー>` で Linux 用 .so と Windows 用 .dll を決めた版のソースから作り直す（MinGW-w64 が要る）。無いときはカットエディターが動画を .ogv へ変換して使う。
 - 作業する PC は Windows（`Documents\迫真戦記\vahren-extension`）。
 
 ## 試作・確認の仕方

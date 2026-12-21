@@ -1,6 +1,8 @@
-# 動画ファイルを連番画像に展開せず、1本の動画（Ogg Theora）のまま取り込んで再生できることを確かめる。
+# 動画ファイルを連番画像に展開せず、動画のまま取り込んで再生できることを、2つの読み方で確かめる。
+# - そのまま：GDE GoZen で元の MP4 を読む（変換しない）。
+# - 変換：GoZen が無い環境と透過つき動画の .ogv（Ogg Theora）。
 # 取り込み：MP4（音声つき）・30秒を超える動画・透過 WebM・奇数の大きさ。描画：止めた位置のコマ、再生位置・再生速度・
-# ループ、終わりの後は最後のコマ、透過、再生中に動画が進むこと、場面から消えた帯の片付け。
+# ループ、終わりの後は最後のコマ、透過、再生中に動画が進むこと、書き出し、場面から消えた帯の片付け。
 # 試験で使う動画は、すべて試験の中で FFmpeg の合成映像から作る。
 extends SceneTree
 
@@ -21,6 +23,7 @@ var failed := 0
 var canvas: Control
 var folder := ""
 var imported: Array[String] = []
+var mode := ""
 
 
 func _initialize() -> void:
@@ -54,20 +57,36 @@ func _run() -> void:
 	if not made:
 		_finish()
 		return
-	var colored := _import("色が変わる.mp4")
-	var long := _import("長い.mp4")
-	var alpha := _import("透過.webm")
-	var odd := _import("奇数.mp4")
-	var still := _import("止まった絵.mp4")
+	_check(Playback.direct_available(), "GoZen（元の動画をそのまま読む部品）を読み込める")
+	for direct in ([true, false] if Playback.direct_available() else [false]):
+		Media.prefer_direct = direct
+		mode = "そのまま" if direct else "変換"
+		await _exercise(direct)
+	Media.prefer_direct = true
+	for path in imported:
+		Media.discard(path)
+		_check(not DirAccess.dir_exists_absolute(path), "取り込んだ動画を片付ける")
+	for file in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(folder)
+	_finish()
+
+
+func _exercise(direct: bool) -> void:
+	var colored := _import("色が変わる.mp4", direct)
+	var long := _import("長い.mp4", direct)
+	var alpha := _import("透過.webm", false)
+	var odd := _import("奇数.mp4", direct)
+	var still := _import("止まった絵.mp4", direct)
 	if colored.is_empty() or long.is_empty() or alpha.is_empty() or odd.is_empty() or still.is_empty():
-		_finish()
 		return
 	_check(colored.video.width == 64 and colored.video.height == 48 and is_equal_approx(colored.video.fps, 10.0)
 		and absf(colored.duration - 4.0) < 0.15 and not colored.video.alpha and not String(colored.audio).is_empty(),
 		"MP4 を動画のまま取り込む %s" % [colored.video])
 	_check(absf(long.duration - 35.0) < 0.5, "30秒を超える動画も取り込める（%.2f 秒）" % long.duration)
 	_check(alpha.video.alpha, "透過つき WebM は透過として取り込む")
-	_check(odd.video.width % 2 == 0 and odd.video.height % 2 == 0, "奇数の大きさは偶数にそろえる %s" % [odd.video])
+	if not direct:
+		_check(odd.video.width % 2 == 0 and odd.video.height % 2 == 0, "奇数の大きさは偶数にそろえる %s" % [odd.video])
 	_sample(colored)
 	_export(colored)
 	canvas = Canvas.new()
@@ -79,19 +98,12 @@ func _run() -> void:
 	var unchanged: Color = (await _read([CENTER]))[0]
 	_check(_near(unchanged, COLORS[1]), "同じ絵が続く動画の途中 %s" % unchanged.to_html(false))
 	await _alpha(alpha)
-	await _playing(long)
+	await _playing(long, direct)
 	var videos: RefCounted = canvas.video_playback()
 	canvas.present({"duration": 2.0, "tracks": []})
 	_check(videos.player_count() == 0, "場面から消えた動画の再生器を片付ける")
 	canvas.queue_free()
 	await process_frame
-	for path in imported:
-		Media.discard(path)
-		_check(not DirAccess.dir_exists_absolute(path), "取り込んだ動画を片付ける")
-	for file in DirAccess.get_files_at(folder):
-		DirAccess.remove_absolute(folder.path_join(file))
-	DirAccess.remove_absolute(folder)
-	_finish()
 
 
 func _ffmpeg(args: Array) -> bool:
@@ -100,15 +112,21 @@ func _ffmpeg(args: Array) -> bool:
 	return OS.execute("ffmpeg", line, [], true) == 0
 
 
-func _import(name: String) -> Dictionary:
-	var entry := Media.read(folder.path_join(name))
+func _import(name: String, direct: bool) -> Dictionary:
+	var source := folder.path_join(name)
+	var entry := Media.read(source)
 	if not _check(entry.problem.is_empty() and entry.has("video"), "%s を取り込む %s" % [name, entry.problem]):
 		return {}
-	imported.append(entry.folder)
-	var files := DirAccess.get_files_at(entry.folder)
-	_check(Array(files).all(func(file: String) -> bool: return not file.begins_with("frame_")) and files.has(Media.VIDEO_FILE),
-		"%s は連番画像を作らず .ogv 1本にする %s" % [name, files])
-	_check(entry.video.stream.get_extension() == "ogv" and FileAccess.file_exists(entry.video.stream), "%s の動画ファイル" % name)
+	var files := PackedStringArray()
+	if not String(entry.folder).is_empty():
+		imported.append(entry.folder)
+		files = DirAccess.get_files_at(entry.folder)
+	_check(Array(files).all(func(file: String) -> bool: return not file.begins_with("frame_")), "%s は連番画像を作らない %s" % [name, files])
+	if direct:
+		_check(entry.video.stream == source and not files.has(Media.VIDEO_FILE), "%s は変換せず元の動画を使う %s" % [name, entry.video.stream])
+	else:
+		_check(files.has(Media.VIDEO_FILE) and entry.video.stream.get_extension() == "ogv" and FileAccess.file_exists(entry.video.stream),
+			"%s は .ogv 1本にする %s" % [name, files])
 	entry.source = folder.path_join(name)
 	return entry
 
@@ -159,7 +177,7 @@ func _export(entry: Dictionary) -> void:
 	if not _check(result == OK and not payload.is_empty(), "動画のある作品を書き出す " + exporter.problem):
 		return
 	var video: Dictionary = payload.events[0].nodes[0].shot.tracks[0].video
-	_check(String(video.stream).begins_with(Assets.PREFIX) and String(video.stream).ends_with(".ogv")
+	_check(String(video.stream).begins_with(Assets.PREFIX) and String(video.stream).get_extension() == String(entry.video.stream).get_extension()
 		and FileAccess.file_exists(target.path_join(String(video.stream).trim_prefix("./"))), "書き出しに動画が入る %s" % video.stream)
 	_check(String(video.sound).begins_with(Assets.PREFIX) and FileAccess.file_exists(target.path_join(String(video.sound).trim_prefix("./"))),
 		"書き出しに動画の音声が入る %s" % video.sound)
@@ -224,7 +242,7 @@ func _alpha(entry: Dictionary) -> void:
 	_check(_near(points[1], Color8(255, 0, 0)), "不透明な所は動画の色 %s" % points[1].to_html(false))
 
 
-func _playing(entry: Dictionary) -> void:
+func _playing(entry: Dictionary, direct: bool) -> void:
 	var track := _track(entry, {"position": 20.0})
 	var start := Time.get_ticks_msec()
 	var at := 0.0
@@ -233,6 +251,14 @@ func _playing(entry: Dictionary) -> void:
 		_show(track, at, true)
 		await process_frame
 	var videos: RefCounted = canvas.video_playback()
+	if direct:
+		# そのまま読む動画は帯の時刻のコマを順に読み進める（5fps なので 20.8 秒目は 104 コマ目の前後）。
+		var frame: int = videos.direct_frame("movie")
+		_check(absi(frame - floori((20.0 + at) * 5.0)) <= 1, "再生中に帯の時刻のコマへ進む（%d）" % frame)
+		_show(track, 0.1)
+		await _read([])
+		_check(videos.direct_frame("movie") == 100, "止めるとその位置のコマ（%d）" % videos.direct_frame("movie"))
+		return
 	_check(videos.is_running("movie"), "再生中は動画が自分で進む")
 	var position: float = videos.position_of("movie")
 	_check(absf(position - (20.0 + at)) < 0.5, "再生中の位置が帯の時刻に合う（%.2f / %.2f）" % [position, 20.0 + at])
@@ -248,7 +274,7 @@ func _check(ok: bool, label: String) -> bool:
 		passed += 1
 	else:
 		failed += 1
-		print("失敗: ", label)
+		print("失敗: ", "［%s］" % mode if not mode.is_empty() else "", label)
 	return ok
 
 

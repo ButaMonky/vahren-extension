@@ -1,5 +1,6 @@
-# GIF はコマ送り素材（連番PNG）へ、動画は Godot が標準で再生できる1本の Ogg Theora（.ogv）と音声の WAV へ変換する。
-# 動画は連番画像に展開しないので、長い動画もそのまま置ける（再生は cutscene_video_playback.gd）。
+# GIF はコマ送り素材（連番PNG）へ変換する。動画は連番画像に展開しない（再生は cutscene_video_playback.gd）。
+# - GDE GoZen があれば、元の動画をそのまま使い、音声だけを WAV にする。
+# - GoZen が無い環境と透過つき動画は、Godot が標準で再生できる1本の Ogg Theora（.ogv）へ変換する。
 # 読み取りと変換だけを行うため、ワーカースレッドから呼び出せる。
 extends RefCounted
 
@@ -34,6 +35,8 @@ const MAX_VIDEO_SECONDS := 3600.0
 const MAX_VIDEO_FPS := 120.0
 const VIDEO_FILE := "video.ogv"
 const VIDEO_QUALITY := "7"
+# 試験用：false にすると、GoZen があっても .ogv へ変換する。
+static var prefer_direct := true
 const VIDEO_LIMIT_PROBLEM := "取り込める動画は、幅・高さ各1920、長さ60分、4 GiBまでです。"
 
 
@@ -269,6 +272,10 @@ static func _read_video(path: String, options: PackedStringArray, metadata: Dict
 	var alpha := not _alpha_decoder(video).is_empty() or _has_alpha_format(str(video.get("pix_fmt", "")))
 	var width := int(video.width)
 	var height := int(video.height)
+	if prefer_direct and not alpha and Playback.direct_available():
+		var direct := _read_direct(path, options, video, audio, container, seconds, is_cancelled)
+		if not direct.is_empty():
+			return direct
 	var folder := _make_folder()
 	if folder.is_empty():
 		return _failure("変換先フォルダーを作れません。")
@@ -285,6 +292,56 @@ static func _read_video(path: String, options: PackedStringArray, metadata: Dict
 	# 奇数の幅・高さは変換時に1画素足して偶数にしている。
 	result.video.width = width + width % 2
 	result.video.height = height + height % 2
+	return result
+
+
+# 元の動画を GoZen で開けたら、変換せずにそのまま使う。開けなければ空を返し、.ogv へ変換する。
+static func _read_direct(path: String, options: PackedStringArray, video: Dictionary, audio: Dictionary,
+		container: Dictionary, seconds: float, is_cancelled: Callable) -> Dictionary:
+	var reader := Playback.open_direct(path)
+	if reader == null:
+		return {}
+	var frames := int(reader.call("get_frame_count"))
+	var fps := float(reader.call("get_framerate"))
+	var size: Vector2i = reader.call("get_resolution")
+	reader = null
+	if frames < 1 or fps <= 0.0 or size.x < 1 or size.y < 1:
+		return {}
+	# GoZen はコマ数を長さの記録から見積もる。記録が違う動画（MPEG など）はシーク先がずれるので、
+	# 実際の映像のまとまりの数と比べ、合わなければ .ogv へ変換する。
+	var count_args := PackedStringArray(["-v", "error"])
+	count_args.append_array(options)
+	count_args.append_array(PackedStringArray(["-select_streams", "%d" % int(video.index), "-count_packets",
+		"-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", "-i", path]))
+	var counted := _run("ffprobe", count_args, false, is_cancelled, _work_timeout(maxf(seconds, 1.0)))
+	if not counted.problem.is_empty():
+		return {}
+	var packets := int(_number(String(counted.output).strip_edges().get_slice(",", 0)))
+	if packets < 1 or absi(packets - frames) > maxi(1, roundi(frames * 0.02)):
+		return {}
+	# 容器の長さが短く書かれた動画（MPEG など）もあるので、コマ数から求めた長さと大きい方を使う。
+	var duration := maxf(seconds, frames / fps)
+	var result := {"problem": "", "duration": duration, "audio": "", "audio_duration": 0.0, "folder": "",
+		"frames": frames, "video": {"stream": path, "fps": fps, "duration": duration, "alpha": false,
+			"width": size.x, "height": size.y}}
+	if not audio.is_empty():
+		var folder := _make_folder()
+		if folder.is_empty():
+			return _failure("変換先フォルダーを作れません。")
+		var common := PackedStringArray(["-hide_banner", "-nostdin", "-nostats", "-xerror"])
+		common.append_array(options)
+		common.append_array(PackedStringArray(["-threads", "1", "-copyts", "-start_at_zero"]))
+		var start := maxf(_number(video.get("start_time")) - _number(container.get("start_time")), 0.0)
+		var wave := folder.path_join("audio.wav")
+		var problem := _convert_audio(common, path, wave, int(audio.index), start, is_cancelled, maxf(duration, 1.0))
+		if not problem.is_empty() or _is_cancelled(is_cancelled):
+			discard(folder)
+			return _failure(CANCEL_PROBLEM if _is_cancelled(is_cancelled) else problem)
+		result.folder = folder
+		result.audio = wave
+		result.audio_duration = (FileAccess.get_size(wave) - PCM_WAV_HEADER_BYTES) / float(PCM_BYTES_PER_SECOND)
+	if audio.is_empty() or frames > 1:
+		result.scene_format = _scene_format(video, audio)
 	return result
 
 

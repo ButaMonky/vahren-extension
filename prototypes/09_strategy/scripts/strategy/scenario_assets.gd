@@ -868,8 +868,9 @@ func replacement_problem(kind: String, path: String) -> String:
 			if Canvas.probe_audio_length(path) < 0.0:
 				return AUDIO_REPLACEMENT_PROBLEM
 		"video":
-			if path.get_extension().to_lower() != "ogv":
-				return "取り込んだ動画（.ogv）を選んでください。"
+			var extension := path.get_extension().to_lower()
+			if extension != "ogv" and (extension == "gif" or not Cuts.MediaImport.INPUT_FORMATS.has(extension)):
+				return "動画ファイルを選んでください。"
 		"gpu_font":
 			if Cuts.Gpu.load_font(path) == null:
 				return "開けるTTF・OTF・TTCの書体を選んでください。"

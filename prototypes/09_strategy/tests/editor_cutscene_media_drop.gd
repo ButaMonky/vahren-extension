@@ -512,7 +512,7 @@ func _verify_extended_package(folder: String, shot: Dictionary, files: PackedStr
 	for path in files:
 		hidden = (DirAccess.rename_absolute(path, path + ".offline") == OK) and hidden
 	if not _check(hidden and DirAccess.rename_absolute(outgoing, moved) == OK
-			and Array(conversion_folders).all(func(path: String) -> bool: return not DirAccess.dir_exists_absolute(path)),
+			and Array(conversion_folders).all(func(path: String) -> bool: return path.is_empty() or not DirAccess.dir_exists_absolute(path)),
 			"追加形式の元ファイルと変換キャッシュを外す"):
 		return
 	if not _check(readback.open(moved.path_join("シナリオ.json")) == OK,
@@ -564,16 +564,20 @@ func _extended_frames_match(canvas: Control, still_count: int, video_count: int)
 	return stills == still_count and advanced == video_count
 
 
-# 動画は連番画像でなく、取り込んだ1本の .ogv で持つ。
+# 動画は連番画像でなく、元の動画（GoZen で読む）か取り込んだ1本の .ogv で持つ。
 func _is_movie(track: Dictionary) -> bool:
-	return track.get("video") is Dictionary and String(track.video.get("stream", "")).ends_with(".ogv") \
+	return track.get("video") is Dictionary and not String(track.video.get("stream", "")).is_empty() \
 		and not track.has("frame_clip")
 
 
-# 帯が使う取り込み済み素材のフォルダー（動画は .ogv の、GIF はコマ画像の場所）。
+# 帯が使う取り込み済み素材のフォルダー（動画は .ogv か音声 WAV の、GIF はコマ画像の場所）。
+# 元の動画をそのまま読む無音の動画は、取り込みで何も作らないので空。
 func _media_folder(track: Dictionary) -> String:
 	if _is_movie(track):
-		return String(track.video.stream).get_base_dir()
+		var stream := String(track.video.stream)
+		if stream.get_extension() == "ogv":
+			return stream.get_base_dir()
+		return String(track.video.get("sound", "")).get_base_dir()
 	return String(track.frame_clip.images[0].source).get_base_dir()
 
 

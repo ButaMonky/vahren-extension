@@ -193,18 +193,23 @@ func _with_audio() -> void:
 	while board._media_import_thread != null and Time.get_ticks_msec()<deadline:
 		await process_frame
 	await _settle()
-	DirAccess.remove_absolute(source)
 	var track := board._current()
 	_check(track.video.file == source and not track.video.get("sound","").is_empty(),"MP4に差し替え")
 	if track.video.file != source:
+		DirAccess.remove_absolute(source)
 		return
-	_check(String(track.video.get("stream", "")).ends_with(".ogv") and not track.has("frame_clip"), "MP4は連番画像でなく動画のまま持つ")
-	imported_folders.append(ProjectSettings.globalize_path(track.video.stream).get_base_dir())
+	_check(not String(track.video.get("stream", "")).is_empty() and not track.has("frame_clip"), "MP4は連番画像でなく動画のまま持つ")
+	# 元の動画をそのまま読む場合は、元のファイルを帯が使うので、試験の終わりまで残す。
+	imported_folders.append(ProjectSettings.globalize_path(track.video.sound).get_base_dir())
 	_check(Board.Cuts.validate(board.shot).is_empty(),"音声付きの帯を検証")
 	var at: float = track.start+0.2
 	var sample := Board.Cuts.sample(board.shot,at)
 	_check(sample.audio.is_empty() and board.shot.tracks.size()==1,"追加の音声帯や意図しない再生がない")
 	var art: Dictionary = board._canvas._frame_clip_art(sample.portraits[0])
+	# 動画の絵は小さな画面に描いてから使うので、描き終わるのを待って読む。
+	for i in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
 	_check(not art.is_empty() and art.texture.get_image().get_pixel(1,1).r>0.9,"動画の赤いコマを表示")
 	var audio := _field("Audio") as CheckBox
 	_check(not audio.disabled,"音声付き有効")
@@ -217,3 +222,4 @@ func _with_audio() -> void:
 	board._canvas._sync_audio([],at)
 	var looped := Board.Cuts.sample(board.shot,at+1.0)
 	_check(looped.audio.size()==1 and is_equal_approx(looped.audio[0].offset,0.2),"音声もループ")
+	DirAccess.remove_absolute(source)
