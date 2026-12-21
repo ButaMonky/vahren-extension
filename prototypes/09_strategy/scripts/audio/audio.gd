@@ -20,7 +20,8 @@
 #     set_bus_effects("BGM", [{"type": "reverb", ...}])  /  set_bus_preset("SE:mini", "mini")
 extends Node
 
-const DataLoader := preload("res://scripts/data_loader.gd")
+# JSON を読むだけなので、起動を重くする data_loader.gd ではなく小さな部品を使う。
+const JsonFile := preload("res://scripts/common/json_file.gd")
 
 const CURVES := {"linear": 0, "equal_power": 1, "s": 2, "db": 3}
 const MIN_BGM_LOOP_SECONDS := 0.001
@@ -79,7 +80,7 @@ func _ready() -> void:
 
 
 func reload_data() -> void:
-	cfg = DataLoader.load_json("res://data/audio/audio.json")
+	cfg = JsonFile.read("res://data/audio/audio.json")
 	if cfg == null:
 		cfg = {}
 	tracks = cfg.get("tracks", {}).duplicate(true)
@@ -95,7 +96,7 @@ func reload_data() -> void:
 		for f in files:
 			if not f.ends_with(".json"):
 				continue
-			var d = DataLoader.load_json("res://data/audio/local/" + f)
+			var d = JsonFile.read("res://data/audio/local/" + f)
 			if d == null:
 				continue
 			for k in ["tracks", "sounds", "cues", "presets", "roots"]:
@@ -643,7 +644,7 @@ func save_track(id: String) -> bool:
 	var src := String(tr.get("_from", ""))
 	if src == "":
 		return false
-	var d = DataLoader.load_json(src)
+	var d = JsonFile.read(src)
 	if d == null:
 		return false
 	var t2: Dictionary = tr.duplicate(true)

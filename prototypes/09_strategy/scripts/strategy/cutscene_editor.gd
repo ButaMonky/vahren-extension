@@ -41,7 +41,8 @@ const Waveform := preload("cutscene_waveform.gd")
 const WavPrepared := preload("cutscene_wav_drop_prepared.gd")
 const WavColdPreview := preload("cutscene_wav_preview_playback_prepare.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
-const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
+# 立ち絵の動きの編集画面は開いたときに読み込む（約6千行あり、起動のたびに組み立てると遅くなる）。
+const MOTION_MAKER_PATH := "res://scripts/editor/motion_maker.gd"
 const ObjectGuide := preload("cutscene_object_guide.gd")
 const ReloadPng := preload("cutscene_preview_png_reload.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
@@ -9021,7 +9022,7 @@ func _open_scene_motion() -> void:
 	window.visible = false
 	window.force_native = true
 	add_child(window)
-	var maker := MotionMaker.new()
+	var maker = load(MOTION_MAKER_PATH).new()
 	maker.name = &"StoryMotionEditorMaker"
 	window.add_child(maker)
 	maker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
