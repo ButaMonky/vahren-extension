@@ -24,6 +24,8 @@ const READ_COUNT_LIMIT := 8
 const WARN_LIMIT := 256
 # 控え（multiobject 用）の番号。
 const SAVE_SLOT := 19
+# 受け渡し札の1回の文での枚数の上限。
+const TOKEN_LIMIT := 8
 const SLOT_COUNT := 20
 
 
@@ -187,7 +189,11 @@ static var _slots: Array = []
 static var _snaps := {}
 static var _next_pic := 1
 static var _used := 0
+# 1文の中で札から入れた画素の合計（置き換えで _used が戻っても減らさない。仕事量の上限）。
+static var _put_work := 0
 static var _readbacks := 0
+# 受け渡し札（getpixeldata、3e）：{data, w, h, fmt}。1回の文で TOKEN_LIMIT 枚まで。文の終わりで捨てる。
+static var _tokens: Array = []
 static var _touched := false
 # 画素の記憶を作った回数（画素の関数を呼ばない文では増えない。試験用）。
 static var _sessions_made := 0
@@ -273,7 +279,9 @@ static func _end_session() -> void:
 		_snaps.clear()
 		_next_pic = 1
 		_used = 0
+		_put_work = 0
 		_readbacks = 0
+		_tokens.clear()
 		_touched = false
 
 
@@ -692,3 +700,74 @@ static func _store_pixel(b: Buf, i: int, argb: int, blend: int) -> void:
 	b.diff[p + 3] = sa
 	b.mask[i] = 255
 	b.dirty = true
+
+
+# ---- 受け渡し札（getpixeldata・putpixeldata、3e） ----
+# 札は「今の中身の写し」を Godot 側に置き、Lua には番号だけを返す（Lua は中身を見られない）。1回の文の中だけ有効。
+# 写しの画素は文の上限（_used）に数える。戻り値は札の番号（1〜8）に幅・高さを詰めた整数：札 | 幅 << 8 | 高さ << 24。0 は失敗。
+# fmt：0＝rgba、1＝bgra（写しの並びはそのまま持ち、形式の違いは putpixeldata の入れ替えで扱う）。
+static func pixel_data_get(idx: Variant, fmt: Variant) -> int:
+	var b := _slot(idx)
+	if b == null or int(idx) == SAVE_SLOT or _tokens.size() >= TOKEN_LIMIT:
+		return 0
+	var cost := b.w * b.h
+	if _used + cost > PIXEL_LIMIT:
+		_warn("data", "画素の関数で持てる量（%d 画素）を超えたので受け渡し札を作れません" % PIXEL_LIMIT)
+		return 0
+	_used += cost
+	# Packed 配列は参照で渡るので複製する（このあと書かれても札は変わらない）。
+	_tokens.append({"data": b.cur.duplicate(), "w": b.w, "h": b.h, "fmt": int(fmt)})
+	return _tokens.size() | (b.w << 8) | (b.h << 24)
+
+
+# 札の中身で、バッファを新しい中身にする（下地は札の写し、書いた所は全部）。
+# w・h は札の大きさ以下に収める。frm（idx 1）は画面と同じ大きさのときだけ。札が無効・上限超え・大きさ違いは 0 を返し何も変えない。
+# 戻り値：幅 | 高さ << 16（0 は失敗）。
+static func pixel_data_put(idx: Variant, token: Variant, w: Variant, h: Variant, fmt: Variant) -> int:
+	if not _active or not _touched:
+		return 0
+	# Lua の数は Godot へ float で届く。
+	var i := _coord(idx)
+	var n := _coord(token)
+	if i < 0 or i >= SAVE_SLOT:
+		return 0
+	if n < 1 or n > _tokens.size():
+		return 0
+	var tok: Dictionary = _tokens[n - 1]
+	var width := _coord(w)
+	var height := _coord(h)
+	if width < 1 or height < 1:
+		return 0
+	width = mini(width, int(tok.w))
+	height = mini(height, int(tok.h))
+	if i == 1 and (width != 1920 or height != 1080):
+		return 0
+	var cost := width * height * 2
+	var old := _slots[i] as Buf
+	if _used - (old.cost if old != null else 0) + cost > PIXEL_LIMIT:
+		_warn("data", "画素の関数で持てる量（%d 画素）を超えたので札を入れられません" % PIXEL_LIMIT)
+		return 0
+	if _put_work + cost > PIXEL_LIMIT:
+		_warn("data", "1文で札から入れられる量（%d 画素）を超えたので入れられません" % PIXEL_LIMIT)
+		return 0
+	_put_work += cost
+	var bytes := _fit(Image.create_from_data(int(tok.w), int(tok.h), false, Image.FORMAT_RGBA8, tok.data), width, height)
+	if int(fmt) != int(tok.fmt):
+		bytes = _swap_red_blue(bytes)
+	if old != null:
+		pixel_drop(i)
+	_make(i, width, height, bytes, cost)
+	var b: Buf = _slots[i]
+	b.diff = bytes.duplicate()
+	b.mask.fill(255)
+	b.dirty = true
+	return width | (height << 16)
+
+
+# RGBA8 の並びの赤と青を入れ替える（4 バイトを 1 つの整数として扱う）。
+static func _swap_red_blue(bytes: PackedByteArray) -> PackedByteArray:
+	var ints := bytes.to_int32_array()
+	for k in ints.size():
+		var v: int = ints[k]
+		ints[k] = (v & -16711936) | ((v & 255) << 16) | ((v >> 16) & 255)
+	return ints.to_byte_array()
