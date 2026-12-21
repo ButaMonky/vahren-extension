@@ -35,6 +35,7 @@ const TRIANGLE_STEPS := 4
 const SAMPLER_MODES := {"clip": 0, "clamp": 1, "loop": 2, "mirror": 3, "dot": 4}
 const DrawShader := preload("res://shaders/cutscene_script_draw.gdshader")
 const BlendShader := preload("res://shaders/cutscene_script_blend.gdshader")
+const PixelsShader := preload("res://shaders/cutscene_script_pixels.gdshader")
 # 仮想バッファ（段階2d）の上限（仕様書 3.3）。
 const PASS_LIMIT := 32
 const SIDE_LIMIT := 4096
@@ -47,6 +48,14 @@ const BLEND_ORDER := ["none", "add", "sub", "mul", "screen", "overlay", "light",
 const BUFFER_BLEND_ALIAS := {"alpha_add": "add", "alpha_add2": "add", "rgba_add": "add", "alpha_max": "none", "alpha_sub": "none"}
 # 同じ内容のログを何度も出さない。
 static var _warned := {}
+
+
+# 今ある差分・印の ImageTexture の数（試験用。描き手が作ると増え、捨てると減る）。
+static func pixel_texture_count() -> int:
+	var total := 0
+	for key: Variant in Drawer._pixel_count:
+		total += int(Drawer._pixel_count[key])
+	return total
 # 舞台（下の絵）の大きさ。
 # 下の絵を指す描く回の番号（本物の回は 0 から）。
 const FRAME_PASS := -1
@@ -82,7 +91,8 @@ static func make_stage(result: Dictionary, scale: float, depth := 0.0) -> Dictio
 		"script_draw": {"places": places, "polys": polys_of(list), "plan": plan,
 			"depth": depth, "scale": maxf(scale, 1e-3),
 			"effect_all": bool(result.get("effect_all", false)), "blend": str(result.get("blend", "none")),
-			"reads_frame": bool(plan.get("reads_frame", false)), "reads_layers": plan.get("reads_layers", [])}}
+			"reads_frame": bool(plan.get("reads_frame", false)), "reads_layers": plan.get("reads_layers", []),
+			"pixels": result.get("pixels", {})}}
 
 
 # 描く段が読むほかの段の絵（{layer, after} の並び）。canvas がその段の物の子画面を作る。
@@ -241,7 +251,8 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 	var buffers := buffer_spec(plan, basis, surface, object_rect(rect, basis, surface))
 	buffers["layers"] = data.get("layers", {})
 	if not buffers.passes.is_empty():
-		result.append({"buffers": buffers})
+		# 差分の絵（Image）は比べる値に入れない。Drawer が取り出す（show_pieces）。
+		result.append({"buffers": buffers, "tables": data.get("pixels", {})})
 	# frm への書き込み（段階2h）：色で画面を覆う→画面に合わせた絵を重ねる、の順（draw・drawpoly より下）。
 	var to_surface := Transform2D(Vector2(surface.x / FRAME_SIZE.x, 0.0), Vector2(0.0, surface.y / FRAME_SIZE.y), Vector2.ZERO)
 	var screen_corners := [Vector2.ZERO, Vector2(FRAME_SIZE.x, 0.0), FRAME_SIZE, Vector2(0.0, FRAME_SIZE.y)]
@@ -329,6 +340,18 @@ static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, 
 			var piece := {"source": "after", "color": Color(1.0, 1.0, 1.0, alpha), "blend": str(entry.blend),
 				"dot": str(entry.sampler) == "dot"}
 			var points := PackedVector2Array()
+			if kind == "pixels":
+				# 画素の差分（段階3b）：描く回の左上に、画素のまま（拡大せず）置く。
+				piece.source = "pixels"
+				piece.hash = int(ref.hash)
+				piece.dot = true
+				piece.blend = "none"
+				piece.color = Color.WHITE
+				points = PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), Vector2(size), Vector2(0.0, size.y)])
+				piece.uvs = PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
+				piece.points = points
+				built.append(piece)
+				continue
 			if kind == "input":
 				var uvs := PackedVector2Array()
 				for corner: Vector2 in centered_corners(rect.size):
@@ -389,6 +412,8 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 				_plan_clear(state, entry)
 			"draw":
 				_plan_draw(state, entry)
+			"pixels":
+				_plan_pixels(state, entry)
 	var final: Dictionary = state.refs.get(state.object_image, {"kind": "none"})
 	var roots: Array = state.frm_refs.duplicate()
 	if auto_final:
@@ -604,6 +629,47 @@ static func _plan_draw(state: Dictionary, entry: Dictionary) -> void:
 			return
 		buffer.ref = {"kind": "pass", "pass": open_pass.id, "size": buffer.size, "region": Rect2(), "src": buffer.size}
 	open_pass.items.append(item)
+
+
+# 画素の差分（段階3b）。その時点のバッファの絵を敷いた新しい描く回に、差分を重ねる。
+# obj は新しい物の画像（img）になり、tmp・cache は今の絵がその回になる。frm は 3d まで何もしない。
+static func _plan_pixels(state: Dictionary, entry: Dictionary) -> void:
+	var buf := str(entry.get("buf"))
+	if buf == "frm" or not entry.has("hash"):
+		return
+	var size := _op_size(entry, Vector2.ZERO)
+	if size.x < 1.0 or size.y < 1.0:
+		return
+	var base := {"kind": "none"}
+	if buf == "obj":
+		base = state.refs.get(int(entry.get("prev", 0)), base)
+		if str(base.kind) == "none":
+			base = {"kind": "input"}
+	elif state.buffers.has(buf):
+		base = state.buffers[buf].ref
+	var made: Variant = _open_pass(state, size, {"kind": "none"})
+	if made == null:
+		if buf == "obj":
+			state.refs[int(entry.get("img", 0))] = base
+			state.object_image = int(entry.get("img", 0))
+		return
+	if not str(base.kind) in ["none", "blank"]:
+		# 下地は左上を合わせる（大きさが違えば切り取る・透明で足す）。input（物の元の絵）は
+		# ここでは大きさが分からないので中心合わせのまま（画素の関数は物と同じ大きさで開くので、ふつうは同じ大きさ）。
+		var place := _still_place()
+		var base_size: Vector2 = base.get("size", size)
+		if str(base.kind) != "input":
+			place.ox = (size.x - base_size.x) * 0.5
+			place.oy = (size.y - base_size.y) * 0.5
+		made.items.append({"ref": _read_ref(state, base), "place": place, "blend": "none", "sampler": "clip"})
+	made.items.append({"ref": {"kind": "pixels", "hash": int(entry.hash), "size": size}, "place": _still_place(),
+		"blend": "none", "sampler": "clip"})
+	var ref := {"kind": "pass", "pass": made.id, "size": size, "region": Rect2(), "src": size}
+	if buf == "obj":
+		state.refs[int(entry.get("img", 0))] = ref
+		state.object_image = int(entry.get("img", 0))
+	else:
+		state.buffers[buf] = {"ref": ref, "size": size}
 
 
 # 新しい描く回。前の絵 base を下に敷く。上限を超えたら null（描かない）。
@@ -832,6 +898,9 @@ class Drawer extends Control:
 	# 子画面の画素の合計（canvas 全体で 33,554,432 まで）。Drawer ごとの使用量を覚える。
 	static var _pixel_use := {}
 	static var _over_logged := false
+	# 差分の ImageTexture の数（Drawer ごと）。ScriptRender.pixel_texture_count が合計する。
+	static var _pixel_count := {}
+	var _pixel_cache := {}
 	var _groups: Array[Control] = []
 	var _slots: Array[BufferPass] = []
 	var _textures := {}
@@ -843,11 +912,16 @@ class Drawer extends Control:
 	func show_pieces(list: Array, before_image: Texture2D, after_image: Texture2D, figure_image: Texture2D) -> void:
 		var rest := list
 		var spec := {}
+		var tables := {}
 		if not list.is_empty() and list[0] is Dictionary and list[0].has("buffers"):
 			spec = list[0].buffers
+			# 差分の Image は比べる値（呼び出し側の values）に残さない。
+			if list[0].has("tables"):
+				tables = list[0].tables
+				list[0].erase("tables")
 			rest = list.slice(1)
 		# 下の絵（段階2h）は、段の項目の before として canvas が渡す。
-		_update_buffers(spec, after_image, before_image)
+		_update_buffers(spec, after_image, before_image, tables)
 		var resolved := []
 		for piece: Dictionary in rest:
 			if str(piece.get("source", "")) == "buffer":
@@ -882,7 +956,7 @@ class Drawer extends Control:
 			_groups[i].show_run(runs[i], before_image, after_image, figure_image)
 
 	# 仮想バッファの子画面を、描く回の数に合わせる。内容か入力の絵が変わったときだけ描き直す。
-	func _update_buffers(spec: Dictionary, after_image: Texture2D, below_image: Texture2D = null) -> void:
+	func _update_buffers(spec: Dictionary, after_image: Texture2D, below_image: Texture2D = null, tables := {}) -> void:
 		var passes: Array = spec.get("passes", [])
 		var mine := 0
 		for built: Dictionary in passes:
@@ -917,11 +991,37 @@ class Drawer extends Control:
 					_textures[int(number)] = layer_textures[number]
 		for i in passes.size():
 			_textures[int(passes[i].id)] = _slots[i].get_texture()
+		_update_pixels(passes, tables)
 		for i in passes.size():
 			if _slots[i].show_spec(passes[i], _textures, after_image):
 				changed = true
 		if changed and not passes.is_empty():
 			rearm()
+
+	# 差分・印の ImageTexture を、hash が同じなら使い回し、使わなくなった物は捨てる。
+	func _update_pixels(passes: Array, tables: Dictionary) -> void:
+		var kept := {}
+		for built: Dictionary in passes:
+			for piece: Dictionary in built.pieces:
+				if str(piece.source) != "pixels":
+					continue
+				var key := int(piece.hash)
+				if kept.has(key):
+					continue
+				if _pixel_cache.has(key):
+					kept[key] = _pixel_cache[key]
+				elif tables.has(key):
+					var table: Dictionary = tables[key]
+					kept[key] = {"diff": ImageTexture.create_from_image(table.image),
+						"mask": ImageTexture.create_from_image(table.mask)}
+		_pixel_cache = kept
+		for key: int in kept:
+			_textures["d%d" % key] = kept[key].diff
+			_textures["m%d" % key] = kept[key].mask
+		if kept.is_empty():
+			_pixel_count.erase(get_instance_id())
+		else:
+			_pixel_count[get_instance_id()] = kept.size() * 2
 
 	# 子画面の数を needed にそろえる。後ろの回が前の回を子に持つ形（内側が先に描かれる）につなぐ。
 	func _fit_slots(needed: int) -> void:
@@ -970,10 +1070,13 @@ class Drawer extends Control:
 		_spec = {}
 		_after = null
 		_below = null
+		_pixel_cache = {}
+		_pixel_count.erase(get_instance_id())
 		_pixel_use.erase(get_instance_id())
 
 	func _exit_tree() -> void:
 		_pixel_use.erase(get_instance_id())
+		_pixel_count.erase(get_instance_id())
 
 
 # 仮想バッファの1つの描く回。自前の子画面（SubViewport）に、前の絵を敷いてから四角を順に描く。
@@ -1023,7 +1126,7 @@ class BufferPass extends SubViewport:
 				continue
 			var blend := str(piece.blend)
 			var custom := BLEND_ORDER.find(blend) > 3
-			var key := "%s|%s|%s|%s" % [piece.source, piece.get("pass", piece.get("tex_id", -1)), piece.dot, blend]
+			var key := "%s|%s|%s|%s" % [piece.source, piece.get("pass", piece.get("tex_id", piece.get("hash", -1))), piece.dot, blend]
 			if layer == null or custom or key != last_key:
 				if custom:
 					# 下の絵を読む合成は、その直前までの絵を写してから重ねる。
@@ -1035,13 +1138,15 @@ class BufferPass extends SubViewport:
 				layer.size = Vector2(size)
 				layer.image = texture
 				layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if piece.dot else CanvasItem.TEXTURE_FILTER_PARENT_NODE
-				layer.material = _material_of(blend)
+				layer.material = _pixel_material(piece) if str(piece.source) == "pixels" else _material_of(blend)
 				add_child(layer)
 				last_key = "" if custom else key
 			layer.items.append(piece)
 			layer.queue_redraw()
 
 	func _texture_of(piece: Dictionary) -> Texture2D:
+		if str(piece.source) == "pixels":
+			return _used.get("d%d" % int(piece.hash))
 		if str(piece.source) == "buffer":
 			return _used.get(int(piece.pass))
 		if str(piece.source) == "after":
@@ -1049,6 +1154,14 @@ class BufferPass extends SubViewport:
 		if str(piece.source) == "texture":
 			return piece.get("texture")
 		return null
+
+	# 画素の差分：印が 0 の所は捨て、残りは差分の色をそのまま書く（透明度も置き換え）。
+	func _pixel_material(piece: Dictionary) -> Material:
+		var mask: Texture2D = _used.get("m%d" % int(piece.hash))
+		var drawing := ShaderMaterial.new()
+		drawing.shader = PixelsShader
+		drawing.set_shader_parameter("mask", mask)
+		return drawing
 
 	func _material_of(blend: String) -> Material:
 		var mode := BLEND_ORDER.find(blend)

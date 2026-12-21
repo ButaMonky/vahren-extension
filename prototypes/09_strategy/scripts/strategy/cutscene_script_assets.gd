@@ -156,6 +156,8 @@ static func cache_count() -> int:
 # 共有の記憶を全部空にする（作品を出し直すとき）。
 static func clear() -> void:
 	_images.clear()
+	_pixel_images.clear()
+	_pixel_total = 0
 	_sizes.clear()
 	_own_sizes.clear()
 	_movies.clear()
@@ -374,6 +376,112 @@ static func image_ref(path: String) -> Dictionary:
 	if loaded.is_empty():
 		return {}
 	return {"kind": "texture", "texture": loaded.texture, "size": loaded.size, "region": Rect2(), "src": loaded.size}
+
+
+# ---- 画素の関数が読む絵（#2673 段階3a） ----
+# 画素の係（cutscene_script_pixels.gd）が CPU で下地にする絵。RGBA8 の Image を返す（読めなければ null）。
+# resolve の安全の決まりを通す。中身はファイルから決まるので canvas の間で共有してよい（static）。
+# 記憶は 16 個・合計 8,388,608 画素まで（古い物から捨てる）。ファイルの更新の確かめ方は read_image と同じ（変更時刻も鍵）。
+const PIXEL_ENTRIES := 16
+const PIXEL_TOTAL := 8388608
+static var _pixel_images := {}
+static var _pixel_total := 0
+
+
+static func pixel_image(path: String) -> Image:
+	var resolved := _checked(path)
+	if resolved.is_empty():
+		return null
+	var key := "image|%s|%d" % [resolved, _stamp(resolved)]
+	if _pixel_images.has(key):
+		return _pixel_images[key]
+	var image: Image = null
+	var bytes := _file_bytes(resolved)
+	if not bytes.is_empty():
+		image = _decode(bytes, resolved.get_extension().to_lower())
+	if image == null and ResourceLoader.exists(resolved, "Texture2D"):
+		var texture := ResourceLoader.load(resolved, "Texture2D") as Texture2D
+		if texture != null and texture.get_width() <= SIDE_LIMIT and texture.get_height() <= SIDE_LIMIT:
+			image = texture.get_image()
+	if image == null or image.is_empty():
+		_warn(path, "画像を読めません")
+		return null
+	return _pixel_remember(key, image)
+
+
+# load("figure") の名前の図形（今の図形の作り方）か、SVG ファイルの絵。読めなければ null。
+static func pixel_figure(args: Array) -> Image:
+	if args.is_empty():
+		return null
+	if not str(args[0]) in FIGURE_NAMES:
+		return pixel_image(str(args[0]))
+	var key := "figure|%s" % [args]
+	if _pixel_images.has(key):
+		return _pixel_images[key]
+	var ref := figure_ref(args)
+	if ref.is_empty():
+		return null
+	var image := _ref_image(ref)
+	if image == null:
+		return null
+	return _pixel_remember(key, image)
+
+
+# 動画（コマ送り素材）の、秒（index が 0 以上ならその番号）のコマの絵。読めなければ null。
+static func pixel_movie(path: String, seconds: float, index: int = -1) -> Image:
+	var info := movie_info(path)
+	if info.is_empty():
+		return null
+	var count: int = info["count"]
+	var at := clampi(index, 0, count - 1) if index >= 0 else FrameTiming.frame_at(info["timing"], snappedf(seconds, 0.000000001))
+	var sources: Array = info["sources"]
+	var sheet := sources.size() == 1
+	var loaded := pixel_image(str(info["clip"]["images"][0 if sheet else at]["source"]))
+	if loaded == null:
+		return null
+	if not sheet:
+		return loaded
+	var size: Vector2 = info["size"]
+	var rect := Rect2i(Vector2i(int(at * size.x), 0), Vector2i(size)).intersection(Rect2i(Vector2i.ZERO, loaded.get_size()))
+	if not rect.has_area():
+		return null
+	return loaded.get_region(rect)
+
+
+# 絵の参照（texture と region）から RGBA8 の Image を作る。
+static func _ref_image(ref: Dictionary) -> Image:
+	var texture := ref.get("texture") as Texture2D
+	if texture == null:
+		return null
+	var image := texture.get_image()
+	if image == null or image.is_empty():
+		return null
+	var region: Rect2 = ref.get("region", Rect2())
+	if region.has_area():
+		image = image.get_region(Rect2i(region))
+	return image
+
+
+static func _pixel_remember(key: String, image: Image) -> Image:
+	if image.get_format() != Image.FORMAT_RGBA8:
+		image.convert(Image.FORMAT_RGBA8)
+	var count := image.get_width() * image.get_height()
+	# 1枚で上限を超える絵は記憶に入れず返すだけ（ほかを全部捨てても上限を超えるため）。
+	if count > PIXEL_TOTAL:
+		return image
+	while not _pixel_images.is_empty() and (_pixel_images.size() >= PIXEL_ENTRIES or _pixel_total + count > PIXEL_TOTAL):
+		var oldest: Variant = _pixel_images.keys()[0]
+		var old: Image = _pixel_images[oldest]
+		_pixel_total -= old.get_width() * old.get_height()
+		_pixel_images.erase(oldest)
+	_pixel_images[key] = image
+	_pixel_total += count
+	return image
+
+
+# 画素の関数用の記憶の数（試験用）。
+static func pixel_cache_count() -> int:
+	return _pixel_images.size()
 
 
 # ---- 5. Lua から呼ぶ測る道具 ----

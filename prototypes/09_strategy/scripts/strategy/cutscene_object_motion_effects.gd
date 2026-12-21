@@ -72,6 +72,8 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	# 描いたら外す。obj.effect() を引数なしで呼んでいたら、描く段の前へ移す。slot は描く段の位置。
 	var drop_later := false
 	var slot := -1
+	# スクリプト制御の順番（0 から）。効果の並びの上から数え、context["script_order"] に入れて渡す（画素の物の鍵、#2673 段階3a）。
+	var script_order := 0
 	# 効果で動かす前の位置。AviUtl2 の obj.ox・obj.oy（効果でずらした量）はここからの差。
 	var origin := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
 	# オブジェクト分割の後の個別オブジェクトの効果は、分けた破片ひとつずつの位置に掛ける（描くときに使う）。
@@ -100,6 +102,9 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 			else:
 				_arrange(item, pose, origin)
 			continue
+		if String(item.filter_name) == "スクリプト制御":
+			context["script_order"] = script_order
+			script_order += 1
 		var extra := _one(kind, item, pose, float(at) if at is float or at is int else age,
 			float(span) if span is float or span is int else length, int(item.get("seed", seed)), context)
 		for stage_at in extra.size():
