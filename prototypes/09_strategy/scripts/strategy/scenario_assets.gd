@@ -867,6 +867,9 @@ func replacement_problem(kind: String, path: String) -> String:
 				return Canvas.ExternalAudio.MISSING_PROBLEM
 			if Canvas.probe_audio_length(path) < 0.0:
 				return AUDIO_REPLACEMENT_PROBLEM
+		"video":
+			if path.get_extension().to_lower() != "ogv":
+				return "取り込んだ動画（.ogv）を選んでください。"
 		"gpu_font":
 			if Cuts.Gpu.load_font(path) == null:
 				return "開けるTTF・OTF・TTCの書体を選んでください。"
@@ -1231,6 +1234,11 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 				for field: Dictionary in Cuts.Gpu.asset_fields(track):
 					_ref(out, field.owner, field.key, field.get("kind", "image"), _with_field(context, field.slot, field.label))
 			Cuts.FRAME_CLIP:
+				# 動画ファイルの物は、取り込んだ .ogv と音声の WAV を作品へ運ぶ。
+				var video: Variant = track.get("video")
+				if video is Dictionary:
+					_ref(out, video, "stream", "video", _with_field(context, "video/stream", "動画ファイル"))
+					_ref(out, video, "sound", "audio", _with_field(context, "video/sound", "動画ファイルの音声"))
 				var clip: Variant = track.get("frame_clip")
 				if not clip is Dictionary or not clip.get("images") is Array:
 					continue

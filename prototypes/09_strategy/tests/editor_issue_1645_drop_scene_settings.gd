@@ -69,10 +69,10 @@ func _drop(files: PackedStringArray, toggle := false) -> void:
 	while board._media_import_thread != null and Time.get_ticks_msec() < deadline:
 		await process_frame
 	await _settle()
-	_check(board._media_import_thread == null and board._current().has("frame_clip"), "映像を選択")
+	_check(board._media_import_thread == null and board._current().has("video"), "映像を選択")
 	for track: Dictionary in board.shot.tracks:
-		if track.has("frame_clip"):
-			folders.append(ProjectSettings.globalize_path(track.frame_clip.images[0].source).get_base_dir())
+		if track.has("video") and not String(track.video.get("stream", "")).is_empty():
+			folders.append(ProjectSettings.globalize_path(track.video.stream).get_base_dir())
 
 
 # シーン名・分類を維持し、空でない場合と複数同時の場合は設定を変えない。
@@ -117,6 +117,6 @@ func _exercise(extent: Vector2i, video: String, silent: String, cover: String) -
 	_check(board.shot.scene_settings == original and board.shot.tracks.size() == 2, "複数同時なら変更しない")
 	board.edit_shot(initial.duplicate(true))
 	await _drop([cover])
-	_check(board._current().frame_clip.frames == 1 and board._current().video.audio, "音声付き1コマ")
+	_check(board._current().has("video") and board._current().video.audio, "音声付き1コマ")
 	_check(board.shot.scene_settings == original, "音声扱いなら設定を変えない")
 	await _switch_option(board, OPTION, true, false)

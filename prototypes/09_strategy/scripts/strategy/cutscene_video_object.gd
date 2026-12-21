@@ -4,6 +4,7 @@ extends RefCounted
 const Media := preload("cutscene_media_import.gd")
 const VideoSlider := preload("cutscene_track_bar.gd")
 const Caption := preload("cutscene_number_caption.gd")
+const STREAM_KEYS := ["stream", "width", "height", "fps", "alpha"]
 
 
 static func initialize(track: Dictionary, center: Vector2) -> void:
@@ -13,7 +14,8 @@ static func initialize(track: Dictionary, center: Vector2) -> void:
 
 static func build(board: Control, track: Dictionary) -> void:
 	var video: Dictionary = track.video
-	_number(board, track, "再生位置", "position", 0.0, maxf(30.0,video.position), 0.001)
+	# 動画の長さまで指定できる（未指定の間は30秒まで）。
+	_number(board, track, "再生位置", "position", 0.0, maxf(float(video.get("duration", 0.0)) if video.get("duration", 0.0) > 0.0 else 30.0, video.position), 0.001)
 	_number(board, track, "再生速度", "speed", 1.0, 400.0, 0.01)
 	var file := Caption.new()
 	file.key.hide()
@@ -89,8 +91,16 @@ static func _choose(board: Control, track: Dictionary) -> void:
 
 
 # ファイル指定とドロップで同じ素材参照を使う。音声の有無は追加時だけ選び直す。
+# 動画は .ogv のまま再生する（stream）。GIF だけは従来どおりコマ送り素材にする。
 static func attach(track: Dictionary, entry: Dictionary) -> void:
-	track.frame_clip = entry.clip
+	for key in STREAM_KEYS:
+		track.video.erase(key)
+	if entry.has("video"):
+		track.erase("frame_clip")
+		for key in STREAM_KEYS:
+			track.video[key] = entry.video[key]
+	else:
+		track.frame_clip = entry.clip
 	track.video.file = entry.source
 	track.video.sound = entry.get("audio", "")
 	track.video.duration = entry.duration
@@ -98,9 +108,13 @@ static func attach(track: Dictionary, entry: Dictionary) -> void:
 		track.video.audio = false
 
 
+static func can_attach(entry: Dictionary) -> bool:
+	return entry.has("video") or entry.has("clip")
+
+
 # 取り込み中の場面変更は呼び出し側で照合済み。元の帯の段、時刻、キーを保持する。
 static func apply(board: Control, entries: Array[Dictionary], id: String) -> bool:
-	if entries.size()!=1 or not entries[0].has("clip"):
+	if entries.size()!=1 or not can_attach(entries[0]):
 		return false
 	var entry := entries[0]
 	for track: Dictionary in board.shot.tracks:

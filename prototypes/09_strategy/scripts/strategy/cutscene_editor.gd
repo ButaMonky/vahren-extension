@@ -4726,14 +4726,16 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 		var source := String(entry.source)
 		var title := source.get_file().get_basename()
 		var audio := String(entry.get("audio", ""))
-		var layer_video := target.has("separate_audio") and entry.has("clip") and not audio.is_empty()
+		# 動画は音声の有無にかかわらず「動画ファイル」の物にする。GIF はコマ送りの帯のまま。
+		var layer_video := entry.has("video")
+		var separate_audio: bool = target.get("separate_audio", true)
 		var tracks: Array[Dictionary] = []
-		if entry.has("clip"):
+		if entry.has("clip") or layer_video:
 			var picture := _new_track(Cuts.FRAME_CLIP, "", model)
 			if layer_video:
 				VideoObject.initialize(picture, Cuts.STAGE_SIZE * 0.5)
 				VideoObject.attach(picture, entry)
-				picture.video.audio = not target.separate_audio
+				picture.video.audio = not audio.is_empty() and not separate_audio
 			else:
 				picture.frame_clip = entry.clip
 				picture.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
@@ -4746,12 +4748,12 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 			picture.end = target.get("still_length", shot.duration)
 			picture.name = title
 			tracks.append(picture)
-		if not audio.is_empty() and (not layer_video or target.separate_audio):
+		if not audio.is_empty() and (not layer_video or separate_audio):
 			var sound := _new_track("audio", ProjectSettings.localize_path(audio), model)
 			if not tracks.is_empty():
 				sound.start = tracks[0].start
 			sound.end = tracks[0].end if layer_video else float(sound.start) + float(entry.audio_duration)
-			sound.name = title + ("（音声）" if entry.has("clip") else "")
+			sound.name = title + ("（音声）" if entry.has("clip") or layer_video else "")
 			model.duration = maxf(float(model.duration), sound.end)
 			tracks.append(sound)
 		for track in tracks:
@@ -5062,7 +5064,7 @@ class MediaDropJob extends RefCounted:
 			if rgba_bytes > MediaImport.MAX_RGBA_BYTES:
 				problem = FRAME_LIMIT_MESSAGE
 				break
-			capacity -= int(entry.get("track_count", 1)) + int(separate_audio and entry.has("clip") and not String(entry.get("audio", "")).is_empty())
+			capacity -= int(entry.get("track_count", 1)) + int(separate_audio and (entry.has("clip") or entry.has("video")) and not String(entry.get("audio", "")).is_empty())
 			if capacity < 0:
 				problem = TRACK_LIMIT_MESSAGE
 				break
@@ -5070,7 +5072,7 @@ class MediaDropJob extends RefCounted:
 			var entry: Dictionary = entries[0]
 			var direct: String = String(entry.get("source", ""))
 			# 既存分類・検査が済んだ、元ファイルのWAVだけ。変換物には追加しない。
-			if direct == entry.get("audio", "") and not entry.has("clip") and not entry.has("folder"):
+			if direct == entry.get("audio", "") and not entry.has("clip") and not entry.has("video") and not entry.has("folder"):
 				var ready: Dictionary = entry.get("wav_prepared", {})
 				if ready.is_empty():
 					ready = WavPrepared.new().prepare(direct, wav_view, {}, _is_cancelled)
@@ -5642,6 +5644,9 @@ func _object_label(track: Dictionary) -> String:
 				return file if not file.is_empty() else "モデルファイル"
 			if track.has("figure"):
 				return track.figure.type
+			if track.has("video") and not track.has("frame_clip"):
+				var movie := String(track.video.file).get_file()
+				return movie if not movie.is_empty() else _object_kind_name(track)
 			return track.get("frame_clip", {}).get("name", _object_kind_name(track))
 		"audio", "background", "portrait":
 			var file := String(track.get("source", "")).get_file()
@@ -11390,7 +11395,7 @@ func track_title(track: Dictionary) -> String:
 	if track.kind == Cuts.COMPOSITION:
 		return _composition_label(track)
 	if track.kind == Cuts.FRAME_CLIP:
-		if track.has("model_object") or track.has("frame_source"):
+		if track.has("model_object") or track.has("frame_source") or (track.has("video") and not track.has("frame_clip")):
 			return _object_label(track)
 		return track.get("frame_clip", {}).get("name", track.id)
 	return track.id

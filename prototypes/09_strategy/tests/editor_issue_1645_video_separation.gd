@@ -62,7 +62,7 @@ func _drop(at: float, separate: bool, blank: bool) -> void:
 	if not track.has("video"):
 		print(board._track_status.text)
 		return
-	folders.append(ProjectSettings.globalize_path(track.frame_clip.images[0].source).get_base_dir())
+	folders.append(ProjectSettings.globalize_path(track.video.stream).get_base_dir())
 	_check(track.video.audio != separate and track.video.file == source, "音声付きの初期状態")
 	var audio := board._fields.find_child("StoryVideoAudio", true, false) as CheckBox
 	_check(audio != null and audio.is_visible_in_tree() and audio.button_pressed != separate, "右欄の音声付き")

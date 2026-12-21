@@ -16,6 +16,7 @@ const NATIVE_AUDIO_BLOCK_FRAMES := 32768
 const NATIVE_AUDIO_MAX_SECONDS := 600.0
 const NATIVE_AUDIO_MAX_INPUT_BYTES := 256 * 1024 * 1024
 const FrameClip := preload("cutscene_frame_clip.gd")
+const VideoPlayback := preload("cutscene_video_playback.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
@@ -67,6 +68,8 @@ var _sounds := {}
 # 編集窓だけが変更する試聴用の倍率。作品のミックスと出力バスは共有しない。
 var monitor_gain := 1.0
 var _playing := {}
+# 動画ファイルの物の再生器（帯ごと）。
+var _videos: RefCounted
 var _audio_origins := {}
 var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
@@ -244,6 +247,7 @@ func present(document: Dictionary) -> void:
 	_drop_below_pictures()
 	_drop_layer_pictures()
 	shot = Cuts.upgrade_layer_order(document)
+	_keep_videos()
 	_frame_timings.clear()
 	_textures.clear()
 	_rigs.clear()
@@ -289,6 +293,8 @@ func _process(delta: float) -> void:
 	_resample_pixels()
 	if _choice_motion != null:
 		advance_choice(delta)
+	if _videos != null:
+		_videos.idle()
 	if is_visible_in_tree():
 		_refresh_particle_map_views()
 
@@ -1286,6 +1292,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
 					or a.get("figure") != b.get("figure") or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
+					or a.get("video_stream") != b.get("video_stream")
 					or a.get("model") != b.get("model")
 					or (a.offset != b.offset and _portrait_uses_clock(a))):
 				return true
@@ -1303,7 +1310,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 
 # 名前があってもリグに動きが無ければ、絵は時刻によらない。
 func _portrait_uses_clock(frame: Dictionary) -> bool:
-	return frame.has("frame_clip") or frame.has("model") or (frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip))
+	return frame.has("frame_clip") or frame.has("video_stream") or frame.has("model") or (frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip))
 
 
 # 一つの立ち絵の部品をすべて同じ透明面に描き、切り抜きはその後の一回で済ませる。
@@ -1381,7 +1388,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				art_pose.erase("figure_outline_size")
 				art_pose.erase("figure_outline_color")
 			var signature := [frame.source, art_pose, frame.get("figure"), frame.get("portrait_frame"), frame.get("frame_clip"),
-				frame.get("frame_tag"), local_time, frame.get("model"),
+				frame.get("frame_tag"), local_time, frame.get("model"), _video_signature(frame),
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
 			entry.frame = drawing
 			if force or entry.get("signature") != signature:
@@ -1512,7 +1519,7 @@ func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 	var mask: Dictionary = frame.get("mask", {})
 	var stroke := Cuts.figure_outline(frame.pose)
 	# フィルタ効果は影やぼかしで絵の外へ広がるため、切り出さずに舞台全体の面を使う。
-	if frame.blend != "normal" or (mask.is_empty() and stroke.is_empty()) or frame.has("frame_clip") \
+	if frame.blend != "normal" or (mask.is_empty() and stroke.is_empty()) or frame.has("frame_clip") or frame.has("video_stream") \
 			or ObjectFilterChain.active(frame) \
 			or frame.has("trail_key") or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
 			or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
@@ -2094,7 +2101,7 @@ func _sync_light_shadows(resolution: Vector2i) -> bool:
 # 物の絵の範囲（描くときの原点から）。AviUtl2 のフィルタ効果の中心X・Yはこの中心から測り、
 # 「サイズ固定」と「境界ぼかし」はこの大きさを使う。骨組みの立ち絵は分からないので原点（足元）の大きさ0。
 func _object_rect(frame: Dictionary) -> Rect2:
-	if frame.has("frame_clip") or frame.has("figure") or frame.has("model"):
+	if has_art(frame):
 		var art := _frame_clip_art(frame)
 		if not art.is_empty():
 			return Rect2(-art.foot, (art.region as Rect2).size)
@@ -3632,7 +3639,7 @@ func _portrait_pose_transform(pose: Dictionary, camera: Transform2D) -> Transfor
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := _portrait_pose_transform(p, camera)
-	if frame.has("frame_clip") or frame.has("figure") or frame.has("model"):
+	if has_art(frame):
 		var art := _frame_clip_art(frame)
 		if not art.is_empty():
 			var region: Rect2 = art.region
@@ -3715,11 +3722,45 @@ func _on_mmd_rendered() -> void:
 	queue_redraw()
 
 
+# 絵を _frame_clip_art で作る物（コマ送り・動画・図形・3Dモデル）。
+static func has_art(frame: Dictionary) -> bool:
+	return frame.has("frame_clip") or frame.has("video_stream") or frame.has("figure") or frame.has("model")
+
+
+func video_playback() -> RefCounted:
+	if _videos == null:
+		_videos = VideoPlayback.new(self)
+	return _videos
+
+
+# 場面から消えた動画の再生器だけを片付ける。続けて使う帯は、開き直さずにそのまま使う。
+func _keep_videos() -> void:
+	if _videos == null:
+		return
+	var ids := {}
+	for track: Dictionary in shot.get("tracks", []):
+		if track.get("video") is Dictionary and not String(track.video.get("stream", "")).is_empty():
+			ids[String(track.id)] = true
+	_videos.keep_only(ids)
+
+
+# 動画は、帯の位置が同じでも描くコマが変われば描き直す。
+func _video_signature(frame: Dictionary) -> Variant:
+	var video: Dictionary = frame.get("video_stream", {})
+	if video.is_empty():
+		return null
+	var fps := maxf(float(video.get("fps", 30.0)), 0.001)
+	var at := VideoPlayback.time_in_video(float(frame.get("offset", 0.0)), float(video.get("duration", 0.0)), fps, bool(video.get("loop", false)))
+	return [video, floori(at * fps + 0.000001)]
+
+
 func _frame_clip_art(frame: Dictionary) -> Dictionary:
 	if frame.has("figure"):
 		return _figure_renderer.art(frame)
 	if frame.has("model"):
 		return _mmd_objects().art(frame)
+	if frame.has("video_stream"):
+		return video_playback().art(frame, _last_playing)
 	var clip: Dictionary = frame.frame_clip
 	var timing_key := [clip.frames, clip.fps, clip.get("durations_ms", []), clip.get("tags", {})]
 	if not _frame_timings.has(timing_key):

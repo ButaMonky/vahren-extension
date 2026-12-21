@@ -57,8 +57,9 @@ func _run() -> void:
 	var video_track: Dictionary = shot.tracks[2]
 	var audio_track: Dictionary = shot.tracks[3]
 	_check(shot.tracks[0].kind == "portrait" and is_equal_approx(shot.tracks[0].end, 0.25)
-		and gif_track.kind == Cuts.FRAME_CLIP and video_track.kind == Cuts.FRAME_CLIP and audio_track.kind == "audio",
-		"PNGの動作を保ち、動く画像と音に既存の帯を使う")
+		and gif_track.kind == Cuts.FRAME_CLIP and video_track.kind == Cuts.FRAME_CLIP and audio_track.kind == "audio"
+		and _is_movie(video_track) and not _is_movie(gif_track),
+		"PNGの動作を保ち、GIFはコマ送り、動画は動画ファイルの物、音は音声の帯にする")
 	_check(gif_track.frame_clip.durations_ms == [100.0, 300.0] and is_equal_approx(gif_track.end, 0.4),
 		"GIFの100ms、300msと帯の長さを保つ %s / %s" % [gif_track.frame_clip.durations_ms, gif_track.end])
 	_check(is_equal_approx(video_track.end, 0.5) and is_equal_approx(video_track.start, audio_track.start)
@@ -199,7 +200,7 @@ func _verify_portable(folder: String, shot: Dictionary, gif: String, video: Stri
 		return false
 	var tracks_before: Array = shot.tracks
 	var gif_cache: String = String(tracks_before[1].frame_clip.images[0].source).get_base_dir()
-	var video_cache: String = String(tracks_before[2].frame_clip.images[0].source).get_base_dir()
+	var video_cache: String = _media_folder(tracks_before[2])
 	Media.discard(gif_cache)
 	Media.discard(video_cache)
 	if not _check(DirAccess.rename_absolute(gif, gif + ".offline") == OK
@@ -361,9 +362,11 @@ func _play_packaged(data: Dictionary, repaired_size := Vector2i.ZERO) -> bool:
 		var clips := 0
 		var found := false
 		for frame: Dictionary in player._canvas._pose.get("portraits", []):
-			if not frame.has("frame_clip"):
+			if not frame.has("frame_clip") and not frame.has("video_stream"):
 				continue
 			clips += 1
+			if frame.has("video_stream"):
+				continue
 			if String(frame.frame_clip.name).begins_with("透過する絵"):
 				var art: Dictionary = player._canvas._frame_clip_art(frame)
 				found = art.get("index", -1) == 1 and (repaired_size == Vector2i.ZERO
@@ -415,9 +418,9 @@ func _verify_extended_media(folder: String) -> void:
 	for index in videos.size():
 		var track: Dictionary = shot.tracks[stills.size() + index]
 		var ext := videos[index].get_extension()
-		if _check(track.kind == Cuts.FRAME_CLIP and track.get("frame_clip", {}).get("frames", 0) >= 2
-				and absf(float(track.end) - 0.32) < 0.08, "追加形式の動画を複数のコマと再生尺にする　" + ext):
-			conversion_folders.append(String(track.frame_clip.images[0].source).get_base_dir())
+		if _check(track.kind == Cuts.FRAME_CLIP and _is_movie(track)
+				and absf(float(track.end) - 0.32) < 0.08, "追加形式の動画を動画のまま取り込み、再生尺にする　" + ext):
+			conversion_folders.append(_media_folder(track))
 	await _verify_still_picker(stills)
 	if conversion_folders.size() == videos.size():
 		_verify_extended_package(folder, shot, files, image_hashes, conversion_folders)
@@ -545,7 +548,7 @@ func _extended_frames_match(canvas: Control, still_count: int, video_count: int)
 	var first_frames := {}
 	var stills := 0
 	for frame: Dictionary in canvas._pose.portraits:
-		if frame.has("frame_clip"):
+		if frame.has("frame_clip") or frame.has("video_stream"):
 			first_frames[frame.id] = canvas._frame_clip_art(frame).get("index", -1)
 		else:
 			var texture: Texture2D = canvas._texture(frame.source)
@@ -554,11 +557,24 @@ func _extended_frames_match(canvas: Control, still_count: int, video_count: int)
 	canvas.seek(0.16)
 	var advanced := 0
 	for frame: Dictionary in canvas._pose.portraits:
-		if frame.has("frame_clip"):
+		if frame.has("frame_clip") or frame.has("video_stream"):
 			var first: int = first_frames.get(frame.id, -1)
 			if first >= 0 and canvas._frame_clip_art(frame).get("index", -1) > first:
 				advanced += 1
 	return stills == still_count and advanced == video_count
+
+
+# 動画は連番画像でなく、取り込んだ1本の .ogv で持つ。
+func _is_movie(track: Dictionary) -> bool:
+	return track.get("video") is Dictionary and String(track.video.get("stream", "")).ends_with(".ogv") \
+		and not track.has("frame_clip")
+
+
+# 帯が使う取り込み済み素材のフォルダー（動画は .ogv の、GIF はコマ画像の場所）。
+func _media_folder(track: Dictionary) -> String:
+	if _is_movie(track):
+		return String(track.video.stream).get_base_dir()
+	return String(track.frame_clip.images[0].source).get_base_dir()
 
 
 # 16ビットPCMを短い区間だけ調べ、動画の音の開始位置を照合する。
