@@ -4,6 +4,7 @@ extends Control
 const Cuts := preload("cutscene_sample.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
+const Pixels := preload("cutscene_script_pixels.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
@@ -48,6 +49,15 @@ var dialogue_hidden := false
 
 var shot := {}
 var seconds := 0.0
+# 画素の関数（#2673 段階3c）：この canvas だけの読み戻しの店。Canvas と PreviewCanvas で共有しない。
+var _pixel_store := Pixels.Store.new()
+# 止まった場面の採時し直し（3.6）：同じ時刻での回数、その時刻、直近の seek の再生中か・時計。
+const PIXEL_RESAMPLE_LIMIT := 3
+var _pixel_resamples := 0
+var _pixel_resample_time := -1.0
+var _pixel_resampling := false
+var _last_playing := false
+var _last_clock := {}
 var _pose := {}
 var _dialogue_frames: Array[Dictionary] = []
 var _textures := {}
@@ -224,6 +234,9 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
+	_pixel_store.clear()
+	_pixel_resamples = 0
+	_pixel_resample_time = -1.0
 	# スクリプト制御の global（全部のスクリプトで共用の表）は、作品を出し直したときに空へ戻す。
 	ScriptControl.clear_global()
 	ScriptAssets.clear()
@@ -267,12 +280,45 @@ func _particle_canvas_to_screen() -> Transform2D:
 	return get_global_transform_with_canvas() if _particle_map_transform == null else _particle_map_transform
 
 
+func _init() -> void:
+	_pixel_store.landed.connect(_resample_pixels, CONNECT_DEFERRED)
+
+
 # 再生位置を止めたまま、両方の地図の移動と拡大を反映する。
 func _process(delta: float) -> void:
+	_resample_pixels()
 	if _choice_motion != null:
 		advance_choice(delta)
 	if is_visible_in_tree():
 		_refresh_particle_map_views()
+
+
+# 止まった場面の描き直し（#2673 段階3c）：新しい読み戻しが届いたら、同じ時刻でもう1回採時する（同じ時刻で 3 回まで）。
+# 再生中は何もしない（次のコマの採時が新しい読み戻しを使う）。
+func _resample_pixels() -> void:
+	if not _pixel_store.arrived or _last_playing or shot.is_empty():
+		return
+	_pixel_store.arrived = false
+	if _pixel_resamples >= PIXEL_RESAMPLE_LIMIT:
+		return
+	_pixel_resamples += 1
+	_pixel_resampling = true
+	seek(seconds, false, _last_clock)
+	_pixel_resampling = false
+
+
+# 今のコマに、読み戻しを待っている物が無ければ真。1コマだけ描いて使う道は、真になるまで同じ時刻で描き直してから使う。
+func pixels_settled() -> bool:
+	return _pixel_store.settled()
+
+
+# 試験用：この時刻での採時し直しの回数と、店。
+func pixel_resamples() -> int:
+	return _pixel_resamples
+
+
+func pixel_store() -> Pixels.Store:
+	return _pixel_store
 
 
 func _refresh_particle_map_views() -> void:
@@ -318,6 +364,16 @@ func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> 
 
 func seek(time: float, playing := false, clock := {}) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
+	_last_playing = playing
+	_last_clock = clock
+	# 同じ時刻への手動 seek では _pixel_resamples を戻さない（仕様）：読み戻しの採時し直しは同じ時刻で 3 回までで、手で何度 seek しても増えない。
+	if not _pixel_resampling and not is_equal_approx(at, _pixel_resample_time):
+		_pixel_resample_time = at
+		_pixel_resamples = 0
+	# 読み戻しを待つ物は、この採時でもう一度数える。再生中は届いた印も、この採時が使うので外す。
+	_pixel_store.pending.clear()
+	if playing:
+		_pixel_store.arrived = false
 	var rewind := at < seconds
 	# 時刻 0 に戻したとき（再生の頭）も global を空へ戻す。
 	if rewind and at <= 0.0:
@@ -341,7 +397,9 @@ func seek(time: float, playing := false, clock := {}) -> void:
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
 		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0, sound_branch := true) -> Dictionary:
+	Pixels.use(_pixel_store)
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
+	Pixels.use(null)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
 		pose.erase("has_battle_particles")

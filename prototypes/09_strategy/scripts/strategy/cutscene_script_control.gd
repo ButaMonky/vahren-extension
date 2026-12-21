@@ -803,6 +803,7 @@ function run_script_control(id, values)
 
     -- バッファを開く（下地を Godot 側に作らせる）。戻り値：1 CPU で作れた・2 前のコマの読み戻し・3 読み戻しがまだ無い・0 開けない。
     -- 2・3 のときは読み戻しの命令を出す（次のコマのために読み直し続ける）。frm は 3d まで開けない。
+    local reads_n = 0
     local function px_open(idx)
         local st = popen[idx]
         if st then return st end
@@ -815,7 +816,9 @@ function run_script_control(id, values)
         st = pixel_open(idx, base, w, h)
         popen[idx] = st
         if st == 2 or st == 3 then
-            add_entry({op = "readback", buf = slot_name[idx], w = w, h = h})
+            -- n は 1回の文の中の読み戻しの番号（0 から）。Godot 側の記憶の鍵と同じ数え方。
+            add_entry({op = "readback", buf = slot_name[idx], w = w, h = h, n = reads_n})
+            reads_n = reads_n + 1
         end
         return st
     end
@@ -1535,7 +1538,7 @@ static func _plain_op(entry: Dictionary) -> Dictionary:
 	var kind := str(op.get("op"))
 	if kind == "load" or kind == "effect":
 		op["args"] = _list(op.get("args", []))
-	for key: String in ["w", "h", "img", "color", "pic", "prev"]:
+	for key: String in ["w", "h", "img", "color", "pic", "prev", "n"]:
 		if op.has(key):
 			op[key] = int(_num(op[key], 0.0))
 	return op
@@ -1811,6 +1814,10 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 			_print_line(str(line.get("level", "@info")), str(line.get("text", "")))
 	if str(result.get("problem", "")).is_empty():
 		_finish_list(result)
+		# 読み戻しの命令に物の鍵を付ける（描き手が店の記憶の鍵を作る）。鍵は文字（String）で書く。
+		for op: Variant in _list(result.get("list", [])):
+			if op is Dictionary and str(op.get("op")) == "readback":
+				op["key"] = object_key
 		if not pixels.is_empty():
 			_attach_pixels(result, pixels)
 	return result
