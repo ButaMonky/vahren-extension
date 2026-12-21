@@ -41,6 +41,7 @@ local function noop() end
 local pixel_open, pixel_read, pixel_put, pixel_copy = pixel_open, pixel_read, pixel_put, pixel_copy
 local pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn =
     pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn
+local pixel_data_get, pixel_data_put = pixel_data_get, pixel_data_put
 -- GPU にしか無い下地の説明（読み取り専用の使い回し）。
 local GPU_BASE = {"gpu"}
 
@@ -1323,15 +1324,66 @@ function run_script_control(id, values)
         end
     end
 
+    -- ---- 受け渡し札（getpixeldata・putpixeldata、#2673 段階3e） ----
+    -- 札は中身の見えない表（__metatable で守る）。本物の札だけを tokens（弱い鍵の表）に覚え、番号は Godot 側の写しを指す。
+    -- 文を動かすたびに作り直すので、文をまたぐと無効。自分で作った表・知らない表は false。
+    local token_meta = {__metatable = "locked"}
+    local tokens = setmetatable({}, {__mode = "k"})
+    local data_formats = {rgba = 0, bgra = 1}
+    local function data_index(name)
+        local plain = buffer_name(name)
+        if plain == nil or string.sub(plain, 1, 6) == "image:" then return nil end
+        return plain, slot_of[plain]
+    end
+
+    function o.getpixeldata(name, format)
+        local plain, idx = data_index(name)
+        if idx == nil then return nil, 0, 0 end
+        if px_open(idx) == 0 then return nil, 0, 0 end
+        local got = pixel_data_get(idx, data_formats[format] or 0)
+        if got == 0 then return nil, 0, 0 end
+        local token = setmetatable({}, token_meta)
+        tokens[token] = got & 255
+        return token, (got >> 8) & 0xffff, (got >> 24) & 0xffff
+    end
+
+    function o.putpixeldata(name, token, w, h, format)
+        local plain = data_index(name)
+        local id = type(token) == "table" and tokens[token]
+        if not id or plain == nil or not usable(plain) or n_entries >= ENTRY_LIMIT - 2 then return false end
+        local idx = slot_of[plain]
+        hook_allowed = 7
+        local got = pixel_data_put(idx, id, w, h, data_formats[format] or 0)
+        if got == 0 then return false end
+        pany = true
+        local nw, nh = got & 0xffff, (got >> 16) & 0xffff
+        if idx ~= 1 then
+            -- clearbuffer と同じ記録（透明の新しい中身）。差分（全部の画素）は、読む前か文の最後に px_flush・px_emit が出す。
+            local entry = {op = "clear", buf = plain, w = nw, h = nh}
+            if idx == 0 then
+                entry.img = replace_image()
+                o.w, o.h = nw, nh
+            else
+                bsize[plain] = {nw, nh}
+                if idx == 2 then tmp_exists = true end
+            end
+            add_entry(entry)
+            pbase[idx] = {"clear", nw, nh, -1}
+        end
+        popen[idx] = 1
+        return true
+    end
+
+    for _, name in ipairs({"setanchor", "getaudio", "filter"}) do
+        o[name] = noop
+    end
+
     -- テキストの <?…?> の中では画素の関数は何もしない（0 の並びを返す）。
     if option_values.no_pixels then
         local function zeros() return 0, 0, 0, 0 end
         o.pixeloption, o.getpixel, o.putpixel, o.copypixel = noop, zeros, noop, noop
-    end
-
-    -- まだ何もしない命令（段階2の後の小段・段階3以降で本物にする）。
-    for _, name in ipairs({"getpixeldata", "putpixeldata", "setanchor", "getaudio", "filter"}) do
-        o[name] = noop
+        o.getpixeldata = function() return nil, 0, 0 end
+        o.putpixeldata = function() return false end
     end
 
     local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk},
@@ -1777,7 +1829,7 @@ static func _compile_problem(source: String) -> String:
 		_vm.push_variant("asset_measure", Callable(Assets, "measure"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
-				"pixel_drop", "pixel_clone", "pixel_warn"]:
+				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
 			_vm.push_variant(name, Callable(Pixels, name))
 		var status = _vm.do_string(DRIVER)
 		if not _vm.function_exists("run_script_control"):
