@@ -116,6 +116,8 @@ const TIMED := ["ラスター", "波紋", "ワイプ", "ノイズ", "ノイズ(�
 const ROUND_EPSILON := 0.001
 # 効果を掛けた後の物の縦横の上限（段階2の SIDE_LIMIT と同じ）。
 const SIDE_LIMIT := 4096
+# 1つの物の仮想バッファの画素の上限（描き手の OBJECT_PIXEL_LIMIT と同じ）。
+const WEIGHT_LIMIT := 16777216
 const CHAIN_PATH := "res://scripts/strategy/cutscene_object_filter_chain.gd"
 
 # 効果の鎖・動きの効果・透明度の効果（初めて使う時に load して覚える。循環の preload を避けるため）。
@@ -374,6 +376,11 @@ static func grown_size(item: Dictionary, w: int, h: int) -> Vector2i:
 	return Vector2i(ceili(half_x * 2.0 - ROUND_EPSILON), ceili(half_y * 2.0 - ROUND_EPSILON))
 
 
+# 効果の段の数（効果の鎖の stage_count。root を含む。#2673 段階4c）。
+static func stage_count(item: Dictionary) -> int:
+	return int(chain().stage_count(item))
+
+
 # 時間で動く効果か（効果の鎖が物の時刻を読む）。
 static func timed(item: Dictionary) -> bool:
 	return TIMED.has(String(item.get("filter_name", "")))
@@ -438,6 +445,9 @@ static func lua_effect(call: Variant, w: float, h: float, time: float, length: f
 			return {"kind": "none", "name": title}
 		var grown := grown_size(item, floori(w), floori(h))
 		if grown.x > SIDE_LIMIT or grown.y > SIDE_LIMIT:
+			return {"kind": "picture", "skip": true, "w": floori(w), "h": floori(h), "name": title}
+		# 1回分で重さ（幅×高さ×(1＋段の数)）が上限を超える効果は、途中の effect なら先に断る（前置きは見ない）。
+		if middle != 0.0 and int(grown.x) * int(grown.y) * (1 + stage_count(item)) > WEIGHT_LIMIT:
 			return {"kind": "picture", "skip": true, "w": floori(w), "h": floori(h), "name": title}
 		return {"kind": "picture", "w": grown.x, "h": grown.y, "name": title}
 	return {"kind": "none", "name": title}

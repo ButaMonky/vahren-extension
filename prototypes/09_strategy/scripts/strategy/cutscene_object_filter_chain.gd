@@ -1855,6 +1855,30 @@ func _rects(items: Array) -> Array:
 	return grown_rect(items, _rect)
 
 
+# 効果1つ（縁取りの外枠なし）のために _build が作る子画面の数（root を含む。#2673 段階4c）。
+# 描けない効果・SUPPORTED に無い効果は 0。実際に画面の外で組んで数えるので、_build と食い違わない（種類ごとに覚える）。
+static var _stage_counts := {}
+
+
+static func stage_count(item: Dictionary) -> int:
+	if item.is_empty() or not str(item.get("filter_name", "")) in SUPPORTED:
+		return 0
+	var key := str(layout_of([item]))
+	if _stage_counts.has(key):
+		return int(_stage_counts[key])
+	var holder := Node.new()
+	var source := SubViewport.new()
+	source.size = Vector2i(8, 8)
+	holder.add_child(source)
+	var counter := new()
+	counter._build(holder, source, holder, [item], layout_of([item]) + [false], {})
+	var count: int = counter._viewports.size()
+	counter.release()
+	holder.free()
+	_stage_counts[key] = count
+	return count
+
+
 # 効果の並びを順に掛けた時の、効果ごとの範囲（#2673 段階4a で static に出した。画面なしで呼べる）。
 static func grown_rect(items: Array, start: Rect2) -> Array:
 	var rects := []

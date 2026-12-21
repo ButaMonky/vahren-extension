@@ -18,6 +18,7 @@ extends RefCounted
 const Filters := preload("cutscene_filter_objects.gd")
 const Assets := preload("cutscene_script_assets.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
+const ScriptEffects := preload("cutscene_script_effects.gd")
 
 # フィルタ効果の並びに入る段の名前（以前の「スクリプト制御(写し)」の置き換え）。
 const TITLE := "スクリプト制御(描画)"
@@ -387,8 +388,11 @@ static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, 
 					piece.color = Color(fill.r, fill.g, fill.b, fill.a * alpha)
 			piece.points = points
 			built.append(piece)
-		spec.passes.append({"id": int(source_pass.id), "size": size, "color": source_pass.color, "pieces": built,
-			"text": source_pass.get("text", [])})
+		var made := {"id": int(source_pass.id), "size": size, "color": source_pass.color, "pieces": built,
+			"text": source_pass.get("text", [])}
+		if source_pass.has("effect"):
+			made["effect"] = source_pass.effect
+		spec.passes.append(made)
 	return spec
 
 
@@ -747,14 +751,39 @@ static func _plan_readback(state: Dictionary, entry: Dictionary) -> void:
 		"w": int(size.x), "h": int(size.y)})
 
 
+# 途中の effect の計画（4c。plan_of からはまだ呼ばない）。前の物の画像を読む、重さ w×h×(1＋段の数) の閉じた回を開く。
+# item が無い命令は素通し。上限を超えて開けなかったら、効果を掛けずに前の画像を素通しにする。
+static func _plan_effect(state: Dictionary, entry: Dictionary) -> void:
+	var img: int = int(entry.get("img", 0))
+	var prev: Dictionary = state.refs.get(int(entry.get("prev", 0)), {"kind": "input"})
+	var item: Variant = entry.get("item")
+	if not item is Dictionary or item.is_empty():
+		state.refs[img] = prev
+		state.object_image = img
+		return
+	var stages: int = ScriptEffects.stage_count(item)
+	var w: int = int(entry.get("w", 0))
+	var h: int = int(entry.get("h", 0))
+	var made: Variant = _open_pass(state, Vector2(w, h), prev, 1 + stages)
+	if made == null:
+		state.refs[img] = prev
+	else:
+		made["effect"] = {"item": item, "half": Vector2(int(entry.get("w0", 0)), int(entry.get("h0", 0))) / 2.0,
+			"t": float(entry.get("t", 0.0)), "len": float(entry.get("len", 0.0)), "stages": stages}
+		made["closed"] = true
+		var size := Vector2(w, h)
+		state.refs[img] = {"kind": "pass", "pass": int(made.id), "size": size, "region": Rect2(), "src": size}
+	state.object_image = img
+
+
 # 新しい描く回。前の絵 base を下に敷く。上限を超えたら null（描かない）。
-static func _open_pass(state: Dictionary, size: Vector2, base: Dictionary) -> Variant:
+static func _open_pass(state: Dictionary, size: Vector2, base: Dictionary, weight := 1) -> Variant:
 	if size.x < 1.0 or size.y < 1.0:
 		return null
 	if state.passes.size() >= PASS_LIMIT:
 		state.warnings.append("描く回が %d を超えたので、残りは描きません" % PASS_LIMIT)
 		return null
-	var pixels := int(size.x) * int(size.y)
+	var pixels := int(size.x) * int(size.y) * weight
 	if state.pixels + pixels > OBJECT_PIXEL_LIMIT:
 		state.warnings.append("1つの物の仮想バッファの画素が %d を超えたので、残りは描きません" % OBJECT_PIXEL_LIMIT)
 		return null
@@ -792,8 +821,11 @@ static func _reachable(passes: Array, roots: Array) -> Array:
 	var result := []
 	for built: Dictionary in passes:
 		if needed.has(built.id):
-			result.append({"id": built.id, "size": built.size, "color": built.color, "items": built.items,
-				"text": built.get("text", [])})
+			var kept := {"id": built.id, "size": built.size, "color": built.color, "items": built.items,
+				"text": built.get("text", [])}
+			if built.has("effect"):
+				kept["effect"] = built.effect
+			result.append(kept)
 	return result
 
 
