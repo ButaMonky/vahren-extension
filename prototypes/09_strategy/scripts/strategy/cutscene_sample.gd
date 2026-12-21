@@ -163,6 +163,7 @@ const STANDARD_DEPTH_FOCUS := 1024.0
 const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FrameClip := preload("cutscene_frame_clip.gd")
+const MediaImport := preload("cutscene_media_import.gd")
 const FIGURE_TYPES := ["背景", "円", "四角形", "三角形", "五角形", "六角形", "星型", "ハート"]
 const FIGURE_FIELDS := {
 	"figure_size": ["サイズ", 0.0, 4000.0, 1.0, 100.0],
@@ -2161,14 +2162,16 @@ static func _bone_portrait_pose(portrait: Dictionary, at: float) -> Dictionary:
 
 # 本数は整数だけを許し、旧作品や無効化した帯は従来の描画へ渡す。
 
-# 取り込んだ動画（.ogv）の欄。未指定（stream が無い・空）の動画帯も正しい。
+# 動画の欄。stream は元の動画（GoZen で読む）か、取り込みで作った .ogv。未指定（stream が無い・空）の動画帯も正しい。
 static func valid_video_stream(video: Dictionary) -> bool:
 	var stream: Variant = video.get("stream", "")
 	if not stream is String:
 		return false
 	if stream.is_empty():
 		return true
-	return stream.get_extension().to_lower() == "ogv" and _num(video.get("width")) and _num(video.get("height")) \
+	var extension: String = stream.get_extension().to_lower()
+	return (extension == "ogv" or (extension != "gif" and MediaImport.INPUT_FORMATS.has(extension))) \
+		and _num(video.get("width")) and _num(video.get("height")) \
 		and video.width >= 1 and video.height >= 1 and video.width <= 3840 and video.height <= 1920 \
 		and _num(video.get("fps")) and video.fps > 0.0 and video.fps <= 1000.0 and video.get("alpha", false) is bool
 

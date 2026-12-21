@@ -10,7 +10,7 @@ const FILTERS := {
 	"frame_png": ["*.png ; PNG画像"],
 	Assets.EMBEDDED_PARTICLE_PNG: ["*.png ; PNG画像"],
 	"gpu_font": ["*.ttf, *.otf, *.ttc ; 書体"],
-	"video": ["*.ogv ; 動画（Ogg Theora）"],
+	"video": ["*.ogv, *.mp4, *.webm, *.mov, *.mkv, *.avi, *.wmv, *.m4v, *.mpg, *.mpeg, *.ts ; 動画"],
 	"rig": ["*.json ; 動きの定義"],
 }
 
