@@ -208,6 +208,11 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 			var image: Variant = mask.get("source")
 			if image is String and image.get_extension().to_lower() == "png":
 				mask.source = change.call(image, "image")
+		var video: Variant = track.get("video")
+		if track.get("kind") == Cuts.FRAME_CLIP and video is Dictionary:
+			for pair: Array in [["stream", "video"], ["sound", "audio"]]:
+				if video.get(pair[0]) is String and not String(video.get(pair[0])).is_empty():
+					video[pair[0]] = change.call(video[pair[0]], pair[1])
 		var clip: Variant = track.get("frame_clip")
 		if track.get("kind") == Cuts.FRAME_CLIP and clip is Dictionary and clip.get("images") is Array:
 			for image: Variant in clip.images:

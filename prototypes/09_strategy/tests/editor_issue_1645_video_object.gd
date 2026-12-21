@@ -198,7 +198,8 @@ func _with_audio() -> void:
 	_check(track.video.file == source and not track.video.get("sound","").is_empty(),"MP4に差し替え")
 	if track.video.file != source:
 		return
-	imported_folders.append(ProjectSettings.globalize_path(track.frame_clip.images[0].source).get_base_dir())
+	_check(String(track.video.get("stream", "")).ends_with(".ogv") and not track.has("frame_clip"), "MP4は連番画像でなく動画のまま持つ")
+	imported_folders.append(ProjectSettings.globalize_path(track.video.stream).get_base_dir())
 	_check(Board.Cuts.validate(board.shot).is_empty(),"音声付きの帯を検証")
 	var at: float = track.start+0.2
 	var sample := Board.Cuts.sample(board.shot,at)

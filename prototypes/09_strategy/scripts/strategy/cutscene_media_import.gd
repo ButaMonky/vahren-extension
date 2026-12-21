@@ -1,8 +1,10 @@
-# GIF や短い動画を、既存のコマ送り帯と音声帯で再生できる素材へ変換する。
+# GIF はコマ送り素材（連番PNG）へ、動画は Godot が標準で再生できる1本の Ogg Theora（.ogv）と音声の WAV へ変換する。
+# 動画は連番画像に展開しないので、長い動画もそのまま置ける（再生は cutscene_video_playback.gd）。
 # 読み取りと変換だけを行うため、ワーカースレッドから呼び出せる。
 extends RefCounted
 
 const FrameClip := preload("res://scripts/strategy/cutscene_frame_clip.gd")
+const Playback := preload("res://scripts/strategy/cutscene_video_playback.gd")
 const INPUT_FORMATS := {
 	"gif": "gif", "mp4": "mov", "webm": "matroska", "mov": "mov", "ogv": "ogg", "mkv": "matroska",
 	"avi": "avi", "divx": "avi", "wmv": "asf", "asf": "asf", "flv": "flv", "f4v": "mov",
@@ -26,6 +28,13 @@ const PIPE_READ_BYTES := 8192
 const CANCEL_PROBLEM := "取り込みを中止しました。"
 const LIMIT_PROBLEM := "取り込み上限を超えています（64 MiB、幅・高さ各1920、30秒、900コマ、展開後256 MiBまで）。"
 const DECODE_PROBLEM := "素材を読み取れません。ファイルの形式や破損を確認してください。"
+# 動画の上限。連番画像にしないので、コマ数や展開後の大きさの上限は無い。
+const MAX_VIDEO_BYTES := 4 * 1024 * 1024 * 1024
+const MAX_VIDEO_SECONDS := 3600.0
+const MAX_VIDEO_FPS := 120.0
+const VIDEO_FILE := "video.ogv"
+const VIDEO_QUALITY := "7"
+const VIDEO_LIMIT_PROBLEM := "取り込める動画は、幅・高さ各1920、長さ60分、4 GiBまでです。"
 
 
 # 元ファイルの寸法を確認してから展開し、揃った素材と再生時間を返す。
@@ -41,13 +50,14 @@ static func read(source: String, is_cancelled := Callable()) -> Dictionary:
 	var input_bytes := FileAccess.get_size(path)
 	if input_bytes <= 0:
 		return _failure(DECODE_PROBLEM)
-	if input_bytes > MAX_INPUT_BYTES:
-		return _failure(LIMIT_PROBLEM)
+	var is_video := extension != "gif"
+	if input_bytes > (MAX_VIDEO_BYTES if is_video else MAX_INPUT_BYTES):
+		return _failure(VIDEO_LIMIT_PROBLEM if is_video else LIMIT_PROBLEM)
 	var options := _input_options(extension, path)
 	var probe_args := PackedStringArray(["-v", "error"])
 	probe_args.append_array(options)
 	probe_args.append_array(PackedStringArray(["-threads", "1", "-max_pixels", str(MAX_SIDE * MAX_SIDE),
-		"-show_entries", "format=duration:stream=index,codec_type,codec_name,width,height,duration,nb_frames,avg_frame_rate,sample_rate:stream_disposition=attached_pic:stream_tags=alpha_mode",
+		"-show_entries", "format=duration,start_time:stream=index,codec_type,codec_name,pix_fmt,width,height,duration,start_time,nb_frames,avg_frame_rate,r_frame_rate,sample_rate:stream_disposition=attached_pic:stream_tags=alpha_mode",
 		"-of", "json", "-i", path]))
 	var probe := _run("ffprobe", probe_args, false, is_cancelled)
 	if not probe.problem.is_empty():
@@ -64,7 +74,9 @@ static func read(source: String, is_cancelled := Callable()) -> Dictionary:
 	if width <= 0 or height <= 0:
 		return _failure(DECODE_PROBLEM)
 	if width > MAX_SIDE or height > MAX_SIDE:
-		return _failure(LIMIT_PROBLEM)
+		return _failure(VIDEO_LIMIT_PROBLEM if is_video else LIMIT_PROBLEM)
+	if is_video:
+		return _read_video(path, options, metadata, video, audio, is_cancelled)
 	@warning_ignore("integer_division")
 	var frame_limit := mini(MAX_FRAMES, MAX_RGBA_BYTES / (width * height * 4))
 	var container: Dictionary = metadata.get("format", {})
@@ -105,7 +117,7 @@ static func discard(folder: String) -> void:
 	if dir == null or dir.is_link(MARKER) or not dir.file_exists(MARKER):
 		return
 	for file in dir.get_files():
-		if file == "audio.wav" or (file.begins_with("frame_") and file.get_extension() == "png" \
+		if file == "audio.wav" or file == VIDEO_FILE or (file.begins_with("frame_") and file.get_extension() == "png" \
 				and file.get_basename().trim_prefix("frame_").is_valid_int()):
 			if dir.remove(file) != OK:
 				# Windows は停止直後の変換ファイルを短い間だけ掴んでいることがある。
@@ -137,6 +149,8 @@ static func _input_options(extension: String, path: String) -> PackedStringArray
 static func _scene_format(video: Dictionary, audio: Dictionary) -> Dictionary:
 	var settings := {"width": str(int(video.width)), "height": str(int(video.height))}
 	var ratio := str(video.get("avg_frame_rate", "")).split("/")
+	if ratio.size() != 2 or _number(ratio[1]) <= 0.0 or _number(ratio[0]) <= 0.0:
+		ratio = str(video.get("r_frame_rate", "")).split("/")
 	if ratio.size() == 2 and _number(ratio[1]) > 0.0:
 		var rate := _number(ratio[0]) / _number(ratio[1])
 		if is_finite(rate) and rate >= 0.0005:
@@ -243,6 +257,136 @@ static func _convert(path: String, options: PackedStringArray, folder: String,
 		"folder": folder, "rgba_bytes": rgba_bytes, "audio_duration": audio_duration}
 
 
+# 動画は1本の Ogg Theora（.ogv）にする。透過のある動画は、横に色と透明度を並べた2倍幅で保存する。
+# 音声は従来どおり映像の先頭に合わせた WAV にし、ほかの音声帯と同じ仕組みで鳴らす。
+static func _read_video(path: String, options: PackedStringArray, metadata: Dictionary,
+		video: Dictionary, audio: Dictionary, is_cancelled: Callable) -> Dictionary:
+	var container: Dictionary = metadata.get("format", {})
+	var seconds := maxf(_number(video.get("duration")), _number(container.get("duration")))
+	if seconds > MAX_VIDEO_SECONDS:
+		return _failure(VIDEO_LIMIT_PROBLEM)
+	var fps := _video_fps(video)
+	var alpha := not _alpha_decoder(video).is_empty() or _has_alpha_format(str(video.get("pix_fmt", "")))
+	var width := int(video.width)
+	var height := int(video.height)
+	var folder := _make_folder()
+	if folder.is_empty():
+		return _failure("変換先フォルダーを作れません。")
+	var result := _convert_video(path, options, folder, video, audio, container, fps, alpha,
+		seconds, is_cancelled)
+	if _is_cancelled(is_cancelled):
+		result = _failure(CANCEL_PROBLEM)
+	if not result.problem.is_empty():
+		discard(folder)
+		return result
+	# 音声付きの1コマ（音楽のジャケット画像など）は実機で音声扱いのため、シーン設定を変更しない。
+	if audio.is_empty() or int(result.frames) > 1:
+		result.scene_format = _scene_format(video, audio)
+	# 奇数の幅・高さは変換時に1画素足して偶数にしている。
+	result.video.width = width + width % 2
+	result.video.height = height + height % 2
+	return result
+
+
+static func _convert_video(path: String, options: PackedStringArray, folder: String, video: Dictionary,
+		audio: Dictionary, container: Dictionary, fps: float, alpha: bool, seconds: float,
+		is_cancelled: Callable) -> Dictionary:
+	var common := PackedStringArray(["-hide_banner", "-nostdin", "-nostats", "-xerror"])
+	common.append_array(options)
+	common.append_array(PackedStringArray(["-threads", "1"]))
+	var output := folder.path_join(VIDEO_FILE)
+	var args := common.duplicate()
+	args.append_array(PackedStringArray(["-loglevel", "error", "-filter_threads", "1",
+		"-max_pixels", str(MAX_SIDE * MAX_SIDE)]))
+	var decoder := _alpha_decoder(video)
+	if not decoder.is_empty():
+		args.append_array(PackedStringArray(["-c:v", decoder]))
+	args.append_array(PackedStringArray(["-i", path, "-map_metadata", "-1", "-map_chapters", "-1"]))
+	var rate := String.num(fps, 6)
+	var gop := str(maxi(1, roundi(fps)))
+	var width := int(video.width) + int(video.width) % 2
+	# yuv420p は幅と高さが偶数でないと作れないので、右と下に1画素足す。
+	var pad := "pad=%d:%d:0:0:%s" % [width, int(video.height) + int(video.height) % 2, "black@0" if alpha else "black"]
+	var graph := "[0:%d]sidedata=mode=delete,fps=%s," % [int(video.index), rate]
+	if alpha:
+		graph += "format=rgba,%s,split[c][a];[a]alphaextract,format=gray,format=rgb24[m];[c]format=rgb24[k];[k][m]hstack=inputs=2,format=yuv420p[p]" % pad
+	else:
+		graph += "%s,format=yuv420p[p]" % pad
+	# Theora は前と同じ絵のコマを空にするため、Godot はそのコマへシークしても絵を出せない。
+	# 描かない下の帯に毎コマ違う小さな点を置き、どのコマにも絵が入るようにする。
+	graph += ";color=c=black:s=16x%d:r=%s,noise=alls=80:allf=t+u,format=yuv420p,pad=%d:%d:0:%d:black[s];[p][s]vstack=inputs=2:shortest=1[v]" \
+		% [Playback.STRIP_GAP, rate, width * (2 if alpha else 1), Playback.STRIP_ROWS, Playback.STRIP_GAP]
+	args.append_array(PackedStringArray(["-filter_complex", graph, "-map", "[v]",
+		"-fps_mode", "cfr", "-r", rate, "-c:v", "libtheora", "-q:v", VIDEO_QUALITY, "-g", gop]))
+	args.append_array(PackedStringArray(["-an", "-sn", "-dn", "-t", str(MAX_VIDEO_SECONDS + 1.0),
+		"-f", "ogg", output]))
+	var encode := _run("ffmpeg", args, false, is_cancelled, _work_timeout(seconds))
+	if not encode.problem.is_empty():
+		return _failure(encode.problem)
+	var made := _probe_output(output, is_cancelled)
+	if not made.problem.is_empty():
+		return made
+	# 同じ絵が続くと Theora は後ろのコマを省くので、元の長さより短く読めることがある。
+	var duration := maxf(float(made.duration), minf(seconds, MAX_VIDEO_SECONDS))
+	var audio_path := ""
+	var audio_duration := 0.0
+	if not audio.is_empty():
+		audio_path = folder.path_join("audio.wav")
+		# 元の先頭を0秒にそろえたとき、映像が始まる時刻に音声の0秒を合わせる。
+		var start := maxf(_number(video.get("start_time")) - _number(container.get("start_time")), 0.0)
+		var audio_common := common.duplicate()
+		audio_common.append_array(PackedStringArray(["-copyts", "-start_at_zero"]))
+		var problem := _convert_audio(audio_common, path, audio_path, int(audio.index), start,
+			is_cancelled, maxf(seconds, duration))
+		if not problem.is_empty():
+			return _failure(problem)
+		audio_duration = (FileAccess.get_size(audio_path) - PCM_WAV_HEADER_BYTES) / float(PCM_BYTES_PER_SECOND)
+	return {"problem": "", "duration": duration, "audio": audio_path, "audio_duration": audio_duration,
+		"folder": folder, "frames": int(made.frames), "video": {"stream": output, "fps": float(made.fps),
+			"duration": duration, "alpha": alpha}}
+
+
+# 作った .ogv の長さとコマの速さを、Godot が再生に使う値として読み直す。
+static func _probe_output(output: String, is_cancelled: Callable) -> Dictionary:
+	if not FileAccess.file_exists(output) or FileAccess.get_size(output) <= 0:
+		return _failure(DECODE_PROBLEM)
+	var probe := _run("ffprobe", PackedStringArray(["-v", "error", "-protocol_whitelist", "file", "-f", "ogg", "-count_packets",
+		"-show_entries", "format=duration:stream=index,codec_type,codec_name,avg_frame_rate,r_frame_rate,nb_read_packets", "-of", "json", "-i", output]),
+		false, is_cancelled)
+	if not probe.problem.is_empty():
+		return _failure(probe.problem)
+	var metadata: Variant = JSON.parse_string(probe.output)
+	if not metadata is Dictionary:
+		return _failure(DECODE_PROBLEM)
+	var stream := _stream(metadata, "video")
+	var duration := _number(metadata.get("format", {}).get("duration"))
+	if stream.get("codec_name") != "theora" or duration <= 0.0:
+		return _failure(DECODE_PROBLEM)
+	return {"problem": "", "duration": duration, "fps": _video_fps(stream), "frames": int(_number(stream.get("nb_read_packets")))}
+
+
+# 平均のコマの速さ（無ければ基準の速さ）。可変フレームレートの動画は、この速さに固定して変換する。
+static func _video_fps(video: Dictionary) -> float:
+	for key in ["avg_frame_rate", "r_frame_rate"]:
+		var ratio := str(video.get(key, "")).split("/")
+		if ratio.size() == 2 and _number(ratio[1]) > 0.0:
+			var rate := _number(ratio[0]) / _number(ratio[1])
+			if is_finite(rate) and rate >= 1.0 and rate <= MAX_VIDEO_FPS:
+				return rate
+	return 30.0
+
+
+static func _has_alpha_format(pix_fmt: String) -> bool:
+	return pix_fmt in ["yuva420p", "yuva422p", "yuva444p", "yuva420p10le", "yuva422p10le", "yuva444p10le",
+		"yuva444p12le", "yuva444p16le", "rgba", "bgra", "argb", "abgr", "rgba64le", "bgra64le", "gbrap",
+		"gbrap10le", "gbrap12le", "gbrap16le", "ya8", "ya16le"]
+
+
+# 変換の待ち時間。動画の長さに比例させる（1080p を1本のスレッドで変換すると、長さの数倍かかる）。
+static func _work_timeout(seconds: float) -> int:
+	return PROCESS_TIMEOUT_MS + int(seconds * 20000.0)
+
+
 # WebM の別データとして記録された透過は libvpx で読み込む。
 static func _alpha_decoder(video: Dictionary) -> String:
 	var tags: Dictionary = video.get("tags", {})
@@ -297,19 +441,19 @@ static func _timing(log_text: String, count: int, video: Dictionary) -> Dictiona
 
 # 映像の先頭に合わせ、必要なら先頭に無音を加えた PCM WAV を作る。
 static func _convert_audio(common: PackedStringArray, path: String, wave: String,
-		index: int, video_start: float, is_cancelled: Callable) -> String:
+		index: int, video_start: float, is_cancelled: Callable, max_seconds := MAX_SECONDS) -> String:
 	var args := common.duplicate()
 	args.append_array(PackedStringArray(["-loglevel", "error", "-filter_threads", "1",
 		"-i", path, "-map", "0:%d" % index, "-map_metadata", "-1",
 		"-af", "asetpts=PTS-(%.9f)/TB,aresample=48000:async=1:first_pts=0" % video_start,
 		"-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-fflags", "+bitexact",
-		"-t", str(MAX_SECONDS + 1.0), wave]))
-	var decode := _run("ffmpeg", args, false, is_cancelled)
+		"-t", str(max_seconds + 1.0), wave]))
+	var decode := _run("ffmpeg", args, false, is_cancelled, _work_timeout(max_seconds))
 	if not decode.problem.is_empty():
 		return decode.problem
 	var size := FileAccess.get_size(wave)
-	if size > int(MAX_SECONDS) * PCM_BYTES_PER_SECOND + PCM_WAV_HEADER_BYTES:
-		return LIMIT_PROBLEM
+	if size > int(max_seconds + 1.0) * PCM_BYTES_PER_SECOND + PCM_WAV_HEADER_BYTES:
+		return LIMIT_PROBLEM if max_seconds <= MAX_SECONDS else VIDEO_LIMIT_PROBLEM
 	return "" if size > PCM_WAV_HEADER_BYTES else DECODE_PROBLEM
 
 
@@ -335,7 +479,7 @@ static func _number(value: Variant) -> float:
 
 # 標準出力と標準エラーを両方空けて、出力が多い場合や応答しない場合は変換を中止する。
 static func _run(program: String, args: PackedStringArray, capture_stderr: bool,
-		is_cancelled: Callable) -> Dictionary:
+		is_cancelled: Callable, timeout_ms := PROCESS_TIMEOUT_MS) -> Dictionary:
 	if _is_cancelled(is_cancelled):
 		return {"problem": CANCEL_PROBLEM}
 	var process := OS.execute_with_pipe(program, args, false)
@@ -344,7 +488,7 @@ static func _run(program: String, args: PackedStringArray, capture_stderr: bool,
 	var stdio: FileAccess = process.stdio
 	var stderr: FileAccess = process.stderr
 	var pid: int = process.pid
-	var deadline := Time.get_ticks_msec() + PROCESS_TIMEOUT_MS
+	var deadline := Time.get_ticks_msec() + timeout_ms
 	var captured := PackedByteArray()
 	var bytes_seen := 0
 	while true:

@@ -584,6 +584,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 					or not video.get("audio") is bool or not video.get("sound","") is String \
 					or not _num(video.get("duration",0.0)) or video.get("duration",0.0) < 0.0:
 				return "動画ファイルの再生設定を確認してください。"
+			if not valid_video_stream(video) or (not String(video.get("stream", "")).is_empty() and track.has("frame_clip")):
+				return "動画ファイルの再生設定を確認してください。"
 		if track.has("frame_clip"):
 			var clip: Variant = track.frame_clip
 			var tag: Variant = track.get("frame_tag", "")
@@ -1384,6 +1386,21 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				frame["model"] = MmdPlace.frame_data(track, model_pose, key_time, model_camera)
 				frame.pose = MmdPlace.flat_pose(pose, frame.model, float(model_pose.get("opacity", 1.0)))
 				frame["blend"] = track.get("blend", "normal")
+			elif kind == FRAME_CLIP and not String(track.get("video", {}).get("stream", "")).is_empty():
+				# 取り込んだ動画は連番画像でなく、動画のまま描く（cutscene_video_playback.gd）。
+				var video: Dictionary = track.video
+				var rate := float(video.speed) / 100.0
+				var offset := float(video.position) + key_time * rate
+				frame.offset = offset
+				frame["video_stream"] = {"stream": video.stream, "width": int(video.width), "height": int(video.height),
+					"fps": float(video.fps), "duration": float(video.get("duration", 0.0)), "alpha": bool(video.get("alpha", false)),
+					"loop": bool(video.loop), "rate": rate}
+				if video.audio and not String(video.get("sound","")).is_empty():
+					if video.loop and video.get("duration",0.0) > 0.0:
+						offset = fposmod(offset,video.duration)
+					result.audio.append({"id":track.id,"source":video.sound,"track":track,
+						"offset":offset,"video_rate":rate,"pose":{"volume":1.0,"pan":0.0}})
+				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
@@ -2143,6 +2160,18 @@ static func _bone_portrait_pose(portrait: Dictionary, at: float) -> Dictionary:
 
 
 # 本数は整数だけを許し、旧作品や無効化した帯は従来の描画へ渡す。
+
+# 取り込んだ動画（.ogv）の欄。未指定（stream が無い・空）の動画帯も正しい。
+static func valid_video_stream(video: Dictionary) -> bool:
+	var stream: Variant = video.get("stream", "")
+	if not stream is String:
+		return false
+	if stream.is_empty():
+		return true
+	return stream.get_extension().to_lower() == "ogv" and _num(video.get("width")) and _num(video.get("height")) \
+		and video.width >= 1 and video.height >= 1 and video.width <= 3840 and video.height <= 1920 \
+		and _num(video.get("fps")) and video.fps > 0.0 and video.fps <= 1000.0 and video.get("alpha", false) is bool
+
 static func valid_trail(value: Variant) -> bool:
 	if not value is Dictionary or value.size() != TRAIL_DEFAULT.size():
 		return false
