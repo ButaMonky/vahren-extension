@@ -4,11 +4,16 @@
 #   settings：設定（data/system/settings.json の項目。user://settings.cfg に保存）
 extends Node
 
-const DataLoader := preload("res://scripts/data_loader.gd")
-const ScenarioAssets := preload("res://scripts/strategy/scenario_assets.gd")
-const Authoring := preload("res://scripts/strategy/scenario_authoring.gd")
-const ActiveBattle := preload("res://scripts/strategy/active_battle_save.gd")
-const GameCatalog := preload("res://scripts/strategy/game_catalog.gd")
+# 保存・読み込み・ゲーム選択でだけ使う部品は、使うときに読み込む。
+#   preload にすると、オートロードの Bridge を作るたびに（カットエディターなど関係のない画面の起動でも）
+#   これらとその先の部品（7万行ほど）を組み立てるので、起動が数秒遅くなる。
+const JsonFile := preload("res://scripts/common/json_file.gd")
+const SCENARIO_ASSETS_PATH := "res://scripts/strategy/scenario_assets.gd"
+const AUTHORING_PATH := "res://scripts/strategy/scenario_authoring.gd"
+const ACTIVE_BATTLE_PATH := "res://scripts/strategy/active_battle_save.gd"
+const GAME_CATALOG_PATH := "res://scripts/strategy/game_catalog.gd"
+const STRATEGY_DATA_PATH := "res://scripts/strategy/strategy_data.gd"
+const TERRAIN_LUA_PATH := "res://scripts/terrain_lua.gd"
 
 var core = null
 var battle_request := {}      # {"attack": 出撃の中身, "stage": 戦闘の設定}
@@ -42,7 +47,7 @@ var workshop_session := {}
 
 
 func _ready() -> void:
-	var d = DataLoader.load_json("res://data/system/settings.json")
+	var d = JsonFile.read("res://data/system/settings.json")
 	setting_items = d["items"] if d != null else []
 	for it in setting_items:
 		settings[it["key"]] = it["default"]
@@ -94,9 +99,9 @@ func apply_settings() -> void:
 # 直接起動と標準ゲームで、これまでの保存先を共有する。
 func select_game_profile(id: String) -> bool:
 	if id not in ["", "standard", "examples"]:
-		if not GameCatalog.Portable.valid_game_id(id):
+		if not _part(GAME_CATALOG_PATH).Portable.valid_game_id(id):
 			return false
-		var game := GameCatalog.game(id)
+		var game: Dictionary = _part(GAME_CATALOG_PATH).game(id)
 		if game.is_empty() or not String(game.get("problem", "")).is_empty():
 			return false
 	if game_profile != id:
@@ -116,7 +121,7 @@ func clear_workshop_hold() -> void:
 
 func save_path(slot: int) -> String:
 	var directory := EXAMPLES_SAVE_DIR if game_profile == "examples" else SAVE_DIR
-	if GameCatalog.Portable.valid_game_id(game_profile):
+	if _part(GAME_CATALOG_PATH).Portable.valid_game_id(game_profile):
 		directory = REGISTERED_SAVE_DIR.path_join(game_profile)
 	if trial_play:
 		directory = TRIAL_SAVE_DIR.path_join("standard" if game_profile.is_empty() else game_profile)
@@ -147,15 +152,15 @@ func save_active_battle(sim, seed_value: int, camera_state: Dictionary, terrain_
 		return false
 	var id := Crypto.new().generate_random_bytes(16).hex_encode()
 	var payload := _campaign_snapshot()
-	payload["active_battle"] = {"version": ActiveBattle.VERSION, "id": id,
+	payload["active_battle"] = {"version": _part(ACTIVE_BATTLE_PATH).VERSION, "id": id,
 		"attack": battle_request.attack, "seed": seed_value, "tick": sim.tick,
 		"checkpoint": Marshalls.raw_to_base64(checkpoint), "view": camera_state}
 	if sim.awakening_keeps_bonuses:
 		payload.active_battle["awakening_keeps_bonuses"] = true
 	if sim.has_battle_chapter_values():
-		payload.active_battle[ActiveBattle.CHAPTER_VALUES] = true
+		payload.active_battle[_part(ACTIVE_BATTLE_PATH).CHAPTER_VALUES] = true
 	if not terrain_lua_effects.is_empty():
-		payload.active_battle[preload("terrain_lua.gd").SAVED_EFFECTS] = terrain_lua_effects
+		payload.active_battle[_part(TERRAIN_LUA_PATH).SAVED_EFFECTS] = terrain_lua_effects
 	if not _write_slot(0, payload):
 		return false
 	battle_save_id = id
@@ -179,10 +184,10 @@ func _campaign_snapshot() -> Dictionary:
 	var data: Dictionary = core.to_dict()
 	if not core.portable_work.is_empty():
 		data["portable_work"] = core.portable_work
-		data = ScenarioAssets.with_relative_save_paths(data)
+		data = _part(SCENARIO_ASSETS_PATH).with_relative_save_paths(data)
 	if game_profile not in ["", "standard"]:
 		data["game_profile"] = game_profile
-	if GameCatalog.Portable.valid_game_id(game_profile):
+	if _part(GAME_CATALOG_PATH).Portable.valid_game_id(game_profile):
 		data["game_scenario"] = game_scenario_id
 	data["saved_at"] = Time.get_datetime_string_from_system(false, true)
 	return data
@@ -190,13 +195,13 @@ func _campaign_snapshot() -> Dictionary:
 
 # 全内容の書き込みを終えてから同じ保存枠を置き換える。
 func _write_slot(slot: int, payload: Dictionary) -> bool:
-	if GameCatalog.Portable.valid_game_id(game_profile) and (game_scenario_id.is_empty() or not payload.has("portable_work")):
+	if _part(GAME_CATALOG_PATH).Portable.valid_game_id(game_profile) and (game_scenario_id.is_empty() or not payload.has("portable_work")):
 		save_problem = "登録したゲームのシナリオを開いてから保存してください。"
 		return false
 	var path := ProjectSettings.globalize_path(save_path(slot))
 	var err := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	if err == OK:
-		err = Authoring._write_document(path, payload)
+		err = _part(AUTHORING_PATH)._write_document(path, payload)
 	save_problem = "" if err == OK else "保存枠に書き込めませんでした。"
 	return err == OK
 
@@ -205,7 +210,7 @@ func save_info(slot: int) -> String:
 	var path := save_path(slot)
 	if not FileAccess.file_exists(path):
 		return "（空き）"
-	var d = DataLoader.load_json(path)
+	var d = JsonFile.read(path)
 	if not d is Dictionary or not _matches_game_profile(d) or not d.get("factions") is Array:
 		return "（読めません）"
 	var pf := ""
@@ -230,7 +235,7 @@ func load_game(slot: int, portable_file := "") -> bool:
 	var path := save_path(slot)
 	if not FileAccess.file_exists(path):
 		return false
-	var d = DataLoader.load_json(path)
+	var d = JsonFile.read(path)
 	if not d is Dictionary or d.get("format") != "vahren-strategy-save":
 		return false
 	if not _matches_game_profile(d):
@@ -238,12 +243,12 @@ func load_game(slot: int, portable_file := "") -> bool:
 		return false
 	var scenario: Variant = d.get("scenario", {})
 	if not scenario is Dictionary or (not scenario.is_empty() and
-			not Authoring.validate(scenario).is_empty()):
+			not _part(AUTHORING_PATH).validate(scenario).is_empty()):
 		return false
-	var registered := GameCatalog.Portable.valid_game_id(game_profile)
+	var registered: bool = _part(GAME_CATALOG_PATH).Portable.valid_game_id(game_profile)
 	var saved_scenario: Variant = d.get("game_scenario", "")
 	if registered:
-		var identity := GameCatalog.work_identity(game_profile, saved_scenario) if saved_scenario is String else {}
+		var identity: Dictionary = _part(GAME_CATALOG_PATH).work_identity(game_profile, saved_scenario) if saved_scenario is String else {}
 		if identity.is_empty() or not d.has("portable_work"):
 			load_problem = "ゲームのシナリオが見つかりません。ゲーム選択で game.json を登録し直してください。"
 			return false
@@ -254,15 +259,15 @@ func load_game(slot: int, portable_file := "") -> bool:
 			return false
 		# #1130（作者の決定 12/11）：同じ作品の新しい版が登録されていたら、新しい版の台本で続ける。
 		# 新しい版で読めない（消えた拠点・人材・止めていた場面など）ときは、前の版のまま続けて理由を知らせる。
-		var current := ScenarioAssets.resolve_portable_save(d, portable_file, true)
+		var current: Dictionary = _part(SCENARIO_ASSETS_PATH).resolve_portable_save(d, portable_file, true)
 		if current.problem.is_empty() and current.updated:
-			var invalid: String = Authoring.validate(current.data.scenario)
+			var invalid: String = _part(AUTHORING_PATH).validate(current.data.scenario)
 			var tried := _restore(current.data) if invalid.is_empty() else {"problem": invalid}
 			if tried.problem.is_empty():
 				load_notice = "作品が新しい版に更新されていたので、新しい版の台本で続けます。"
 				return _accept_restored(tried, current.data, registered, saved_scenario)
 			load_notice = "作品の新しい版と合わない所があるため、このセーブは前の版のまま続けます（%s）。新しい版は「はじめから」で遊べます。" % tried.problem
-		var resolved := ScenarioAssets.resolve_portable_save(d, portable_file)
+		var resolved: Dictionary = _part(SCENARIO_ASSETS_PATH).resolve_portable_save(d, portable_file)
 		if not resolved.problem.is_empty():
 			load_notice = ""
 			load_problem = resolved.problem
@@ -281,7 +286,7 @@ func load_game(slot: int, portable_file := "") -> bool:
 
 # セーブの中身を作品の台本で読み直す。止めていた物語の場面が台本にあることも確かめる。
 func _restore(d: Dictionary) -> Dictionary:
-	var loaded = preload("res://scripts/strategy/strategy_data.gd").make_core(d.scenario if d.has("scenario") and not d.scenario.is_empty() else {})
+	var loaded = _part(STRATEGY_DATA_PATH).make_core(d.scenario if d.has("scenario") and not d.scenario.is_empty() else {})
 	var problem: String = loaded.from_dict(d)
 	if not problem.is_empty():
 		return {"problem": problem}
@@ -290,7 +295,7 @@ func _restore(d: Dictionary) -> Dictionary:
 	loaded.portable_work = d.get("portable_work", {})
 	var pending := {}
 	if d.has("active_battle"):
-		pending = ActiveBattle.restore(loaded, d.active_battle)
+		pending = _part(ACTIVE_BATTLE_PATH).restore(loaded, d.active_battle)
 		if not pending.problem.is_empty():
 			return {"problem": pending.problem}
 	return {"problem": "", "core": loaded, "pending": pending}
@@ -318,3 +323,9 @@ func _accept_restored(restored: Dictionary, d: Dictionary, registered: bool, sav
 	restored_battle = pending
 	battle_save_id = String(d.active_battle.id) if not pending.is_empty() else ""
 	return true
+
+
+# 使うときに部品を読み込む（一度読めば Godot が覚えているので、2回目からは速い）。
+static func _part(path: String) -> GDScript:
+	return load(path)
+
