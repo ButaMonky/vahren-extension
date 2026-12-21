@@ -6,6 +6,7 @@ const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const TimeCurve := preload("res://scripts/strategy/cutscene_time_curve.gd")
 const Presets := preload("res://scripts/strategy/cutscene_curve_presets.gd")
 const Keys := preload("res://scripts/keyframes.gd")
+const TimeControl := preload("res://scripts/strategy/cutscene_time_control.gd")
 
 
 func _run() -> void:
@@ -169,37 +170,54 @@ func _check_panel() -> void:
 	_check(panel.title.text.contains("[X] 直線移動(時間制御)"), "見出しに項目と方法")
 	var track: Dictionary = board._current()
 	var origin: Vector2 = view.global_position
-	# ダブルクリックで制御点を足す。
+	# AviUtl2 と同じ向き：横が時間、縦が値。
+	_check(view.plot_position(Vector2(0.0, 0.0)).x < view.plot_position(Vector2(1.0, 0.0)).x
+		and view.plot_position(Vector2(0.0, 0.0)).y > view.plot_position(Vector2(0.0, 1.0)).y, "横が時間・縦が値（下が開始値）")
+	# ダブルクリックでは制御点を足さない（AviUtl2 の時間制御編集に無い）。
 	var history: int = board.get_edit_history().position
 	var before := board.shot.duplicate(true)
 	await _double(origin + view.plot_position(Vector2(0.45, 0.3)))
+	_check(TimeCurve.resolve(board._current(), "x").size() == 2 and board.get_edit_history().position == history, "ダブルクリックでは足さない")
+	# 何も無い所を押すと再生位置がそこへ動く（コマにそろう）。
+	var empty_seek: Vector2 = origin + view.plot_position(Vector2(0.25, 0.8))
+	await _gesture(empty_seek, empty_seek, MOUSE_BUTTON_LEFT)
+	track = board._current()
+	var seek_at: float = Cuts.key_origin(track) + 0.25 * TimeCurve.span(track)
+	_check(absf(board.time - seek_at) <= 1.0 / 60.0 + 0.0001 and _near(roundf(board.time * 60.0) / 60.0, board.time, 0.0001), "空所を押すと再生位置を動かす")
+	_check(board.get_edit_history().position == history, "再生位置の移動は履歴に入れない")
+	# 右クリックの「制御点を追加」で、押した所（時間・値）に点を足す。取っ手は横向き。
+	var menu := await _curve_menu(board, view, origin + view.plot_position(Vector2(0.45, 0.3)))
+	_check(_item(menu, "制御点を追加") >= 0 and not menu.is_item_disabled(_item(menu, "制御点を追加")), "右クリックで追加を選べる")
+	await _press(menu, "制御点を追加")
 	track = board._current()
 	var points: Array = TimeCurve.resolve(track, "x")
-	_check(points.size() == 3 and _near(points[1][0], 0.45, 0.02), "ダブルクリックで制御点を追加")
+	_check(points.size() == 3 and _near(points[1][0], 0.45, 0.02) and _near(points[1][1], 0.3, 0.02) and points[1][3] == 0.0, "押した所に制御点を追加")
 	_check(board.get_edit_history().position == history + 1, "追加は履歴1件")
-	# 再生位置へ 8px 以内なら吸着する。
+	# マウスを載せた点は強調する（AnchorSelect の塗った丸）。
+	var over: Vector2 = origin + view.plot_position(Vector2(points[1][0], points[1][1]))
+	await _move(over)
+	_check(view.hover_part == TimeControl.Part.POINT and view.hover_index == 1, "載せた点を覚える")
+	await _move(origin + view.plot_position(Vector2(0.9, 0.9)))
+	_check(view.hover_part == TimeControl.Part.NONE, "離れると強調を消す")
+	# 再生位置へ 8px 以内なら吸着する（時間は横）。
 	board.seek(float(track.start) + length * 0.5)
 	await _settle()
 	var head: float = (board.time - Cuts.key_origin(track)) / TimeCurve.span(track)
 	var grab: Vector2 = origin + view.plot_position(Vector2(points[1][0], points[1][1]))
-	var near: Vector2 = origin + view.plot_position(Vector2(head, 0.6)) + Vector2(0, 5)
+	var near: Vector2 = origin + view.plot_position(Vector2(head, 0.6)) + Vector2(5, 0)
 	await _gesture(grab, near, MOUSE_BUTTON_LEFT)
 	points = TimeCurve.resolve(board._current(), "x")
 	_check(_near(points[1][0], head, 0.000001), "再生位置に吸着")
 	_check(board.get_edit_history().position == history + 2, "ドラッグは履歴1件")
-	var far: Vector2 = origin + view.plot_position(Vector2(head, 0.6)) + Vector2(0, 14)
-	await _gesture(near - Vector2(0, 5), far, MOUSE_BUTTON_LEFT)
+	var far: Vector2 = origin + view.plot_position(Vector2(head, 0.6)) + Vector2(14, 0)
+	await _gesture(near - Vector2(5, 0), far, MOUSE_BUTTON_LEFT)
 	points = TimeCurve.resolve(board._current(), "x")
 	_check(not _near(points[1][0], head, 0.001), "8pxより遠ければ吸着しない")
 	# 右クリックで制御点を削除。
 	var spot: Vector2 = origin + view.plot_position(Vector2(points[1][0], points[1][1]))
-	await _gesture(spot, spot, MOUSE_BUTTON_RIGHT)
-	var menu := board._panel_layout.get_child(-1) as PopupMenu
-	_check(menu != null and menu.visible and not menu.is_item_disabled(1) and menu.is_item_disabled(0), "点の上で削除だけ選べる")
-	if menu:
-		menu.index_pressed.emit(1)
-		menu.hide()
-	await _settle()
+	menu = await _curve_menu(board, view, spot)
+	_check(menu != null and not menu.is_item_disabled(_item(menu, "制御点を削除")) and menu.is_item_disabled(_item(menu, "制御点を追加")), "点の上で削除だけ選べる")
+	await _press(menu, "制御点を削除")
 	_check(TimeCurve.resolve(board._current(), "x").size() == 2, "制御点を削除")
 	_check(board.undo_edit() and TimeCurve.resolve(board._current(), "x").size() == 3, "削除を取り消す")
 	await _settle()
@@ -208,33 +226,36 @@ func _check_panel() -> void:
 	board.undo_edit()
 	await _settle()
 	_check(board.shot == before, "全部取り消すと元どおり")
-	# リンク：右クリックのメニューで切り替え、制御点の縦移動で中間点が動く。
-	var empty: Vector2 = origin + view.plot_position(Vector2(0.9, 0.1))
-	await _gesture(empty, empty, MOUSE_BUTTON_RIGHT)
-	menu = board._panel_layout.get_child(-1) as PopupMenu
-	var link := -1
-	if menu:
-		for i in menu.item_count:
-			if menu.get_item_text(i) == "中間点と制御点をリンク":
-				link = i
-		_check(link >= 0 and not menu.is_item_disabled(link) and not menu.is_item_checked(link), "リンクの項目")
-		menu.index_pressed.emit(link)
-		menu.hide()
+	# 始点の値は縦にだけ動かせる（時間は 0 のまま）。
+	var start_point: Vector2 = origin + view.plot_position(Vector2.ZERO)
+	await _gesture(start_point, start_point + Vector2(30, -40), MOUSE_BUTTON_LEFT)
+	points = TimeCurve.resolve(board._current(), "x")
+	_check(points[0][0] == 0.0 and points[0][1] > 0.05 and Cuts.validate(board.shot).is_empty(), "始点は値だけ動く")
+	board.undo_edit()
 	await _settle()
+	# リンク：右クリックのメニューで切り替え、制御点の横移動で中間点が動く。
+	var empty: Vector2 = origin + view.plot_position(Vector2(0.9, 0.1))
+	menu = await _curve_menu(board, view, empty)
+	var link := _item(menu, "中間点と制御点をリンク")
+	_check(link >= 0 and not menu.is_item_disabled(link) and not menu.is_item_checked(link), "リンクの項目")
+	await _press(menu, "中間点と制御点をリンク")
 	track = board._current()
 	points = TimeCurve.resolve(track, "x")
 	_check(TimeCurve.linked(track, "x") and points.size() == 4, "リンクで中間点ごとの制御点")
 	var first: float = track.midpoints[0]
+	var value_before: float = points[1][1]
 	grab = origin + view.plot_position(Vector2(points[1][0], points[1][1]))
-	var target: Vector2 = grab + Vector2(0, -30)
-	await _gesture(grab, target, MOUSE_BUTTON_LEFT)
+	await _gesture(grab, grab + Vector2(30, -20), MOUSE_BUTTON_LEFT)
 	track = board._current()
 	var moved: float = track.midpoints[0]
 	var absolute: float = Cuts.key_origin(track) + moved
-	_check(moved > first + 0.05 and _near(roundf(absolute * 60.0) / 60.0, absolute, 0.0001), "制御点の縦移動で中間点が動く（コマにそろう）")
+	_check(moved > first + 0.05 and _near(roundf(absolute * 60.0) / 60.0, absolute, 0.0001), "制御点の横移動で中間点が動く（コマにそろう）")
 	_check(_near(TimeCurve.resolve(track, "x")[1][0], moved / TimeCurve.span(track), 0.0001), "動かした中間点に制御点が付く")
-	# 中間点を足すとリンクした制御点も増える（帯の中間点の操作）。
-	await _double(origin + view.plot_position(Vector2(0.85, 0.5)))
+	_check(_near(TimeCurve.resolve(track, "x")[1][1], value_before, 0.000001), "リンク中は時間だけ動き、値は変わらない")
+	# リンク中の右クリックは中間点の追加になる（帯の中間点の操作）。
+	menu = await _curve_menu(board, view, origin + view.plot_position(Vector2(0.85, 0.5)))
+	_check(_item(menu, "中間点を追加") >= 0 and _item(menu, "制御点を追加") < 0, "リンク中は「中間点を追加」")
+	await _press(menu, "中間点を追加")
 	track = board._current()
 	_check(track.midpoints.size() == 3 and TimeCurve.resolve(track, "x").size() == 5, "リンク中の追加は中間点の追加")
 	# ゲーム側の再生と編集画面の値が同じ。
@@ -260,6 +281,40 @@ func _check_panel() -> void:
 		"オプションが有効なら時間制御へ変えたときにリンクする")
 	_check(Cuts.validate(board.shot).is_empty(), "リンクした帯も保存できる")
 	board.free()
+
+
+# 右クリックしてメニューを開く。
+func _curve_menu(board: Variant, _view: Variant, point: Vector2) -> PopupMenu:
+	await _gesture(point, point, MOUSE_BUTTON_RIGHT)
+	return board._panel_layout.get_child(-1) as PopupMenu
+
+
+func _item(menu: PopupMenu, label: String) -> int:
+	if menu == null:
+		return -1
+	for i in menu.item_count:
+		if menu.get_item_text(i) == label:
+			return i
+	return -1
+
+
+func _press(menu: PopupMenu, label: String) -> void:
+	var index := _item(menu, label)
+	if menu == null or index < 0:
+		_check(false, "メニューに「%s」がある" % label)
+		return
+	menu.id_pressed.emit(menu.get_item_id(index))
+	menu.hide()
+	await _settle()
+
+
+func _move(point: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	await process_frame
+	await _settle()
 
 
 func _double(point: Vector2) -> void:

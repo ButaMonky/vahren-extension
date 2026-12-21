@@ -29,6 +29,8 @@ const TimeCurve := preload("cutscene_time_curve.gd")
 const Motion := preload("cutscene_motion.gd")
 const MovementMenu := preload("cutscene_movement_menu.gd")
 const BandPoints := preload("cutscene_band_points.gd")
+# 時間制御の右クリックの項目（並びは AviUtl2 と同じ。押したときは番号でなくこの値で見分ける）。
+enum CurveMenu {ADD, REMOVE, COPY, PASTE, POSITION, TIME, LINK}
 var curve_presets: CurvePresets
 var _curve_clipboard: Array[Array] = []
 # 物全体の時間制御の写し（点の並び）。
@@ -134,7 +136,7 @@ func setup(editor: Control, id: String) -> void:
 			graph.context_requested.connect(_open_graph_context)
 			graph.changed.connect(_send_curve)
 			graph.points_edited.connect(_drag_whole_curve)
-			graph.add_requested.connect(_add_curve_point)
+			graph.seek_requested.connect(_seek_curve)
 			graph.points_model = _curve_model
 			graph.edit_started.connect(board._begin_edit_group)
 			graph.edit_finished.connect(board._finish_edit_group)
@@ -616,24 +618,26 @@ func _curve_clipboard_menu(menu: PopupMenu) -> void:
 	var target := _curve_target()
 	if target.is_empty():
 		return
-	menu.set_item_disabled(2, false)
+	var copy := menu.get_item_index(CurveMenu.COPY)
+	var paste := menu.get_item_index(CurveMenu.PASTE)
+	menu.set_item_disabled(copy, false)
 	var count: int = target.indices.size()
-	menu.set_item_disabled(3, _curve_clipboard.size() != count)
-	menu.set_item_tooltip(2, "この項目の時間制御をすべてコピー（%d区間）" % count)
+	menu.set_item_disabled(paste, _curve_clipboard.size() != count)
+	menu.set_item_tooltip(copy, "この項目の時間制御をすべてコピー（%d区間）" % count)
 	if _curve_clipboard.is_empty():
-		menu.set_item_tooltip(3, "時間制御を先にコピーしてください。")
+		menu.set_item_tooltip(paste, "時間制御を先にコピーしてください。")
 	elif count != _curve_clipboard.size():
-		menu.set_item_tooltip(3, "時間制御の区間数が異なります（コピー元%d、貼り付け先%d）。" % [_curve_clipboard.size(), count])
+		menu.set_item_tooltip(paste, "時間制御の区間数が異なります（コピー元%d、貼り付け先%d）。" % [_curve_clipboard.size(), count])
 	else:
-		menu.set_item_tooltip(3, "キーの時刻と値を保ち、時間制御を貼り付け（%d区間）" % count)
-	menu.index_pressed.connect(_curve_clipboard_action.bind(target))
+		menu.set_item_tooltip(paste, "キーの時刻と値を保ち、時間制御を貼り付け（%d区間）" % count)
+	menu.id_pressed.connect(_curve_clipboard_action.bind(target))
 
 
-func _curve_clipboard_action(index: int, target: Dictionary) -> void:
-	if index not in [2, 3] or target != _curve_target():
+func _curve_clipboard_action(id: int, target: Dictionary) -> void:
+	if id not in [CurveMenu.COPY, CurveMenu.PASTE] or target != _curve_target():
 		return
 	var keys: Array = board._current().keys[target.prop]
-	if index == 2:
+	if id == CurveMenu.COPY:
 		_curve_clipboard.clear()
 		for i: int in target.indices:
 			_curve_clipboard.append(keys[i].slice(2, 4, 1, true))
@@ -676,27 +680,39 @@ func open_context(point := Vector2.INF) -> void:
 			options.set_item_checked(1, picker.hex_visible)
 			options.id_pressed.connect(_color_option, CONNECT_DEFERRED)
 		"curve":
-			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け"]:
-				menu.add_item(label)
-				menu.set_item_disabled(menu.item_count - 1, true)
+			# AviUtl2 と同じ並び：追加・削除／リンク／コピー・貼り付け／中間点の表示2つ・拡大表示／オプション。
+			# リンク中は追加・削除が中間点の操作になり、名前も「中間点を追加」「中間点を削除」になる。
+			var linked := _whole_linked()
+			menu.add_item("中間点を追加" if linked else "制御点を追加", CurveMenu.ADD)
+			menu.add_item("中間点を削除" if linked else "制御点を削除", CurveMenu.REMOVE)
+			for id: int in [CurveMenu.ADD, CurveMenu.REMOVE]:
+				menu.set_item_disabled(menu.get_item_index(id), true)
+			menu.add_separator()
+			if not curve_channel.is_empty():
+				menu.add_check_item("中間点と制御点をリンク", CurveMenu.LINK)
+				menu.set_item_disabled(menu.get_item_index(CurveMenu.LINK), true)
+				menu.add_separator()
+			menu.add_item("コピー", CurveMenu.COPY)
+			menu.add_item("貼り付け", CurveMenu.PASTE)
+			for id: int in [CurveMenu.COPY, CurveMenu.PASTE]:
+				menu.set_item_disabled(menu.get_item_index(id), true)
+			menu.add_separator()
 			# T4：中間点の位置・時間の表示の切り替え（既定は両方 有効）。
-			menu.add_check_item("中間点の位置を表示")
-			menu.set_item_checked(4, graph.show_section_position)
-			menu.add_check_item("中間点の時間を表示")
-			menu.set_item_checked(5, graph.show_section_time)
-			menu.index_pressed.connect(func(i: int):
-				if i == 4:
+			menu.add_check_item("中間点の位置を表示", CurveMenu.POSITION)
+			menu.set_item_checked(menu.get_item_index(CurveMenu.POSITION), graph.show_section_position)
+			menu.add_check_item("中間点の時間を表示", CurveMenu.TIME)
+			menu.set_item_checked(menu.get_item_index(CurveMenu.TIME), graph.show_section_time)
+			menu.id_pressed.connect(func(id: int):
+				if id == CurveMenu.POSITION:
 					graph.set_section_display(not graph.show_section_position, graph.show_section_time)
-				elif i == 5:
+				elif id == CurveMenu.TIME:
 					graph.set_section_display(graph.show_section_position, not graph.show_section_time))
 			if curve_channel.is_empty():
 				_curve_clipboard_menu(menu)
-			menu.add_submenu_node_item("拡大表示", graph.zoom_menu())
-			# 【未確認】AviUtl2 の右クリックでの「中間点と制御点をリンク」の位置。拡大表示とオプションの間に置いた。
-			menu.add_check_item("中間点と制御点をリンク")
-			menu.set_item_disabled(menu.item_count - 1, true)
-			if not curve_channel.is_empty():
+			else:
 				_whole_curve_menu(menu)
+			menu.add_submenu_node_item("拡大表示", graph.zoom_menu())
+			menu.add_separator()
 			options.add_check_item("時間制御の設定対象へ変更した時にウィンドウを表示")
 			options.add_check_item("時間制御へ変更した時に中間点と制御点のリンクを有効にする")
 			options.set_item_checked(1, link_on_change)
@@ -812,10 +828,29 @@ func _curve_model() -> Dictionary:
 	var ratios := []
 	for entry: Array in TimeCurve.midpoint_ratios(track):
 		ratios.append(entry[0])
+	var points := TimeCurve.resolve(track, key)
+	var link := TimeCurve.linked(track, key)
+	var values := []
+	for spot: Vector2 in TimeCurve.midpoint_positions(points, ratios, link):
+		values.append(spot.y)
 	var head: float = (float(board.time) - board.Cuts.key_origin(track)) / TimeCurve.span(track)
-	return {"points": TimeCurve.resolve(track, key), "link": TimeCurve.linked(track, key), "ratios": ratios,
-		"playhead": head if head >= 0.0 and head <= 1.0 else -1.0, "locked": track.get("locked", false),
+	# 再生位置は物の範囲の中にあるときだけ描く（AviUtl2 と同じ）。
+	var inside: bool = float(board.time) >= float(track.get("start", 0.0)) and float(board.time) <= float(track.get("end", 0.0))
+	return {"points": points, "link": link, "ratios": ratios, "values": values,
+		"playhead": head if inside and head >= 0.0 and head <= 1.0 else -1.0, "locked": track.get("locked", false),
 		"length": TimeCurve.span(track), "fps": float(board._timeline.FPS)}
+
+
+# グラフの何も無い所を押した・押したまま動かした：再生位置をその時間（コマにそろえ、物の範囲に収める）へ動かす。
+func _seek_curve(at: float) -> void:
+	var track := _whole_track()
+	if track.is_empty():
+		return
+	var fps: float = board._timeline.FPS
+	var seconds: float = board.Cuts.key_origin(track) + at * TimeCurve.span(track)
+	seconds = clampf(roundf(seconds * fps) / fps, float(track.get("start", 0.0)), float(track.get("end", seconds)))
+	if not is_equal_approx(seconds, float(board.time)):
+		board.seek_display(seconds)
 
 
 # 書き込む項目。X・Y・Z をまとめて動かしているときは、時間制御を使う軸すべてに同じ曲線を入れる。
@@ -910,7 +945,9 @@ func apply_whole_points(points: Array, label: String) -> void:
 
 
 # 制御点を足す。リンク中は中間点を足す（そこに結んだ制御点ができる）。
-func _add_curve_point(at: float) -> void:
+# リンクしていないときは AviUtl2 と同じく、右クリックした所（時間 at・値 value）に、
+# 横向きの取っ手（長さは 1÷(今の点の数＋3)）を持つ点を置く（AviUtl2 の FUN_140069980）。
+func _add_curve_point(at: float, value := -1.0) -> void:
 	var current := _whole_track()
 	if current.is_empty() or current.get("locked", false):
 		return
@@ -934,7 +971,10 @@ func _add_curve_point(at: float) -> void:
 			place += 1
 		if at - float(points[place - 1][0]) < TimeCurve.MIN_GAP * 2.0 or float(points[place][0]) - at < TimeCurve.MIN_GAP * 2.0:
 			return
-		points.insert(place, TimeCurve.point_on(points, at))
+		var point := TimeCurve.point_on(points, at)
+		if value >= 0.0:
+			point = [at, clampf(value, 0.0, 1.0), minf(1.0 / (points.size() + 3), minf(at, 1.0 - at)), 0.0]
+		points.insert(place, point)
 		_store_whole(track, points))
 
 
@@ -964,6 +1004,7 @@ func _toggle_link() -> void:
 
 
 # 右クリックした位置に合わせて、制御点の追加・削除・コピー・貼り付け・リンクを使えるようにする。
+# 削除は、右クリックした所が間の点のとき（マウスが乗って強調された点）だけ選べる。
 func _whole_curve_menu(menu: PopupMenu) -> void:
 	var track := _whole_track()
 	if track.is_empty() or track.get("locked", false):
@@ -975,20 +1016,28 @@ func _whole_curve_menu(menu: PopupMenu) -> void:
 	var hit := view.point_at(view._start, points)
 	var linked := TimeCurve.linked(track, key)
 	var full := points.size() >= TimeCurve.MAX_POINTS
-	menu.set_item_disabled(0, full or hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
-	menu.set_item_disabled(1, hit < 0)
-	menu.set_item_disabled(2, false)
-	menu.set_item_disabled(3, _whole_clipboard.is_empty())
-	var link := menu.item_count - 1
+	menu.set_item_disabled(menu.get_item_index(CurveMenu.ADD), full or hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
+	menu.set_item_disabled(menu.get_item_index(CurveMenu.REMOVE), hit < 0)
+	menu.set_item_disabled(menu.get_item_index(CurveMenu.COPY), false)
+	menu.set_item_disabled(menu.get_item_index(CurveMenu.PASTE), _whole_clipboard.is_empty())
+	var link := menu.get_item_index(CurveMenu.LINK)
 	menu.set_item_disabled(link, false)
 	menu.set_item_checked(link, linked)
-	menu.index_pressed.connect(func(i: int):
+	menu.id_pressed.connect(func(id: int):
 		if not is_same(track, _whole_track()):
 			return
-		match i:
-			0: _add_curve_point(spot.x)
-			1: _remove_curve_point(hit)
-			2: _whole_clipboard = TimeCurve.resolve(track, key)
-			3: apply_whole_points(_whole_clipboard.duplicate(true), "時間制御を貼り付け")
-		if i == link:
+		if id == CurveMenu.ADD:
+			_add_curve_point(spot.x, spot.y)
+		elif id == CurveMenu.REMOVE:
+			_remove_curve_point(hit)
+		elif id == CurveMenu.COPY:
+			_whole_clipboard = TimeCurve.resolve(track, key)
+		elif id == CurveMenu.PASTE:
+			apply_whole_points(_whole_clipboard.duplicate(true), "時間制御を貼り付け")
+		elif id == CurveMenu.LINK:
 			_toggle_link())
+
+
+func _whole_linked() -> bool:
+	var track := _whole_track()
+	return not track.is_empty() and TimeCurve.linked(track, _curve_key(track))

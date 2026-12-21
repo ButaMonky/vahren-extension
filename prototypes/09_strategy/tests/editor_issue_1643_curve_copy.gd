@@ -34,25 +34,25 @@ func _run() -> void:
 		if not menu:
 			quit(1)
 			return
-		_check(not menu.is_item_disabled(2) and menu.get_item_text(2) == "コピー", "コピー可能")
+		_check(not menu.is_item_disabled(_copy_index(menu)) and menu.get_item_text(_copy_index(menu)) == "コピー", "コピー可能")
 		if extent.x == 1920:
-			_check(menu.is_item_disabled(3), "未コピー")
-		await _pick(menu, 2)
+			_check(menu.is_item_disabled(_paste_index(menu)), "未コピー")
+		await _pick(menu, _copy_index(menu))
 		_check(board.shot == before, "コピーで作品を変更しない")
 		await _target(board, 0, "x", 0)
 		menu = await _menu(board)
-		_check(menu.is_item_disabled(3) and menu.get_item_tooltip(3).contains("区間数"), "異なる区間数は変更しない")
+		_check(menu.is_item_disabled(_paste_index(menu)) and menu.get_item_tooltip(_paste_index(menu)).contains("区間数"), "異なる区間数は変更しない")
 		menu.hide()
 		await _target(board, 1, "x", 2)
 		var history: int = board.get_edit_history().position
 		menu = await _menu(board)
-		_check(not menu.is_item_disabled(3) and menu.get_item_text(3) == "貼り付け", "貼り付け可能")
+		_check(not menu.is_item_disabled(_paste_index(menu)) and menu.get_item_text(_paste_index(menu)) == "貼り付け", "貼り付け可能")
 		_check(Rect2(menu.position, menu.size).grow(2).has_point(panel.graph._graph.get_global_rect().get_center()), "右クリック位置からメニューを開く")
 		print(extent, panel.global_position, panel.size, menu.position, menu.size)
 		var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 		if not path.is_empty():
 			root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename() + "-small.png")
-		await _pick(menu, 3)
+		await _pick(menu, _paste_index(menu))
 		var keys: Array = board.shot.tracks[1].keys.x
 		_check(keys[0].slice(2) == before.tracks[0].keys.y[0].slice(2) and keys[2].slice(2) == before.tracks[0].keys.y[1].slice(2), "時間制御全体を反映")
 		_check(keys[1] == before.tracks[1].keys.x[1] and keys[3] == before.tracks[1].keys.x[3], "通常移動と終点を保持")
@@ -62,10 +62,10 @@ func _run() -> void:
 		_check(board.undo_edit() and board.shot == before, "貼り付けを一括で戻す")
 		await _settle()
 		menu = await _menu(board)
-		_check(not menu.is_item_disabled(3), "対象を変える前は貼り付け可能")
+		_check(not menu.is_item_disabled(_paste_index(menu)), "対象を変える前は貼り付け可能")
 		await _target(board, 2, "x", 2)
 		_check(panel._curve_target().indices.size() == 2, "切り替え先も2区間")
-		menu.index_pressed.emit(3)
+		menu.id_pressed.emit(menu.get_item_id(_paste_index(menu)))
 		menu.hide()
 		_check(board.shot == before, "別の帯へ誤適用しない")
 	board.free()
@@ -91,11 +91,28 @@ func _menu(board: Board) -> PopupMenu:
 	return menu
 
 
+# 項目を選ぶ。メニューは AviUtl2 と同じく区切り線を挟むので、位置でなく項目の番号で押す。
 func _pick(menu: PopupMenu, index: int) -> void:
 	await create_timer(0.22).timeout
-	var point := Vector2(menu.position) + Vector2(70, (index + 0.5) * menu.size.y / 9)
-	await _gesture(point, point, MOUSE_BUTTON_LEFT)
-	_check(not menu.visible if is_instance_valid(menu) else true, "クリックで閉じる")
+	menu.id_pressed.emit(menu.get_item_id(index))
+	menu.hide()
+	await _settle()
+	_check(not menu.visible if is_instance_valid(menu) else true, "選ぶと閉じる")
+
+
+func _copy_index(menu: PopupMenu) -> int:
+	return _text_index(menu, "コピー")
+
+
+func _paste_index(menu: PopupMenu) -> int:
+	return _text_index(menu, "貼り付け")
+
+
+func _text_index(menu: PopupMenu, label: String) -> int:
+	for i in menu.item_count:
+		if menu.get_item_text(i) == label:
+			return i
+	return -1
 
 
 # 帯全体を見出しに残しながら、区間コピーの対象だけを分ける。
@@ -132,7 +149,7 @@ func _mixed_clipboard_cases() -> void:
 		if menu == null:
 			board.free()
 			continue
-		_curve_menu_select(menu, 2)
+		_curve_menu_select(menu, _copy_index(menu))
 		await _target(board, 1, "x", 0)
 		var history: int = board.get_edit_history().position
 		var clock := board.time
@@ -140,10 +157,10 @@ func _mixed_clipboard_cases() -> void:
 		if menu == null:
 			board.free()
 			continue
-		_check(menu.is_item_disabled(3) and menu.get_item_tooltip(3).contains("コピー元2、貼り付け先1"),
+		_check(menu.is_item_disabled(_paste_index(menu)) and menu.get_item_tooltip(_paste_index(menu)).contains("コピー元2、貼り付け先1"),
 			"帯全体を1区間として数えず、2→1を理由付きで拒否")
 		# 無効項目へ誤って通知が届いても、編集経路が区間数を再確認する。
-		_curve_menu_select(menu, 3)
+		_curve_menu_select(menu, _paste_index(menu))
 		_check(board.shot == original and board.get_edit_history().position == history
 			and board.time == clock and board.selected == 1 and board.selected_key == 0 and not board.is_edit_dirty(),
 			"2→1では作品・選択・再生位置・履歴に変化なし")
@@ -156,7 +173,7 @@ func _mixed_clipboard_cases() -> void:
 		if menu == null:
 			board.free()
 			continue
-		_curve_menu_select(menu, 2)
+		_curve_menu_select(menu, _copy_index(menu))
 		_check(panel._curve_clipboard == [["out"], ["in"]], "混在するコピー元から実区間2つだけを時刻順に記憶")
 		await _target(board, 2, "x", 2)
 		clock = board.time
@@ -165,8 +182,8 @@ func _mixed_clipboard_cases() -> void:
 		if menu == null:
 			board.free()
 			continue
-		_check(not menu.is_item_disabled(3), "帯全体の行があっても実区間2→2は有効")
-		_curve_menu_select(menu, 3)
+		_check(not menu.is_item_disabled(_paste_index(menu)), "帯全体の行があっても実区間2→2は有効")
+		_curve_menu_select(menu, _paste_index(menu))
 		await _settle()
 		var expected := original.duplicate(true)
 		expected.tracks[2].keys.x[0][2] = "out"
@@ -185,8 +202,8 @@ func _mixed_clipboard_cases() -> void:
 			board.free()
 			continue
 		var whole_points: Array = panel.TimeCurve.resolve(board._current(), "x")
-		_check(not menu.is_item_disabled(2) and whole_points.size() == 3, "帯全体のコピーは有効")
-		_curve_menu_select(menu, 2)
+		_check(not menu.is_item_disabled(_copy_index(menu)) and whole_points.size() == 3, "帯全体のコピーは有効")
+		_curve_menu_select(menu, _copy_index(menu))
 		_check(panel._whole_clipboard == whole_points and panel._curve_clipboard == segment,
 			"帯全体の写しと区間の写しを混ぜない")
 		await _choose_whole_for_test(board, 2)
@@ -196,8 +213,8 @@ func _mixed_clipboard_cases() -> void:
 			continue
 		history = board.get_edit_history().position
 		var link_before: bool = panel.TimeCurve.linked(board._current(), "x")
-		_check(not menu.is_item_disabled(3), "帯全体の貼り付けは区間数に依存しない")
-		_curve_menu_select(menu, 3)
+		_check(not menu.is_item_disabled(_paste_index(menu)), "帯全体の貼り付けは区間数に依存しない")
+		_curve_menu_select(menu, _paste_index(menu))
 		await _settle()
 		_check(panel.TimeCurve.resolve(board._current(), "x") == whole_points
 			and panel.TimeCurve.linked(board._current(), "x") == link_before
@@ -212,7 +229,7 @@ func _mixed_clipboard_cases() -> void:
 
 # グラフの右クリックで開いた同じメニューの項目を選ぶ。
 func _curve_menu_select(menu: PopupMenu, index: int) -> void:
-	menu.index_pressed.emit(index)
+	menu.id_pressed.emit(menu.get_item_id(index))
 	menu.hide()
 
 

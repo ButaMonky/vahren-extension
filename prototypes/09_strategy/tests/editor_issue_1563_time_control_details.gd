@@ -74,65 +74,64 @@ func _check_editor() -> void:
 
 
 # T4：右クリックのオプション「中間点の位置を表示」「中間点の時間を表示」。
+# AviUtl2 と同じく、時間は縦の線、位置は横の線、両方のときは交点に丸。文字は描かない。
 func _check_display(board: Board, panel: Variant, view: Variant) -> void:
 	var origin: Vector2 = view.global_position
-	var ratios: Array = panel._curve_model().ratios
-	_check(ratios.size() == 2 and panel._curve_model().get("fps", 0.0) > 0.0 and panel._curve_model().get("length", 0.0) > 0.0, "表示に物の長さとコマ数を渡す")
-	var shown := _pixels(view, ratios[0])
+	var model: Dictionary = panel._curve_model()
+	var ratios: Array = model.ratios
+	_check(ratios.size() == 2 and model.get("values", []).size() == 2 and model.get("fps", 0.0) > 0.0 and model.get("length", 0.0) > 0.0, "表示に中間点の時間と値を渡す")
+	var shown: Dictionary = await _pixels(view, ratios[0], model.values[0])
 	var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not capture.is_empty():
 		root.get_texture().get_image().save_png(capture)
-	_check(shown.line and shown.mark, "既定で中間点の時間の線と位置の印を描く")
-	_check(shown.text, "中間点の時間のコマ数を描く")
-	for index: int in [4, 5]:
-		var empty: Vector2 = origin + view.plot_position(Vector2(0.9, 0.1))
-		await _gesture(empty, empty, MOUSE_BUTTON_RIGHT)
-		var menu := board._panel_layout.get_child(-1) as PopupMenu
-		var label: String = ["中間点の位置を表示", "中間点の時間を表示"][index - 4]
-		_check(menu != null and menu.get_item_text(index) == label and menu.is_item_checkable(index), label + " はチェックの項目")
-		if menu:
+	_check(shown.time and shown.position and shown.mark, "既定で中間点の時間の縦線・位置の横線・交点の丸を描く")
+	for label: String in ["中間点の位置を表示", "中間点の時間を表示"]:
+		var menu := await _curve_menu(board, view, origin + view.plot_position(Vector2(0.9, 0.1)))
+		var index := _item(menu, label)
+		_check(index >= 0 and menu.is_item_checkable(index), label + " はチェックの項目")
+		if index >= 0:
 			_check(not menu.is_item_disabled(index) and menu.is_item_checked(index), label + " は押せて有効")
-			menu.index_pressed.emit(index)
-			menu.hide()
-		await _settle()
+		await _press(menu, label)
 	_check(not panel.graph.show_section_position and not panel.graph.show_section_time, "押すと切り替わる")
-	var hidden := _pixels(view, ratios[0])
-	_check(not hidden.line and not hidden.mark and not hidden.text, "無効にすると線・印・コマ数を描かない")
-	var empty_spot: Vector2 = origin + view.plot_position(Vector2(0.9, 0.1))
-	await _gesture(empty_spot, empty_spot, MOUSE_BUTTON_RIGHT)
-	var again := board._panel_layout.get_child(-1) as PopupMenu
-	_check(again != null and not again.is_item_checked(4) and not again.is_item_checked(5), "メニューのチェックも外れる")
+	var hidden: Dictionary = await _pixels(view, ratios[0], model.values[0])
+	_check(not hidden.time and not hidden.position and not hidden.mark, "無効にすると線と丸を描かない")
+	var again := await _curve_menu(board, view, origin + view.plot_position(Vector2(0.9, 0.1)))
+	_check(again != null and not again.is_item_checked(_item(again, "中間点の位置を表示")) and not again.is_item_checked(_item(again, "中間点の時間を表示")), "メニューのチェックも外れる")
 	if again:
 		again.hide()
 	panel.graph.set_section_display(true, true)
 	await _settle()
-	_check(_pixels(view, ratios[0]).line, "戻すとまた描く")
+	var back: Dictionary = await _pixels(view, ratios[0], model.values[0])
+	_check(back.time, "戻すとまた描く")
 
 
-# 中間点の時間の行に点線があるか、位置の印（三角）があるか。画面の色で調べる。
-func _pixels(view: Variant, ratio: float) -> Dictionary:
+# 中間点の時間の縦線・位置の横線・交点の丸があるか。画面の色で調べる（Border を半分の濃さで Grouping に重ねた色）。
+func _pixels(view: Variant, ratio: float, value: float) -> Dictionary:
+	await _settle()
 	var image := root.get_texture().get_image()
+	var guide: Color = Ease.GROUPING.blend(Ease.GUIDE)
 	var rect: Rect2 = view._plot_rect()
-	var y := floori(view.global_position.y + view.plot_position(Vector2(ratio, 0.0)).y)
-	var line := false
-	# 細い線は小数の位置で描くので、上下1行も見る。
+	var x := floori(view.global_position.x + view.plot_position(Vector2(ratio, 0.0)).x)
+	var y := floori(view.global_position.y + view.plot_position(Vector2(0.0, value)).y)
+	# 中央の点線（同じ色）と交わる所は数えない。
+	var mid: Vector2 = view.global_position + rect.get_center()
+	var time := false
+	for column in range(x - 1, x + 2):
+		for row in range(int(view.global_position.y + rect.position.y + 4), int(view.global_position.y + rect.end.y - 4), 7):
+			if absf(row - mid.y) > 3 and absf(row - y) > 6:
+				time = time or _same(image.get_pixel(column, row), guide)
+	var position := false
 	for row in range(y - 1, y + 2):
-		for x in range(int(view.global_position.x + rect.position.x + 40), int(view.global_position.x + rect.end.x - 10)):
-			line = line or _same(image.get_pixel(x, row), Ease.SECTION_COLOR)
-	var mark := false
-	var model: Dictionary = view.data()
-	var spots := TimeCurve.midpoint_positions(model.points, model.ratios, model.link)
-	var center: Vector2 = view.global_position + view.plot_position(spots[0]) + Vector2(0, 5)
-	for dx in range(-1, 2):
-		for dy in range(-1, 2):
-			mark = mark or _same(image.get_pixel(roundi(center.x) + dx, roundi(center.y) + dy), Ease.SECTION_MARK_COLOR)
-	# コマ数の文字：線の少し上、左端のあたりに背景と違う色があるか。
-	var text := false
-	var left := int(view.global_position.x + rect.position.x)
-	for row in range(y - 11, y - 2):
-		for x in range(left + 4, left + 30):
-			text = text or not _same(image.get_pixel(x, row), Color("393939"))
-	return {"line": line, "mark": mark, "text": text}
+		for column in range(int(view.global_position.x + rect.position.x + 4), int(view.global_position.x + rect.end.x - 4), 7):
+			# 曲線（中間点の所を通る）のぼかしの色も外す。
+			if absf(column - mid.x) > 3 and absf(column - x) > 6:
+				position = position or _same(image.get_pixel(column, row), guide)
+	var mark := 0
+	for dx in range(-2, 3):
+		for dy in range(-2, 3):
+			if _same(image.get_pixel(x + dx, y + dy), guide):
+				mark += 1
+	return {"time": time, "position": position, "mark": mark >= 9}
 
 
 func _same(a: Color, b: Color) -> bool:
@@ -150,34 +149,34 @@ func _check_shift(board: Board, panel: Variant, view: Variant) -> void:
 	var first: float = track.midpoints[0]
 	var points := TimeCurve.resolve(track, "x")
 	var history: int = board.get_edit_history().position
-	# 点の上側（後ろ側）をつかんで後ろへ：つかんだ点より後ろの中間点も同じだけ動く。
-	var grab: Vector2 = origin + view.plot_position(Vector2(points[1][0], points[1][1])) + Vector2(0, -2)
-	await _shift_drag(grab, grab + Vector2(0, -24))
+	# 点の右側（後ろ側）をつかんで後ろへ：つかんだ点より後ろの中間点も同じだけ動く。
+	var grab: Vector2 = origin + view.plot_position(Vector2(points[1][0], points[1][1])) + Vector2(2, 0)
+	await _shift_drag(grab, grab + Vector2(24, 0))
 	track = board._current()
 	_check(float(track.midpoints[0]) > first + 0.02, "Shift＋移動でつかんだ中間点が動く")
 	_check(_near(float(track.midpoints[1]) - float(track.midpoints[0]), gap, 1.0 / 60.0 + 0.0001), "後ろの中間点も同じだけ動く（間隔を保つ）")
 	_check(board.get_edit_history().position == history + 1, "まとめ移動は履歴1件")
 	_check(_near(TimeCurve.resolve(track, "x")[2][0], float(track.midpoints[1]) / TimeCurve.span(track), 0.0001), "動いた中間点に制御点が付く")
-	# 点の下側（前側）をつかんで前へ：つかんだ点より前の中間点も動き、後ろは動かない。
+	# 点の左側（前側）をつかんで前へ：つかんだ点より前の中間点も動き、後ろは動かない。
 	var second: float = track.midpoints[1]
 	first = track.midpoints[0]
 	points = TimeCurve.resolve(track, "x")
-	grab = origin + view.plot_position(Vector2(points[1][0], points[1][1])) + Vector2(0, 2)
-	await _shift_drag(grab, grab + Vector2(0, 20))
+	grab = origin + view.plot_position(Vector2(points[1][0], points[1][1])) + Vector2(-2, 0)
+	await _shift_drag(grab, grab + Vector2(-20, 0))
 	track = board._current()
 	_check(float(track.midpoints[0]) < first - 0.02 and _near(float(track.midpoints[1]), second, 0.000001), "前側をつかむと前の中間点だけ動く")
 	# Shift を押していなければ、つかんだ中間点だけ動く。
 	gap = float(track.midpoints[1]) - float(track.midpoints[0])
 	points = TimeCurve.resolve(track, "x")
-	grab = origin + view.plot_position(Vector2(points[2][0], points[2][1])) + Vector2(0, -2)
+	grab = origin + view.plot_position(Vector2(points[2][0], points[2][1])) + Vector2(2, 0)
 	first = track.midpoints[0]
-	await _gesture(grab, grab + Vector2(0, -20), MOUSE_BUTTON_LEFT)
+	await _gesture(grab, grab + Vector2(20, 0), MOUSE_BUTTON_LEFT)
 	track = board._current()
 	_check(_near(float(track.midpoints[0]), first, 0.000001) and float(track.midpoints[1]) - float(track.midpoints[0]) > gap + 0.02, "Shift なしは1つだけ")
 	# 終点を越えては動かない（物の長さは変えない）。
 	points = TimeCurve.resolve(track, "x")
-	grab = origin + view.plot_position(Vector2(points[1][0], points[1][1])) + Vector2(0, -2)
-	await _shift_drag(grab, grab + Vector2(0, -900))
+	grab = origin + view.plot_position(Vector2(points[1][0], points[1][1])) + Vector2(2, 0)
+	await _shift_drag(grab, grab + Vector2(900, 0))
 	track = board._current()
 	var last: float = float(track.midpoints[-1]) / TimeCurve.span(track)
 	_check(last < 1.0 and float(track.midpoints[0]) < float(track.midpoints[1]), "終点を越えず順番も保つ")
