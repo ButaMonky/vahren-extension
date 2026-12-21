@@ -17,6 +17,7 @@ const Render := preload("cutscene_script_render.gd")
 const Assets := preload("cutscene_script_assets.gd")
 const Layers := preload("cutscene_layers.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
+const ScriptEffects := preload("cutscene_script_effects.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -1496,33 +1497,7 @@ static func scale_axes(pose: Dictionary, sx: float, sy: float) -> void:
 # 名前は AviUtl2 のフィルタ効果の名前、項目名は設定画面の名前（「範囲」など）。知らない名前・項目は使わない。
 # 数の項目は設定画面と同じ範囲に収める。
 static func effect_item(call: Array) -> Dictionary:
-	if call.is_empty():
-		return {}
-	var title := str(call[0])
-	if Filters.kind_for(title, true) != Filters.EFFECT:
-		return {}
-	var item := {"kind": Filters.EFFECT, "enabled": true}
-	Filters.initialize(item, title)
-	var rows: Array = Fields.ROWS.get(title, [])
-	for i in range(1, call.size() - 1, 2):
-		var label := str(call[i])
-		var value: Variant = call[i + 1]
-		var done := false
-		for key: String in rows:
-			if Fields.NUMBERS.has(key) and Fields.NUMBERS[key][0] == label and (value is float or value is int):
-				item.properties[key] = clampf(float(value), float(Fields.NUMBERS[key][1]), float(Fields.NUMBERS[key][2]))
-				done = true
-				break
-		if done or not item.filter_options.has(label):
-			continue
-		var current: Variant = item.filter_options[label]
-		if current is bool:
-			item.filter_options[label] = (value is bool and value) or ((value is float or value is int) and float(value) != 0.0)
-		elif (current is float or current is int) and (value is float or value is int):
-			item.filter_options[label] = float(value)
-		elif current is String:
-			item.filter_options[label] = str(value)
-	return item
+	return ScriptEffects.item_of(call)
 
 
 # ---- 描画リスト（Lua が記録した描く命令の並び）を、Godot で扱いやすい形に整える（#2673 段階2a） ----

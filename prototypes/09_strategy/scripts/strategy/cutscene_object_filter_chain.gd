@@ -1852,8 +1852,13 @@ static func _offscreen_index(items: Array) -> int:
 
 
 func _rects(items: Array) -> Array:
+	return grown_rect(items, _rect)
+
+
+# 効果の並びを順に掛けた時の、効果ごとの範囲（#2673 段階4a で static に出した。画面なしで呼べる）。
+static func grown_rect(items: Array, start: Rect2) -> Array:
 	var rects := []
-	var rect := _rect
+	var rect := start
 	for raw: Dictionary in items:
 		rects.append(rect)
 		if String(raw.get("filter_name", "")) == OFFSCREEN:
