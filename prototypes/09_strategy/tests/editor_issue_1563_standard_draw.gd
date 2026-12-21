@@ -300,8 +300,8 @@ func _round_trip() -> void:
 	broken.tracks[1].properties.aspect = 150.0
 	_check(not Cuts.validate(broken).is_empty(), "縦横比は −100〜100")
 	broken = loaded.duplicate(true)
-	broken.tracks[0].blend = "overlay"
-	_check(not Cuts.validate(broken).is_empty(), "まだ無い合成モードは知らせる")
+	broken.tracks[0].blend = "wrong"
+	_check(not Cuts.validate(broken).is_empty(), "知らない合成モードは知らせる")
 
 
 func _labels(board: Control) -> Array[String]:
