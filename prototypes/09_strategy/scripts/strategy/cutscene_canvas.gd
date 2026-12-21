@@ -1286,6 +1286,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
 					or a.get("figure") != b.get("figure") or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
+					or a.get("model") != b.get("model")
 					or (a.offset != b.offset and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
@@ -1302,7 +1303,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 
 # 名前があってもリグに動きが無ければ、絵は時刻によらない。
 func _portrait_uses_clock(frame: Dictionary) -> bool:
-	return frame.has("frame_clip") or (frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip))
+	return frame.has("frame_clip") or frame.has("model") or (frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip))
 
 
 # 一つの立ち絵の部品をすべて同じ透明面に描き、切り抜きはその後の一回で済ませる。
@@ -1380,7 +1381,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				art_pose.erase("figure_outline_size")
 				art_pose.erase("figure_outline_color")
 			var signature := [frame.source, art_pose, frame.get("figure"), frame.get("portrait_frame"), frame.get("frame_clip"),
-				frame.get("frame_tag"), local_time,
+				frame.get("frame_tag"), local_time, frame.get("model"),
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
 			entry.frame = drawing
 			if force or entry.get("signature") != signature:
@@ -2093,7 +2094,7 @@ func _sync_light_shadows(resolution: Vector2i) -> bool:
 # 物の絵の範囲（描くときの原点から）。AviUtl2 のフィルタ効果の中心X・Yはこの中心から測り、
 # 「サイズ固定」と「境界ぼかし」はこの大きさを使う。骨組みの立ち絵は分からないので原点（足元）の大きさ0。
 func _object_rect(frame: Dictionary) -> Rect2:
-	if frame.has("frame_clip") or frame.has("figure"):
+	if frame.has("frame_clip") or frame.has("figure") or frame.has("model"):
 		var art := _frame_clip_art(frame)
 		if not art.is_empty():
 			return Rect2(-art.foot, (art.region as Rect2).size)
@@ -3631,7 +3632,7 @@ func _portrait_pose_transform(pose: Dictionary, camera: Transform2D) -> Transfor
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := _portrait_pose_transform(p, camera)
-	if frame.has("frame_clip") or frame.has("figure"):
+	if frame.has("frame_clip") or frame.has("figure") or frame.has("model"):
 		var art := _frame_clip_art(frame)
 		if not art.is_empty():
 			var region: Rect2 = art.region
@@ -3690,11 +3691,35 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 
 # 画像を切り出さず、現在のコマの矩形だけを共通のテクスチャから描く。
 var _figure_renderer := preload("cutscene_figure.gd").new()
+# MMD のモデル（モデルファイルの物）を 3D で描く部品。モデルが出たときに初めて作る（#683・#1652）。
+var _mmd_renderer: Node
+
+
+func _mmd_objects() -> Node:
+	if _mmd_renderer == null:
+		_mmd_renderer = load("res://scripts/strategy/cutscene_mmd_object.gd").new()
+		_mmd_renderer.name = &"MmdObjects"
+		add_child(_mmd_renderer, false, Node.INTERNAL_MODE_BACK)
+		_mmd_renderer.rendered.connect(_on_mmd_rendered)
+	return _mmd_renderer
+
+
+# モデルの 3D の絵が出来たら、モデルを描き写す面をもう一度描く（3D の絵は描く順の都合で1コマ遅れて出来る）。
+func _on_mmd_rendered() -> void:
+	for entry: Dictionary in _portrait_outputs.values():
+		if not entry.get("frame", {}).has("model"):
+			continue
+		entry.painter.queue_redraw()
+		if entry.surface != null:
+			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	queue_redraw()
 
 
 func _frame_clip_art(frame: Dictionary) -> Dictionary:
 	if frame.has("figure"):
 		return _figure_renderer.art(frame)
+	if frame.has("model"):
+		return _mmd_objects().art(frame)
 	var clip: Dictionary = frame.frame_clip
 	var timing_key := [clip.frames, clip.fps, clip.get("durations_ms", []), clip.get("tags", {})]
 	if not _frame_timings.has(timing_key):
