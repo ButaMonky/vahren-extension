@@ -67,6 +67,44 @@ func _data_checks() -> void:
 	var moved: Array = track.keys.opacity
 	_check(_times(moved) == [0.0, 4.0, 5.0, 6.0] and _near(moved[1][1], 30.0) and _near(moved[2][1], 70.0), "まとめて動かしても値の順を保つ")
 
+	_edge_checks()
+
+
+# 見直しで見つかった端の扱い：伸ばした物の終わり、読み込みで動きを変えない、回転の組、分割した帯。
+func _edge_checks() -> void:
+	# 区間を伸ばして中間点が元の終わりを越えても、最後の値は物の終わりへ付いていく。
+	var long := {"id": "b", "kind": "text", "start": 0.0, "end": 10.0, "midpoints": [8.0],
+		"keys": {"x": [[0.0, 0.0, "linear"], [10.0, 100.0, "linear"]]}}
+	Points.fill_keys(long)
+	long.end = 15.0
+	long.midpoints = [13.0]
+	Points.sync_keys(long, [8.0])
+	var x: Array = long.keys.x
+	_check(_times(x) == [0.0, 13.0, 15.0] and _near(x[1][1], 80.0) and _near(x[2][1], 100.0), "伸ばしても値が逆戻りしない")
+	# 補間移動などは、読み込みや移動方法の切替で黙って区切らない。作者が中間点を操作したときだけ区切る。
+	var smooth := {"id": "c", "kind": "text", "start": 0.0, "end": 6.0, "midpoints": [2.0],
+		"keys": {"x": [[0.0, 0.0, "spline"], [3.0, 30.0, "spline"], [6.0, 0.0, "spline"]],
+			"y": [[0.0, 0.0, "linear"], [6.0, 60.0, "linear"]]}}
+	Points.fill_keys(smooth)
+	_check(_times(smooth.keys.x) == [0.0, 3.0, 6.0] and _times(smooth.keys.y) == [0.0, 2.0, 6.0], "読み込みでは直線だけ区切る")
+	Points.fill_keys(smooth, "", true)
+	_check(_times(smooth.keys.x) == [0.0, 2.0, 3.0, 6.0], "作者の操作では補間移動も区切る")
+	# 回転の組は3つそろって区切る（直線移動(回転)が組として働き続ける）。
+	var turn := {"id": "d", "kind": "text", "start": 0.0, "end": 6.0, "midpoints": [3.0], "keys": {
+		"rot_x": [[0.0, 0.0, "linear_rot"], [6.0, 90.0, "linear_rot"]],
+		"rot_y": [[0.0, 0.0, "linear_rot"], [6.0, 90.0, "linear_rot"]],
+		"rot_z": [[0.0, 0.0, "linear_rot"], [6.0, 0.0, "linear_rot"]]}}
+	Points.fill_keys(turn, "rot_x")
+	_check(_times(turn.keys.rot_y) == [0.0, 3.0, 6.0] and _times(turn.keys.rot_z) == [0.0, 3.0, 6.0], "回転の組は組ごと区切る")
+	# 分割した片で中間点を動かしても、隣の片との境目の値は変わらない。
+	var piece := {"id": "e", "kind": "text", "start": 2.0, "end": 6.0, "key_start": 0.0, "split_group": "g",
+		"midpoints": [4.0], "keys": {"x": [[0.0, 0.0, "linear"], [4.0, 40.0, "linear"], [10.0, 100.0, "linear"]]}}
+	var edge_before := float(Motion.sample(piece.keys.x, 6.0, "g", piece.keys, "x", piece))
+	piece.midpoints = [5.0]
+	Points.sync_keys(piece, [4.0])
+	var after_edge := float(Motion.sample(piece.keys.x, 6.0, "g", piece.keys, "x", piece))
+	_check(_near(after_edge, edge_before) and _times(piece.keys.x) == [0.0, 2.0, 5.0, 6.0, 10.0], "分割した片の境目を保つ")
+
 
 # 編集画面で、読み込み・中間点の追加・設定欄の左右の値が中間点で区切られることを確かめる。
 func _board_checks() -> void:

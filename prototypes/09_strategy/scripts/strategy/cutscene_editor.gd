@@ -3274,9 +3274,11 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	if Layers.layered(value):
 		Layers.normalize(value)
 	# 前に作った物でも、中間点の時刻に各項目のキーを置く（値はその時刻の補間値なので見た目は変わらない）。
-	for track: Variant in value.get("tracks", []):
-		if track is Dictionary and track.has("midpoints"):
-			BandPoints.fill_keys(track)
+	# 同じ場面の読み直しでは履歴の起点と食い違うので行わない。
+	if not same_shot:
+		for track: Variant in value.get("tracks", []):
+			if track is Dictionary and track.has("midpoints"):
+				BandPoints.fill_keys(track)
 	shot = value
 	_timeline.frame_range.cancel_drag(_timeline)
 	_timeline.dragging = false

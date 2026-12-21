@@ -6,6 +6,9 @@ const Keys := preload("cutscene_key_tools.gd")
 const Motion := preload("cutscene_motion.gd")
 # 中間点とキーを同じ点とみなす時刻の幅（秒）。キーを探す既存の幅と同じ。
 const KEY_GAP := 0.00051
+# 区間を中間点で分けても動きが変わらない移動方法。これ以外（補間移動・加減速・ランダムなど）は、
+# 作者が中間点を操作したときだけ足し、読み込みや移動方法の切替では足さない（前の動きを黙って変えない）。
+const SPLIT_KEEPS := ["linear", "step", "ignore_mid", "rate", "rotate", "linear_rot"]
 const COMMANDS := {
 	"前のセクションに移動": -1, "次のセクションに移動": 1,
 	"オブジェクトの中間点を追加": 0, "オブジェクトの中間点を削除": 2,
@@ -517,88 +520,169 @@ static func evenly(board: Control, track: Dictionary) -> void:
 # AviUtl2 では中間点ごとに、動く項目すべての値を持つ。ここでは値を項目のキー（keys[項目]）に置くので、
 # 中間点が変わったら、動く項目のキーを中間点の時刻にそろえる。before は変える前の中間点。
 #   数が同じ … 移動とみなし、各中間点にあったキーを新しい時刻へ移す。
+#     動かしたキーが最後のキーに届くとき（物や区間を伸ばした・左端を伸ばした）は、最後のキーを物の終わりへ、
+#     最初のキーに届くときは最初のキーを物の始まりへ送る。それでも追い越すキーは外し、下の補いに任せる。
 #   数が違う … 消えた中間点のキーを外す。
-# どちらの後も、キーの無い中間点にはその時刻の今の値でキーを足す（見た目は変わらない）。
-# 中間点ではない所のキーと、最初と最後のキーには触れない。
+# どちらの後も、キーの無い中間点にはその時刻の今の値でキーを足す（作者が中間点を操作したので移動方法を問わない）。
+# 中間点ではない所のキーには触れない。分割した帯は、隣の片と境目の値がずれないよう両端の値を先に留める。
 # キーの並びは作り直して入れ替える。浅い写し（ドラッグの予告など）を変えても元の帯のキーは変わらない。
 static func sync_keys(track: Dictionary, before: Array) -> void:
 	var after: Array = track.get("midpoints", [])
-	var lanes: Dictionary = track.get("keys", {})
+	var lanes: Variant = track.get("keys", {})
+	if not lanes is Dictionary:
+		return
+	var origin := Cuts.key_origin(track)
+	var first_at := float(track.get("start", 0.0)) - origin
+	var last_at := float(track.get("end", 0.0)) - origin
+	var split := track.has("split_group")
 	var changed := {}
 	for prop: String in lanes:
-		var keys: Array = lanes[prop]
+		var keys: Variant = lanes[prop]
 		if not moving_lane(prop, keys):
 			continue
-		var copy := keys.duplicate(true)
+		var copy: Array = keys.duplicate(true)
 		var touched := false
 		if before.size() == after.size():
 			var found: Array[int] = []
 			for offset: Variant in before:
 				found.append(_inner_key(copy, float(offset)))
+			var moves := {}
 			for i in found.size():
 				if found[i] >= 0 and absf(float(copy[found[i]][0]) - float(after[i])) > EPS:
-					copy[found[i]][0] = float(after[i])
-					touched = true
-			if touched:
-				copy.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+					moves[found[i]] = float(after[i])
+			if not moves.is_empty():
+				if split:
+					# 端に足したキーで番号がずれるので、置いた後に探し直す。
+					_pin_edges(track, prop, copy, lanes, [first_at, last_at])
+					moves.clear()
+					for i in before.size():
+						var index := _inner_key(copy, float(before[i]))
+						if index >= 0 and absf(float(copy[index][0]) - float(after[i])) > EPS:
+							moves[index] = float(after[i])
+				_move_keys(copy, moves, first_at, last_at, not split)
+				touched = true
 		else:
 			for offset: Variant in before:
 				if _has_offset(after, float(offset)):
 					continue
 				var index := _inner_key(copy, float(offset))
 				if index >= 0:
+					if split and not touched:
+						_pin_edges(track, prop, copy, lanes, [first_at, last_at])
+						index = _inner_key(copy, float(offset))
 					copy.remove_at(index)
 					touched = true
 		if touched:
 			changed[prop] = copy
 	if not changed.is_empty():
-		var replaced := lanes.duplicate()
+		var replaced: Dictionary = lanes.duplicate()
 		replaced.merge(changed, true)
 		track.keys = replaced
-	fill_keys(track)
+	fill_keys(track, "", true)
 
 
-# キーの無い中間点に、その時刻の今の値でキーを足す。prop を渡すとその項目だけ。
+# 動かすキー（番号 → 新しい時刻）を移す。最初と最後のキーを追い越すなら、物の端（first_at・last_at）へ送る。
+# 送れない（分割した帯など）か、送っても追い越すキーは外す。
+static func _move_keys(keys: Array, moves: Dictionary, first_at: float, last_at: float, follow_edges: bool) -> void:
+	var low := INF
+	var high := -INF
+	for index: int in moves:
+		low = minf(low, moves[index])
+		high = maxf(high, moves[index])
+	var last: Array = keys.back()
+	if follow_edges and high >= float(last[0]) - KEY_GAP and last_at > high + KEY_GAP and not moves.has(keys.size() - 1):
+		last[0] = last_at
+	var first: Array = keys[0]
+	if follow_edges and low <= float(first[0]) + KEY_GAP and first_at < low - KEY_GAP and not moves.has(0):
+		first[0] = first_at
+	var dropped: Array[int] = []
+	for index: int in moves:
+		var at: float = moves[index]
+		if at <= float(keys[0][0]) + KEY_GAP or at >= float(keys.back()[0]) - KEY_GAP:
+			dropped.append(index)
+		else:
+			keys[index][0] = at
+	dropped.sort()
+	dropped.reverse()
+	for index in dropped:
+		keys.remove_at(index)
+	keys.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+
+
+# 分割した帯の両端に、今の値でキーを置く（隣の片と共有している境目の値を保つ）。
+static func _pin_edges(track: Dictionary, prop: String, keys: Array, lanes: Dictionary, times: Array) -> void:
+	var additions: Array = []
+	for at: float in times:
+		if at > float(keys[0][0]) + KEY_GAP and at < float(keys.back()[0]) - KEY_GAP and _key_near(keys, at) < 0:
+			additions.append([at, _value_at(track, prop, lanes[prop], lanes, at)])
+	for item: Array in additions:
+		_insert_key(keys, item[0], item[1])
+
+
+# キーの無い中間点に、その時刻の今の値でキーを足す。only を渡すとその項目（回転の組なら組ごと）だけ。
+# every_method が偽なら、区切っても動きが変わらない区間（SPLIT_KEEPS）にだけ足す。
 # 回転の組などは他の項目も読むので、先に全部の値を読んでから足す。
-static func fill_keys(track: Dictionary, only := "") -> void:
+static func fill_keys(track: Dictionary, only := "", every_method := false) -> void:
 	var offsets: Variant = track.get("midpoints", [])
 	var lanes: Variant = track.get("keys", {})
 	if not offsets is Array or offsets.is_empty() or not lanes is Dictionary:
 		return
+	var wanted: Array = [] if only.is_empty() else [only]
+	for group: Array in Motion.ROTATION_GROUPS:
+		if only in group:
+			wanted = group
 	var additions := {}
 	for prop: String in lanes:
 		var keys: Variant = lanes[prop]
-		if (not only.is_empty() and prop != only) or not keys is Array or not moving_lane(prop, keys):
+		if (not wanted.is_empty() and prop not in wanted) or not moving_lane(prop, keys):
 			continue
 		for offset: Variant in offsets:
 			var at := float(offset)
 			# 最初のキーより前、最後のキーより後（分割した帯の外など）には足さない。
 			if at <= float(keys[0][0]) + KEY_GAP or at >= float(keys.back()[0]) - KEY_GAP or _key_near(keys, at) >= 0:
 				continue
-			var value: Variant = Motion.sample(keys, at, track.get("split_group", track.get("id", "")), lanes, prop, track)
-			if value is Color:
-				value = "#" + value.to_html()
-			additions.get_or_add(prop, []).append([at, value])
+			if not every_method and not _split_keeps(track, prop, keys, at):
+				continue
+			additions.get_or_add(prop, []).append([at, _value_at(track, prop, keys, lanes, at)])
 	if additions.is_empty():
 		return
 	var replaced: Dictionary = lanes.duplicate()
 	for prop: String in additions:
 		var copy: Array = lanes[prop].duplicate(true)
 		for item: Array in additions[prop]:
-			var at: float = item[0]
-			var place := 1
-			while place < copy.size() and float(copy[place][0]) < at:
-				place += 1
-			# 入った区間の移動方法と設定を引き継ぐ。
-			var section: Array = copy[place - 1]
-			var key: Array = [at, item[1]]
-			if section.size() > 2:
-				key.append(section[2])
-			if section.size() > 3:
-				key.append(section[3].duplicate(true) if section[3] is Dictionary or section[3] is Array else section[3])
-			copy.insert(place, key)
+			_insert_key(copy, item[0], item[1])
 		replaced[prop] = copy
 	track.keys = replaced
+
+
+static func _split_keeps(track: Dictionary, prop: String, keys: Array, at: float) -> bool:
+	var place := 0
+	while place + 1 < keys.size() and float(keys[place + 1][0]) <= at:
+		place += 1
+	var method := Motion._method(keys[place])
+	if method == "linear_curve":
+		# 時間制御はリンク中だけ中間点の時刻を使う。リンクしていないときは点の数で間隔が変わる。
+		return Motion.TimeCurve.linked(track, Motion.curve_channel(prop, method))
+	return method in SPLIT_KEEPS
+
+
+static func _value_at(track: Dictionary, prop: String, keys: Array, lanes: Dictionary, at: float) -> Variant:
+	var value: Variant = Motion.sample(keys, at, track.get("split_group", track.get("id", "")), lanes, prop, track)
+	return "#" + value.to_html() if value is Color else value
+
+
+# 入った区間の移動方法と設定を引き継いでキーを差し込む。
+static func _insert_key(keys: Array, at: float, value: Variant) -> void:
+	var place := 1
+	while place < keys.size() and float(keys[place][0]) < at:
+		place += 1
+	var section: Array = keys[place - 1]
+	var key: Array = [at, value]
+	if section.size() > 2:
+		key.append(section[2])
+	if section.size() > 3:
+		key.append(section[3].duplicate(true) if section[3] is Dictionary or section[3] is Array else section[3])
+	keys.insert(place, key)
 
 
 # 中間点で区切って動く項目か（2つ以上のキーを持ち、切り替わるだけの値ではない）。
