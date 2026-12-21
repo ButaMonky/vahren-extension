@@ -18,6 +18,8 @@ const SIDE_LIMIT := 4096
 # 読み戻しの記憶の個数と、使われなかった物を捨てるまでのコマ数。
 const STORE_ENTRIES := 16
 const STORE_STALE_FRAMES := 120
+# 描くコマごとに読み戻せる個数（画素の上限は PIXEL_LIMIT と同じ）。
+const READ_COUNT_LIMIT := 8
 # 同じ警告を覚えておく数の上限。
 const WARN_LIMIT := 256
 # 控え（multiobject 用）の番号。
@@ -46,11 +48,20 @@ class Store extends RefCounted:
 	# 鍵（文字） → {image, hash, pixels, used}。作った順に並ぶ（先頭が一番古い）。
 	var memory := {}
 	var pixels := 0
-	# 新しい読み戻しが届いた印（3.6）。
+	# 新しい読み戻しが届いた印（3.6）。立った瞬間に landed を出す（canvas は _process が止まっていても採時し直せる）。
 	var arrived := false
+	signal landed
 	# 1コマの枠：その時刻の印と、物の鍵 → 差分の画素の数。
 	var frame_stamp := ""
 	var frame_used := {}
+	# 読み戻しを待っている物の鍵（pixel_open が 3 を返した物。届くか、読めないと決まるまで）。canvas の seek ごとに空にする。
+	var pending := {}
+	# 描くコマ（Engine.get_frames_drawn）ごとの読み戻しの枠：そのコマの番号・個数・画素の数。
+	var read_frame := -1
+	var read_count := 0
+	var read_pixels := 0
+	# 枠を超えたことを物ごとに1回だけ知らせる。
+	var over_logged := {}
 
 	static func key_of(object_key: String, index: int, w: int, h: int) -> String:
 		return "%s|%d|%d|%d" % [object_key, index, w, h]
@@ -66,6 +77,7 @@ class Store extends RefCounted:
 		var key := key_of(object_key, index, rgba.get_width(), rgba.get_height())
 		var content_hash := hash(rgba.get_data())
 		var count := rgba.get_width() * rgba.get_height()
+		pending.erase(key)
 		if memory.has(key):
 			if int(memory[key].hash) != content_hash:
 				arrived = true
@@ -80,6 +92,8 @@ class Store extends RefCounted:
 			memory.erase(oldest)
 		memory[key] = {"image": rgba, "hash": content_hash, "pixels": count, "used": Engine.get_frames_drawn()}
 		pixels += count
+		if arrived:
+			landed.emit()
 
 	# 記憶の絵（無ければ null）。大きさが違えば「無い」。
 	func lookup(object_key: String, index: int, w: int, h: int) -> Image:
@@ -97,11 +111,51 @@ class Store extends RefCounted:
 				pixels -= int(memory[key].pixels)
 				memory.erase(key)
 
+	# 描き手が読み戻す前に聞く：このコマの枠（8 個・8,388,608 画素）に入るなら真（数に入れる）。
+	# 入らなければ偽にして、待ちを外し、物ごとに1回ログを出す。
+	func allow_read(object_key: String, index: int, w: int, h: int) -> bool:
+		var now := Engine.get_frames_drawn()
+		if read_frame != now:
+			read_frame = now
+			read_count = 0
+			read_pixels = 0
+		if read_count >= READ_COUNT_LIMIT or read_pixels + w * h > PIXEL_LIMIT:
+			pending.erase(key_of(object_key, index, w, h))
+			if not over_logged.has(object_key):
+				if over_logged.size() >= WARN_LIMIT:
+					over_logged.clear()
+				over_logged[object_key] = true
+				print("[スクリプト制御] 1コマに読み戻せる量（%d 個・%d 画素）を超えたので、この物の画素の読み戻しはしません" % [READ_COUNT_LIMIT, PIXEL_LIMIT])
+			return false
+		read_count += 1
+		read_pixels += w * h
+		return true
+
+	# 読み戻しが届かないと決まった物（読む子画面が無い・読めない・大きさ違い）の待ちを外す。外さないと settled() が次の seek まで偽のまま。
+	func fail(object_key: String, index: int, w: int, h: int) -> void:
+		pending.erase(key_of(object_key, index, w, h))
+
+	# 非同期で届いた読み戻し（RGBA8 の並び）。店（RefCounted）に束縛するので、描き手が先に解放されても安全。大きさが合わなければ待ちを外して捨てる。
+	func receive(data: PackedByteArray, object_key: String, index: int, w: int, h: int) -> void:
+		if w <= 0 or h <= 0 or data.size() != w * h * 4:
+			fail(object_key, index, w, h)
+			return
+		remember(object_key, index, Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data))
+
+	# 落ち着いたか：読み戻しを待っている物も、届いて採時し直す前の物も無い。
+	func settled() -> bool:
+		return pending.is_empty() and not arrived
+
 	# 全部捨てる（canvas の present で呼ぶ）。
 	func clear() -> void:
 		memory.clear()
 		pixels = 0
 		arrived = false
+		pending.clear()
+		read_frame = -1
+		read_count = 0
+		read_pixels = 0
+		over_logged.clear()
 		frame_stamp = ""
 		frame_used.clear()
 
@@ -142,6 +196,11 @@ static func default_store() -> Store:
 # canvas が自分の店を入れる（null で既定の店に戻す）。
 static func use(store: Store) -> void:
 	_use_store = store
+
+
+# 今使っている店（canvas が use で入れた店。無ければ既定の店）。描き手に渡す段が覚える。
+static func current_store() -> Store:
+	return _use_store if _use_store != null else default_store()
 
 
 # 試験用：物の鍵と番号で既定（今使っている）店の読み戻しの記憶に直接入れる。
@@ -341,13 +400,15 @@ static func pixel_open(idx: Variant, base: Variant, w: Variant, h: Variant) -> i
 			bytes = _fit(Assets.pixel_movie(str(_at(base, 2)), _num(_at(base, 3), 0.0), int(_num(_at(base, 4), -1.0))), width, height)
 		"gpu":
 			var found: Image = _store.lookup(_key, _readbacks, width, height) if _store != null else null
-			_readbacks += 1
 			if found != null:
 				status = 2
 				bytes = found.get_data()
 			else:
 				status = 3
+				if _store != null:
+					_store.pending[Store.key_of(_key, _readbacks, width, height)] = true
 				bytes = _clear_bytes(width, height, -1)
+			_readbacks += 1
 		_:
 			bytes = _clear_bytes(width, height, -1)
 	_make(i, width, height, bytes, cost)

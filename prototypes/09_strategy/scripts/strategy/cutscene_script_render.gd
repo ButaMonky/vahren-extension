@@ -17,6 +17,7 @@ extends RefCounted
 
 const Filters := preload("cutscene_filter_objects.gd")
 const Assets := preload("cutscene_script_assets.gd")
+const Pixels := preload("cutscene_script_pixels.gd")
 
 # フィルタ効果の並びに入る段の名前（以前の「スクリプト制御(写し)」の置き換え）。
 const TITLE := "スクリプト制御(描画)"
@@ -73,9 +74,15 @@ const NUMBER_KEYS := ["ox", "oy", "oz", "zoom", "alpha", "rx", "ry", "rz"]
 static func make_stage(result: Dictionary, scale: float, depth := 0.0) -> Dictionary:
 	var drawn := bool(result.get("draw_state", false))
 	var changed := bool(result.get("obj_changed", false))
-	if not drawn and not changed:
-		return {}
 	var list: Array = result.get("list", [])
+	# 読み戻しだけの文（段階3c）：描かず画像も替えなくても、読み戻しのために元の物を1回描く（見た目は変えない）。
+	var reads := false
+	for entry: Variant in list:
+		if entry is Dictionary and str(entry.get("op")) == "readback":
+			reads = true
+			break
+	if not drawn and not changed and not reads:
+		return {}
 	var plan := plan_of(list, not drawn)
 	var places := places_of(list, plan.frm_refs)
 	if not drawn:
@@ -92,7 +99,7 @@ static func make_stage(result: Dictionary, scale: float, depth := 0.0) -> Dictio
 			"depth": depth, "scale": maxf(scale, 1e-3),
 			"effect_all": bool(result.get("effect_all", false)), "blend": str(result.get("blend", "none")),
 			"reads_frame": bool(plan.get("reads_frame", false)), "reads_layers": plan.get("reads_layers", []),
-			"pixels": result.get("pixels", {})}}
+			"pixels": result.get("pixels", {}), "store": Pixels.current_store()}}
 
 
 # 描く段が読むほかの段の絵（{layer, after} の並び）。canvas がその段の物の子画面を作る。
@@ -252,7 +259,7 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 	buffers["layers"] = data.get("layers", {})
 	if not buffers.passes.is_empty():
 		# 差分の絵（Image）は比べる値に入れない。Drawer が取り出す（show_pieces）。
-		result.append({"buffers": buffers, "tables": data.get("pixels", {})})
+		result.append({"buffers": buffers, "tables": data.get("pixels", {}), "store": data.get("store")})
 	# frm への書き込み（段階2h）：色で画面を覆う→画面に合わせた絵を重ねる、の順（draw・drawpoly より下）。
 	var to_surface := Transform2D(Vector2(surface.x / FRAME_SIZE.x, 0.0), Vector2(0.0, surface.y / FRAME_SIZE.y), Vector2.ZERO)
 	var screen_corners := [Vector2.ZERO, Vector2(FRAME_SIZE.x, 0.0), FRAME_SIZE, Vector2(0.0, FRAME_SIZE.y)]
@@ -325,7 +332,7 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 # plan は plan_of の結果。返す形：{"passes": [{id, size（Vector2i）, color, pieces: [{source, points, uvs, color, blend, dot, pass}]}]}。
 # バッファに描くときは物の位置などを使わず、バッファの中心を原点に、引数の位置・拡大・回転・不透明度だけで描く。
 static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, rect: Rect2) -> Dictionary:
-	var spec := {"passes": []}
+	var spec := {"passes": [], "reads": plan.get("readbacks", [])}
 	for source_pass: Variant in plan.get("passes", []):
 		var size: Vector2i = source_pass.size
 		var centre := Vector2(size) * 0.5
@@ -399,7 +406,7 @@ static func blend_key(name: String) -> String:
 # 返す形：{"passes"（frm に届く回だけ）, "frm_refs"（frm に描く draw ごとの参照）, "final"（最後の物の画像の参照）, "warnings"}。
 static func plan_of(list: Array, auto_final := false) -> Dictionary:
 	var state := {"refs": {0: {"kind": "input"}}, "object_image": 0, "buffers": {}, "passes": [], "frm_refs": [],
-		"warnings": [], "pixels": 0, "overlays": []}
+		"warnings": [], "pixels": 0, "overlays": [], "reads": []}
 	for entry: Variant in list:
 		if not entry is Dictionary:
 			continue
@@ -414,6 +421,8 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 				_plan_draw(state, entry)
 			"pixels":
 				_plan_pixels(state, entry)
+			"readback":
+				_plan_readback(state, entry)
 	var final: Dictionary = state.refs.get(state.object_image, {"kind": "none"})
 	var roots: Array = state.frm_refs.duplicate()
 	if auto_final:
@@ -421,6 +430,8 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 	for overlay: Dictionary in state.overlays:
 		if overlay.has("ref"):
 			roots.append(overlay.ref)
+	for read: Dictionary in state.reads:
+		roots.append({"kind": "pass", "pass": int(read.pass)})
 	var reached := _reachable(state.passes, roots)
 	var needs_frame := false
 	var layers := []
@@ -435,7 +446,8 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 			else:
 				needs_frame = true
 	return {"passes": reached, "frm_refs": state.frm_refs, "final": final,
-		"warnings": state.warnings, "overlays": state.overlays, "reads_frame": needs_frame, "reads_layers": layers}
+		"warnings": state.warnings, "overlays": state.overlays, "reads_frame": needs_frame, "reads_layers": layers,
+		"readbacks": state.reads}
 
 
 # 下の絵の一部を写した描く回の参照。keep が偽なら透明な所を黒の不透明にする（黒い下地に重ねる）。
@@ -670,6 +682,35 @@ static func _plan_pixels(state: Dictionary, entry: Dictionary) -> void:
 		state.object_image = int(entry.get("img", 0))
 	else:
 		state.buffers[buf] = {"ref": ref, "size": size}
+
+
+# 読み戻し（段階3c）。その時点のバッファの版を w×h（物の画素、左上が原点）の描く回にして、描かれた後に Drawer が CPU へ読む。
+# 版がもうその大きさの描く回ならそのまま使う。読めない版（none）は透明の回にする（透明が読まれて「届いた」ことになる）。
+# frm の読み戻しは 3d。
+static func _plan_readback(state: Dictionary, entry: Dictionary) -> void:
+	var buf := str(entry.get("buf"))
+	if buf == "frm":
+		return
+	var size := _op_size(entry, Vector2.ZERO)
+	if size.x < 1.0 or size.y < 1.0:
+		return
+	var ref: Dictionary = {"kind": "none"}
+	if buf == "obj":
+		ref = state.refs.get(state.object_image, ref)
+	elif state.buffers.has(buf):
+		ref = state.buffers[buf].ref
+	var pass_id := -1
+	if str(ref.kind) == "pass" and Vector2(ref.size) == size and not (ref.get("region", Rect2()) as Rect2).has_area():
+		pass_id = int(ref.pass)
+		_read_ref(state, ref)
+	else:
+		var made: Variant = _open_pass(state, size, ref)
+		if made == null:
+			return
+		made.closed = true
+		pass_id = int(made.id)
+	state.reads.append({"pass": pass_id, "index": int(entry.get("n", 0)), "key": str(entry.get("key", "")),
+		"w": int(size.x), "h": int(size.y)})
 
 
 # 新しい描く回。前の絵 base を下に敷く。上限を超えたら null（描かない）。
@@ -908,13 +949,22 @@ class Drawer extends Control:
 	var _after: Texture2D
 	var _below: Texture2D
 	var _second := false
+	# 読み戻し（段階3c）：段が渡す店、読む物の一覧、描き終わった後に読む印。
+	var _store: Pixels.Store = null
+	var _reads: Array = []
+	var _read_pending := false
 
 	func show_pieces(list: Array, before_image: Texture2D, after_image: Texture2D, figure_image: Texture2D) -> void:
 		var rest := list
 		var spec := {}
 		var tables := {}
+		_store = null
 		if not list.is_empty() and list[0] is Dictionary and list[0].has("buffers"):
 			spec = list[0].buffers
+			# 店（読み戻しの持ち主）も比べる値に残さない。
+			if list[0].has("store"):
+				_store = list[0].store
+				list[0].erase("store")
 			# 差分の Image は比べる値（呼び出し側の values）に残さない。
 			if list[0].has("tables"):
 				tables = list[0].tables
@@ -979,6 +1029,7 @@ class Drawer extends Control:
 		_spec = spec
 		_after = after_image
 		_below = below_image
+		_reads = spec.get("reads", []) if not passes.is_empty() else []
 		_fit_slots(passes.size())
 		_textures.clear()
 		if below_image != null:
@@ -1045,6 +1096,8 @@ class Drawer extends Control:
 	func rearm() -> void:
 		for slot: BufferPass in _slots:
 			slot.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if not _reads.is_empty() and not _slots.is_empty():
+			_read_pending = true
 		if not _second and not _slots.is_empty() and not RenderingServer.frame_post_draw.is_connected(_again):
 			_second = true
 			RenderingServer.frame_post_draw.connect(_again, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
@@ -1058,6 +1111,53 @@ class Drawer extends Control:
 		var stage := get_viewport()
 		if stage is SubViewport:
 			stage.render_target_update_mode = SubViewport.UPDATE_ONCE
+		# 2回目の描き直しが終わった後に読み戻す（入力の絵が揃ってから）。
+		if _read_pending and not RenderingServer.frame_post_draw.is_connected(_read_back):
+			RenderingServer.frame_post_draw.connect(_read_back, CONNECT_ONE_SHOT)
+
+	# 描き終わった子画面を CPU へ読み、店の読み戻しの記憶に入れる。1コマの枠（店が数える）を超えた分は読まない。
+	# 読み方：描画デバイスがあれば待たずに非同期で（texture_get_data_async）、無ければ（互換の描画方式）get_image()。
+	func _read_back() -> void:
+		_read_pending = false
+		if _store == null:
+			return
+		if not is_inside_tree():
+			_fail_all()
+			return
+		var passes: Array = _spec.get("passes", [])
+		for read: Dictionary in _reads:
+			var slot: BufferPass = null
+			for i in mini(passes.size(), _slots.size()):
+				if int(passes[i].id) == int(read.pass):
+					slot = _slots[i]
+					break
+			var key := str(read.key)
+			var index := int(read.index)
+			var w := int(read.w)
+			var h := int(read.h)
+			if slot == null:
+				_store.fail(key, index, w, h)
+				continue
+			if not _store.allow_read(key, index, w, h):
+				continue
+			var texture := slot.get_texture()
+			var device := RenderingServer.get_rendering_device()
+			if device != null:
+				var source := RenderingServer.texture_get_rd_texture(texture.get_rid())
+				# 店（RefCounted）の関数に束縛する。届く前に Drawer が解放されても呼び出しは安全。
+				if source.is_valid() and device.texture_get_data_async(source, 0, _store.receive.bind(key, index, w, h)) == OK:
+					continue
+			# 非同期が使えなかった（OK でなかった）ので get_image() に切り替える。待ちは remember か fail が外す。
+			var image := texture.get_image()
+			if image != null and image.get_width() == w and image.get_height() == h:
+				_store.remember(key, index, image)
+			else:
+				_store.fail(key, index, w, h)
+
+	# 読み戻しを諦める：読む物すべての待ちを外す。
+	func _fail_all() -> void:
+		for read: Dictionary in _reads:
+			_store.fail(str(read.key), int(read.index), int(read.w), int(read.h))
 
 	# 子を全部捨てる（段が作り直されるとき・物が消えるとき・作品を出し直すとき）。参照もすべて手放す。
 	func release() -> void:
@@ -1071,6 +1171,9 @@ class Drawer extends Control:
 		_after = null
 		_below = null
 		_pixel_cache = {}
+		_reads = []
+		_read_pending = false
+		_store = null
 		_pixel_count.erase(get_instance_id())
 		_pixel_use.erase(get_instance_id())
 
