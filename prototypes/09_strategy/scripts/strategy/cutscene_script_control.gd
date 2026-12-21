@@ -518,8 +518,8 @@ function run_script_control(id, values)
     -- 画素の関数の状態：pany＝画素の関数でバッファを開いたか、pt＝型（1 col・2 rgb・3 yc）、pget・pput＝読む先・書く先、
     -- pblend＝書く時の合成（-1 置き換え・0 通常・1 加算・2 減算・3 乗算）。pbase＝バッファの下地の説明、popen＝開いた結果。
     local pany, pt, pget, pput, pblend = false, 1, 0, 0, -1
-    local pbase, popen = {[0] = GPU_BASE}, {}
-    local px_reset, px_before_draw
+    local pbase, popen = {[0] = GPU_BASE, [1] = GPU_BASE}, {}
+    local px_reset, px_before_draw, measure
     -- tmp・cache の今の大きさ（名前 → {幅, 高さ}）。obj の大きさは o.w・o.h。描き手（Godot）にも同じ大きさを渡す。
     local bsize = {}
     local cfg
@@ -802,13 +802,18 @@ function run_script_control(id, values)
     end
 
     -- バッファを開く（下地を Godot 側に作らせる）。戻り値：1 CPU で作れた・2 前のコマの読み戻し・3 読み戻しがまだ無い・0 開けない。
-    -- 2・3 のときは読み戻しの命令を出す（次のコマのために読み直し続ける）。frm は 3d まで開けない。
+    -- 2・3 のときは読み戻しの命令を出す（次のコマのために読み直し続ける）。
+    -- frm（3d）は下の絵を読む物の枠（load("framebuffer") と共有、1コマ 4 個）が取れたときだけ開ける。
     local reads_n = 0
     local function px_open(idx)
         local st = popen[idx]
         if st then return st end
         local base = pbase[idx]
-        if base == nil or idx == 1 then return 0 end
+        if base == nil then return 0 end
+        if idx == 1 then
+            if n_entries >= ENTRY_LIMIT or not measure("frame", frame_key) then popen[1] = 0; return 0 end
+            reads_frame = true
+        end
         local w, h = psize(idx)
         if w < 1 or h < 1 then return 0 end
         pany = true
@@ -871,7 +876,7 @@ function run_script_control(id, values)
 
     -- 大きさを測る道具（Godot 側）を呼ぶ。1回の文で 256 回まで。測れなければ nil。
     local measure_calls = 0
-    local function measure(kind, ...)
+    measure = function(kind, ...)
         if not asset_measure or measure_calls >= 256 then return nil end
         measure_calls = measure_calls + 1
         local m = asset_measure(kind, {...})
@@ -1350,6 +1355,8 @@ function run_script_control(id, values)
     if not ok then return {problem = tostring(reason), logs = logs, mes_text = mes_text, chunk_at = chunk_at} end
     -- 画素：文の最後に、obj に書いた所があれば差分を出す（写さずにそのまま渡す。tmp・cache は後で読まれないので出さない）。
     if pany and popen[0] and popen[0] > 0 and pixel_pending(0) == 1 then px_emit(0, true) end
+    -- frm（3d）：書いた所があれば差分を出す（描く順は段階2h の「frm への書き込み→draw」のまま、物の出力の上に重ねる）。
+    if pany and popen[1] and popen[1] > 0 and pixel_pending(1) == 1 then px_emit(1, true) end
     local result = {problem = "", mes_text = mes_text, chunk_at = chunk_at, effects = effects, list = list, logs = logs, obj_changed = obj_changed,
         effect_all = effect_all, reads_frame = reads_frame, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz", "sx", "sy"}) do
@@ -1498,6 +1505,9 @@ static func _finish_list(result: Dictionary) -> void:
 		var kind := str(op.op)
 		# frm への copybuffer と、色つきの clearbuffer("frm") も「frm に描いた」ことにする（#2673 2h）。
 		if (kind == "copy" and str(op.get("dst")) == "frm") or (kind == "clear" and str(op.get("buf")) == "frm" and op.has("color")):
+			drew = true
+		# frm への画素の差分（#2673 3d）も「frm に描いた」ことにする。
+		if kind == "pixels" and str(op.get("buf")) == "frm":
 			drew = true
 		if (kind == "draw" or kind == "poly") and op.to == "frm":
 			blend = str(op.blend)
