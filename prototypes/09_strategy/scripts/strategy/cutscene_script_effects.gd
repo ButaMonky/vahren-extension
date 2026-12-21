@@ -110,11 +110,18 @@ const FILE_FIELDS := ["パターン画像", "画像"]
 # ファイルを指さない文字の項目。効果の鎖はここからファイルを読まない。
 const TEXT_FIELDS := ["座標"]
 
+# 時間で動く効果（効果の鎖が物の時刻を読んで描き方を変える。4c の試験で漏れが無いことを確かめる）。
+const TIMED := ["ラスター", "波紋", "ワイプ", "ノイズ", "ノイズ(仮想バッファ)", "揺らぎ"]
+
 const ROUND_EPSILON := 0.001
+# 効果を掛けた後の物の縦横の上限（段階2の SIDE_LIMIT と同じ）。
+const SIDE_LIMIT := 4096
 const CHAIN_PATH := "res://scripts/strategy/cutscene_object_filter_chain.gd"
 
-# 効果の鎖（初めて使う時に load して覚える）。
+# 効果の鎖・動きの効果・透明度の効果（初めて使う時に load して覚える。循環の preload を避けるため）。
 static var _chain: Script = null
+static var _motion: Script = null
+static var _alpha: Script = null
 
 
 static func chain() -> Script:
@@ -125,6 +132,18 @@ static func chain() -> Script:
 
 # 呼んだ効果の名前から、{title, entries}（読み替え後の名前と、項目の並び）を作る。
 # entries の1つ＝{label, value, key}。key は旧い形で数の項目の行を直接指す時だけ入る（空なら項目名で探す）。
+static func motion() -> Script:
+	if _motion == null:
+		_motion = load("res://scripts/strategy/cutscene_object_motion_effects.gd") as Script
+	return _motion
+
+
+static func alpha() -> Script:
+	if _alpha == null:
+		_alpha = load("res://scripts/strategy/cutscene_object_alpha_effects.gd") as Script
+	return _alpha
+
+
 static func _parse(call: Array) -> Dictionary:
 	if call.is_empty():
 		return {"title": "", "entries": []}
@@ -353,3 +372,72 @@ static func grown_size(item: Dictionary, w: int, h: int) -> Vector2i:
 	var half_x := maxf(absf(after.position.x), absf(after.end.x))
 	var half_y := maxf(absf(after.position.y), absf(after.end.y))
 	return Vector2i(ceili(half_x * 2.0 - ROUND_EPSILON), ceili(half_y * 2.0 - ROUND_EPSILON))
+
+
+# 時間で動く効果か（効果の鎖が物の時刻を読む）。
+static func timed(item: Dictionary) -> bool:
+	return TIMED.has(String(item.get("filter_name", "")))
+
+
+# 動きの効果の1回分（4.4）。「0 の物の値」に1つ分の計算を掛け、変わった分を返す。
+# ox・oy・oz・rx・ry・rz は足す量、zoom・alpha・sx・sy は掛ける倍率。
+static func pose_change(call: Array, time: float, length: float, seed: int, ox: float, oy: float) -> Dictionary:
+	var item := item_of(call)
+	var out := {"kind": "pose", "ox": 0.0, "oy": 0.0, "oz": 0.0, "rx": 0.0, "ry": 0.0, "rz": 0.0,
+		"zoom": 1.0, "alpha": 1.0, "sx": 1.0, "sy": 1.0}
+	if item.is_empty():
+		return out
+	var pose := {"x": 0.0, "y": 0.0, "z": 0.0, "rotation": 0.0, "rotation_x": 0.0, "rotation_y": 0.0,
+		"scale": 1.0, "opacity": 1.0, "aspect": 0.0}
+	var title := String(item.get("filter_name", ""))
+	var chain_script: Script = chain()
+	match title:
+		"フェード":
+			pose.opacity = alpha().fade(chain_script.number(item, "effect_57_01"), chain_script.number(item, "effect_57_02"), time, length)
+		"点滅":
+			pose.opacity = alpha().blink(chain_script.number(item, "effect_75_01"), chain_script.number(item, "effect_75_02"),
+				chain_script.number(item, "effect_75_03"), chain_script.number(item, "effect_75_04"), time)
+		"点滅して登場":
+			pose.opacity = alpha().blink_entry(chain_script.number(item, "effect_67_01"), chain_script.number(item, "effect_67_02"),
+				bool(chain_script.option(item, "点滅間隔を一定にする")), time, length)
+		"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)":
+			# 今の ox・oy（効果でずらした量）を中心の回りに拡大・回転した差。
+			var moved := {"x": ox, "y": oy}
+			motion()._arrange(item, moved, Vector2.ZERO)
+			pose.x = float(moved.x) - ox
+			pose.y = float(moved.y) - oy
+		_:
+			motion()._one("", item, pose, time, length, seed)
+	out["ox"] = float(pose.x)
+	out["oy"] = float(pose.y)
+	out["oz"] = float(pose.z)
+	out["rx"] = float(pose.rotation_x)
+	out["ry"] = float(pose.rotation_y)
+	out["rz"] = float(pose.rotation)
+	out["zoom"] = float(pose.scale)
+	out["alpha"] = float(pose.opacity)
+	var aspect := clampf(float(pose.aspect), -100.0, 100.0) / 100.0
+	out["sx"] = 1.0 - maxf(aspect, 0.0)
+	out["sy"] = 1.0 + minf(aspect, 0.0)
+	return out
+
+
+# Lua の obj.effect が呼ぶ入口（3.4）。種類と、絵の効果なら掛けた後の大きさ、動きの効果なら obj の値の変わり方を返す。
+# call は Lua の表（配列か 1 からの辞書）。数は float で届くので floori する。middle が 0 でなければ途中の effect。
+static func lua_effect(call: Variant, w: float, h: float, time: float, length: float, seed: float, ox: float, oy: float, middle: float) -> Dictionary:
+	var arguments: Array = Assets._arguments(call)
+	var title := title_of(arguments)
+	var kind := category(title)
+	if kind == "pose":
+		return pose_change(arguments, time, length, floori(seed), ox, oy)
+	if kind == "copy":
+		return {"kind": "copy", "name": title}
+	if kind == "picture":
+		var item := item_of(arguments)
+		if item.is_empty():
+			return {"kind": "none", "name": title}
+		var grown := grown_size(item, floori(w), floori(h))
+		if grown.x > SIDE_LIMIT or grown.y > SIDE_LIMIT:
+			return {"kind": "picture", "skip": true, "w": floori(w), "h": floori(h), "name": title}
+		return {"kind": "picture", "w": grown.x, "h": grown.y, "name": title}
+	return {"kind": "none", "name": title}

@@ -423,6 +423,11 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 				_plan_pixels(state, entry)
 			"readback":
 				_plan_readback(state, entry)
+			"effect":
+				# 途中の effect は 4d まで素通し（前の画像をそのまま新しい番号にする）。
+				var made: int = int(entry.get("img", 0))
+				state.refs[made] = state.refs.get(int(entry.get("prev", 0)), {"kind": "input"})
+				state.object_image = made
 	var final: Dictionary = state.refs.get(state.object_image, {"kind": "none"})
 	var roots: Array = state.frm_refs.duplicate()
 	if auto_final:
