@@ -14,6 +14,7 @@ const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const Emission := preload("cutscene_emission_shapes.gd")
 const Shake := preload("cutscene_camera_shake.gd")
 const Moves := preload("cutscene_object_motion_effects.gd")
+const Markup := preload("cutscene_text_markup.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
@@ -1332,7 +1333,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			AudioEffects.apply(track, pose, key_time, _key_horizon(track), audio_bands.get(track.id, []))
 		if kind in STANDARD_DRAW_KINDS:
 			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
-			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []), shot)
+			# 文字毎に個別オブジェクトのテキストは、1文字ずつに掛ける効果を物全体には掛けない（_sample_text で文字ごとに掛ける）。
+			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []), shot,
+				{"skip": true} if individual_text(track) else {})
 		if kind == "portrait":
 			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
 			if face != null:
@@ -1448,7 +1451,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, bands.get(track.id, [])):
 					result["has_portrait_trails"] = true
 			elif kind == "text":
-				_sample_text(track, frame, key_time, clock, position, result)
+				_sample_text(track, frame, key_time, clock, position, result, bands.get(track.id, []), shot)
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
 					var series := origins.resolve(shot, track)
@@ -2266,7 +2269,8 @@ static func _message_onsets(clock: Dictionary, at: float) -> Dictionary:
 
 
 # テキストの物：物の始まりから文字を送り、名前・声も同じ物から出す。
-static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, clock: Dictionary, at: float, result: Dictionary) -> void:
+static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, clock: Dictionary, at: float, result: Dictionary,
+		bands: Array = [], shot: Dictionary = {}) -> void:
 	var pose: Dictionary = frame.pose
 	var body: String = pose.text
 	# 本文の <?…?> は Lua の文として動かし、mes で足した文字に置き換える（文字送りの前に。#2673 段階2g）。
@@ -2275,18 +2279,29 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 		pose.text = body
 	var authored := float(pose.reveal_speed)
 	var rate := _text_rate(track, body, authored, float(clock.get("text_speed", 1.0)))
-	var words := Message.reveal_text(body, rate, maxf(key_time, 0.0))
-	pose.text = words.text
+	var words := Message.reveal_text(body, rate, maxf(key_time, 0.0), authored)
+	# <c> で消した後は、次に消すまでの文字（今の一枚）だけを描く。
+	var page := _text_page(words, maxf(key_time, 0.0))
+	pose.text = String(words.text).substr(int(page.from), int(page.to) - int(page.from))
 	if preload("cutscene_text_style.gd").default_plain(track):
 		pose.decoration = 0
 	for key: String in ["anchor", "decoration", "bold", "italic"]:
 		if track.get("text_style", {}).has(key):
 			pose[key] = track.text_style[key]
 	# 本文の色の印（<#…>）は文字から外し、色の区間として描く側へ渡す。
-	if not words.colors.is_empty():
-		frame["color_runs"] = words.colors
+	var colors := _page_runs(words.colors, page, true)
+	if not colors.is_empty():
+		frame["color_runs"] = colors
+	# 見た目を変える制御文字（<s> <@> <p> ルビなど）や文字毎に個別オブジェクトは、文字ごとに並べて描く。
+	var marks := _page_runs(words.marks, page, false)
+	var individual := individual_text(track)
+	if individual or Markup.needs_glyphs(marks):
+		frame["rich"] = {"marks": marks}
+	if individual:
+		frame["glyph_moves"] = _glyph_moves(track, pose, body, rate, authored, key_time, page, bands, shot)
 	var complete: bool = rate <= 0.0 or maxf(key_time, 0.0) + 0.000001 >= float(words.duration)
-	frame.visible_characters = -1 if complete else int(words.visible)
+	var shown := int(words.visible) - int(page.chars)
+	frame.visible_characters = -1 if complete or shown >= int(page.count) else maxi(shown, 0)
 	# 今 <p> で待っているときは、そこまでの文字だけを見せる。
 	var pause := -1
 	var arrived: Variant = clock.get("message_wait", {})
@@ -2302,8 +2317,8 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 				frame.arrived.append(stop.index)
 				pause = maxi(pause, stop.index)
 	if pause >= 0 and pause < words.stops.size():
-		var chars: int = words.stops[pause].chars
-		frame.visible_characters = -1 if chars >= int(words.count) else chars
+		var chars: int = int(words.stops[pause].chars) - int(page.chars)
+		frame.visible_characters = -1 if chars >= int(page.count) or int(words.stops[pause].chars) >= int(words.count) else maxi(chars, 0)
 	frame["speaker"] = track.get("speaker", "")
 	frame["font"] = track.get("font", "")
 	frame["font_family"] = track.get("font_family", "")
@@ -2322,6 +2337,76 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, Message.LINE_ID],
 			"source": voice, "offset": offset, "audio_clock": elapsed,
 			"message_voice": true, "line_id": Message.LINE_ID, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
+
+
+# 文字毎に個別オブジェクトのテキストか（テキストの設定の「文字毎に個別オブジェクト」）。
+static func individual_text(track: Dictionary) -> bool:
+	return track.get("kind") == "text" and bool(track.get("text_style", {}).get("individual", false))
+
+
+# 今の時刻 now に見える一枚：{from, to（本文の位置）, chars（それより前の文字数）, count（一枚の文字数）}。
+static func _text_page(words: Dictionary, now: float) -> Dictionary:
+	var text := String(words.text)
+	var page := {"from": 0, "to": text.length(), "chars": 0}
+	for clear: Dictionary in words.get("clears", []):
+		if now + 0.000001 >= float(clear.time):
+			page.from = int(clear.at)
+			page.chars = int(clear.chars)
+		else:
+			page.to = int(clear.at)
+			break
+	var part := text.substr(int(page.from), int(page.to) - int(page.from))
+	page.count = TextServerManager.get_primary_interface().string_get_character_breaks(part, "ja").size() if not part.is_empty() else 0
+	return page
+
+
+# 本文の位置つきの印（色の区間や制御文字）を、今の一枚の位置に直す。
+# 一枚より前の印のうち、見た目を続けて変えるもの（色・大きさ・書体など）は、一枚の頭に置き直す。
+static func _page_runs(runs: Array, page: Dictionary, colors: bool) -> Array:
+	if int(page.from) == 0 and int(page.to) >= 0 and runs.all(func(run: Dictionary) -> bool: return int(run.at) <= int(page.to)):
+		return runs
+	var result := []
+	for run: Dictionary in runs:
+		var at := int(run.at)
+		if at > int(page.to):
+			break
+		var moved := run.duplicate()
+		if at < int(page.from):
+			if not colors and String(run.get("name", "")) in ["block", "ruby", "p", "comment", "&"]:
+				continue
+			moved.at = 0
+			if colors and not result.is_empty():
+				result.pop_back()
+		else:
+			moved.at = at - int(page.from)
+		result.append(moved)
+	return result
+
+
+# 文字毎に個別オブジェクト：描く文字ごとに、1文字ずつに掛ける効果（振り子・弾むなど）でずれた量を決める。
+# 文字の番号（obj.index）は描く文字だけを数える。文字が出てからの秒数で、登場の効果も1文字ずつ掛かる。
+static func _glyph_moves(track: Dictionary, pose: Dictionary, body: String, rate: float, authored: float, key_time: float,
+		page: Dictionary, bands: Array, shot: Dictionary) -> Array:
+	var text := String(pose.text)
+	var breaks := TextServerManager.get_primary_interface().string_get_character_breaks(text, "ja")
+	var times := Message.char_times(body, rate, authored) if rate > 0.0 else PackedFloat32Array()
+	var moves := []
+	var start := 0
+	var order := 0
+	for i in breaks.size():
+		var piece := text.substr(start, breaks[i] - start)
+		start = breaks[i]
+		if piece == "\n":
+			continue
+		var global := int(page.chars) + i
+		var appear := float(times[global]) if global < times.size() else 0.0
+		var one := {"x": 0.0, "y": 0.0, "z": 0.0, "rotation": 0.0, "scale": 1.0, "opacity": 1.0, "aspect": 0.0,
+			"rotation_x": 0.0, "rotation_y": 0.0}
+		Moves.apply("text", track, one, maxf(key_time - appear, 0.0), _key_horizon(track) - appear, bands, shot, {"index": order})
+		moves.append({"x": float(one.x), "y": float(one.y), "rotation": float(one.rotation), "scale": float(one.scale),
+			"opacity": clampf(float(one.opacity), 0.0, 1.0), "aspect": float(one.aspect), "arrange": one.get("glyph_arrange", [])})
+		order += 1
+	return moves
 
 
 # テキストの物の本文の <?…?> を動かす。obj の値はそのテキストの物の値（時刻・コマ・段など）。

@@ -23,6 +23,11 @@ const TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "
 	"画面外から登場", "ランダム方向から登場", "拡大縮小して登場", "ランダム間隔で落ちながら登場", "弾んで登場",
 	"広がって登場", "起き上がって登場", "何処からともなく登場", "リール回転",
 	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)", "スクリプト制御"]
+# 文字毎に個別オブジェクトのテキストで、1文字ずつに掛ける効果（物の値を変えるだけのもの）。
+# ほかの効果（中で別のフィルタを掛ける登場・スクリプト制御など）は、今までどおりテキストの物全体に掛ける。
+const GLYPH_TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "座標", "拡大率", "透明度", "回転",
+	"拡大縮小して登場", "ランダム間隔で落ちながら登場", "弾んで登場", "広がって登場", "起き上がって登場",
+	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)"]
 # 物を立体にして描く効果（描くのは cutscene_object_filter_chain.gd）。
 const SOLIDS := ["立方体(カメラ制御)", "球体(カメラ制御)"]
 # 複雑に振動の重ね方（本体の定数は資料に無いので、重ねた揺れが元の振幅に収まる値にした）。
@@ -32,10 +37,29 @@ const QUAKE_LAYER_WEIGHT := 0.5
 # pose を効果の順に変える。age は物が出てからの秒数、length は物の長さ（秒）。
 # bands はレイヤーに置いたフィルタ効果（直前の物に掛かる）で、物に付いた効果の後に掛ける。
 # 中で別のフィルタを掛けたとき、またはレイヤーのフィルタ効果があるときだけ pose.object_effects（その時刻のフィルタの並び）を置く。
-static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float, length: float, bands: Array = [], shot: Dictionary = {}) -> void:
+# glyph は文字毎に個別オブジェクトのとき：{"skip": true} なら1文字ずつに掛ける効果（GLYPH_TITLES）を飛ばす（物全体の分）。
+# {"index": 番号} なら1文字ぶんだけを掛け（GLYPH_TITLES だけ）、ずらし（obj.index）に番号を使い、
+# 座標の拡大縮小・座標の回転(個別オブジェクト)は文字の位置が要るので pose.glyph_arrange に入れて描く側へ渡す。
+static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float, length: float, bands: Array = [], shot: Dictionary = {},
+		glyph: Dictionary = {}) -> void:
 	var own: Variant = track.get("attached_effects", [])
 	var items: Array = own.duplicate() if own is Array else []
 	items.append_array(bands)
+	if not glyph.is_empty():
+		var per_glyph := glyph.has("index")
+		items = items.filter(func(item: Variant) -> bool:
+			return (_enabled(item) and String(item.filter_name) in GLYPH_TITLES) == per_glyph)
+		if per_glyph:
+			for item: Dictionary in items:
+				if String(item.filter_name).ends_with("(個別オブジェクト)"):
+					pose.get_or_add("glyph_arrange", []).append(item)
+				else:
+					var at: Variant = item.get("at")
+					var span: Variant = item.get("span")
+					_one(kind, item, pose, float(at) if at is float or at is int else age,
+						float(span) if span is float or span is int else length,
+						int(item.get("seed", hash(str(track.get("split_group", track.get("id", "")))))), {"index": int(glyph.index)})
+			return
 	if items.is_empty():
 		return
 	var seed := hash(str(track.get("split_group", track.get("id", ""))))
@@ -171,14 +195,19 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 			_shift(pose, Vector2(shake.x, shake.y))
 			_add(pose, "rotation", shake.z)
 		"振り子":
-			_add(pose, "rotation", sin(age * number(item, "effect_71_01") * PI) * number(item, "effect_71_02"))
+			# ずらし：個別オブジェクトの番号（obj.index）ごとに揺れの時刻をずらす（同梱の台本と同じ式）。
+			var index := float(context.get("index", 0))
+			_add(pose, "rotation", sin((age * number(item, "effect_71_01") + index * number(item, "effect_71_03") / 50.0) * PI)
+				* number(item, "effect_71_02"))
 		"弾む":
 			var step := floorf(10.0 / number(item, "effect_72_01") * FPS) / FPS
-			var phase := fposmod(age / step, 1.0) if step > 0.0 else 0.0
+			var phase := fposmod(age / step + float(context.get("index", 0)) * number(item, "effect_72_04") / 100.0, 1.0) \
+				if step > 0.0 else 0.0
 			var l := (phase - 0.5) * 2.0
 			_shift(pose, _toward(number(item, "effect_72_03")) * (1.0 - l * l) * number(item, "effect_72_02"))
 		"反復移動":
-			var reach := sin(age * number(item, "effect_73_01") * PI / 10.0) * number(item, "effect_73_02")
+			var reach := sin((age * number(item, "effect_73_01") + float(context.get("index", 0)) * number(item, "effect_73_04") / 5.0)
+				* PI / 10.0) * number(item, "effect_73_02")
 			_shift(pose, _toward(number(item, "effect_73_03")) * reach)
 		"座標":
 			_shift(pose, Vector2(number(item, "effect_86_01"), number(item, "effect_86_02")), number(item, "effect_86_03"))
