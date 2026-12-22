@@ -1739,9 +1739,13 @@ static func _filter_item(band: Dictionary, local: float, clock: Dictionary) -> D
 	for key: String in FilterObjects.defaults(band.filter_name):
 		properties[key] = pose.get(key, band.get("properties", {}).get(key))
 	var audio: bool = band.get("kind") in [FilterObjects.AUDIO, FilterObjects.AUDIO_EFFECT]
-	return {"kind": FilterObjects.AUDIO_EFFECT if audio else FilterObjects.EFFECT, "enabled": true,
+	var item := {"kind": FilterObjects.AUDIO_EFFECT if audio else FilterObjects.EFFECT, "enabled": true,
 		"filter_name": band.filter_name, "filter_options": band.filter_options, "properties": properties,
 		"at": age, "span": _key_horizon(band), "seed": hash(str(band.get("split_group", band.id))), "band": band.id}
+	# スクリプト制御の欄で変えた値（無い帯には鍵を作らない）。
+	if band.has("script_values"):
+		item["script_values"] = band["script_values"]
+	return item
 
 
 # 今の時刻で効いている一番下の段のフィルタオブジェクト（またはシーンチェンジ）で、場面を上下に分ける。

@@ -3,7 +3,8 @@
 # AviUtl2 の obj のうち、物の値と時刻（x・y・z・time・frame など）と、読む・計算する関数
 # （obj.rand・rand1・getvalue・getinfo・getoption・getpoint・interpolation、RGB・HSV・OR・AND・XOR・SHIFT・rotation、
 #  print・global、LuaJIT 向けの bit・math.pow・table.getn）と obj.effect・obj.draw を用意する（#2673 段階1）。
-# 文の頭の --track@ などの頭書きは cutscene_script_header.gd が読み、今は既定値を Lua の変数に入れる（欄は段階5の後の小段）。
+# 文の頭の --track@ などの頭書きは cutscene_script_header.gd が読み、保存した値（項目の script_values）か既定値を
+# Lua の変数に入れる（値を変える欄は段階5の後の小段）。
 # obj.effect（フィルタ効果を掛ける）と obj.draw（物の写しを描く）は、物のフィルタ効果の並びに段を足す。
 # どの種類の物も同じ物の出力（cutscene_canvas.gd）でその並びを通すので、画像・テキスト・背景などすべてに効く（#2443）。
 # 設定（obj.setoption・getoption）と、描く命令（draw・drawpoly・load・copybuffer・clearbuffer）の記録（描画リスト）までは
@@ -1499,7 +1500,10 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 	var source := str(options.get("スクリプト", "")) if options is Dictionary else ""
 	if source.strip_edges().is_empty():
 		return []
-	var result := run(source, values_of(pose, age, length, seed, context))
+	var values := values_of(pose, age, length, seed, context)
+	if item.has("script_values"):
+		values["script_values"] = item["script_values"]
+	var result := run(source, values)
 	if not result.get("problem", "").is_empty():
 		return []
 	var extra := []
@@ -1901,19 +1905,25 @@ static func _compile_problem(source: String) -> String:
 
 
 # 文を動かした結果（problem が空なら ox などの値を持つ）。Lua が使えないときは problem を返す。
-# 文の頭書きの既定値と、print の行（Godot のログへ出す）もここで扱う。
+# 文の頭書き（保存した値 values["script_values"] か既定値）と、print の行（Godot のログへ出す）もここで扱う。
 static func run(source: String, values: Dictionary) -> Dictionary:
 	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
 		return {"problem": "スクリプトの上限は64 KiBです。"}
-	# 複数登録の文（@名前）は、選んだ区切りの文だけを動かす。
-	var parsed := Header.parse(source)
+	# 複数登録の文（@名前）は、選んだ区切り（script_values の "@"）の文だけを動かす。
+	var saved: Variant = values.get("script_values")
+	var selected := ""
+	if saved is Dictionary and saved.get("@") is String:
+		selected = saved.get("@")
+	var parsed := Header.parse(source, selected)
 	var body := str(parsed.body)
 	var failed := _compile_problem(body)
 	if not failed.is_empty():
 		return {"problem": failed}
 	var id := hash(body)
 	var given := values.duplicate()
-	var header := Header.resolve(parsed, {})
+	# 保存した値の入れ物そのものは Lua へ渡さず、区切りの置き場の値を型と範囲を確かめて使う。
+	given.erase("script_values")
+	var header := Header.resolve(parsed, Header.stored_of(saved, str(parsed.block)))
 	# 辞書の鍵は文字（String）にする。ドット書きの代入は StringName になり、Lua へ渡せない。
 	given["vars"] = header.vars
 	given["track_vars"] = header.track_vars

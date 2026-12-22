@@ -15,6 +15,8 @@ static var path := "user://cutscene_effect_defaults.cfg"
 
 static func initialize(item: Dictionary, title: String, validate: Callable) -> void:
 	Filters.initialize(item, title)
+	# スクリプト制御の欄の値は、覚えた初期値があれば入れ、無ければ鍵ごと消す。
+	item.erase("script_values")
 	var config := ConfigFile.new()
 	if config.load(path) != OK or not config.has_section_key("effects", title):
 		return
@@ -27,6 +29,8 @@ static func initialize(item: Dictionary, title: String, validate: Callable) -> v
 	if validate.call([candidate]):
 		item.properties = candidate.properties
 		item.filter_options = candidate.filter_options
+		if saved.get("script_values") is Dictionary:
+			item["script_values"] = saved.get("script_values").duplicate(true)
 
 
 static func connect_action(board: Control, menu: PopupMenu, item: Dictionary, label: String) -> void:
@@ -50,6 +54,10 @@ static func _apply(board: Control, item: Dictionary, label: String) -> void:
 		var before: Dictionary = board._edit_view()
 		item.properties = next.properties
 		item.filter_options = next.filter_options
+		if next.has("script_values"):
+			item["script_values"] = next["script_values"]
+		else:
+			item.erase("script_values")
 		board._rebuild()
 		board._changed(item.filter_name + "の設定を初期化", before)
 	elif not _store(item, label == SAVE):
@@ -61,8 +69,10 @@ static func _store(item: Dictionary, save: bool) -> bool:
 	if FileAccess.file_exists(path) and config.load(path) != OK:
 		return false
 	if save:
-		config.set_value("effects", item.filter_name, {
-			"properties": item.properties, "filter_options": item.filter_options})
+		var saved := {"properties": item.properties, "filter_options": item.filter_options}
+		if item.has("script_values"):
+			saved["script_values"] = item["script_values"]
+		config.set_value("effects", item.filter_name, saved)
 	elif config.has_section_key("effects", item.filter_name):
 		config.erase_section_key("effects", item.filter_name)
 	else:
