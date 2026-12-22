@@ -6,6 +6,7 @@
 #   <r速度>  <c秒>  <p X,Y,Z>（+・- で相対）  <gw字間> <gh行間>  <tw横> <th縦> <tr角度>  ルビ </>漢字<!>かな</>  <//コメント//>
 # この作品では <p> だけの印はクリック待ちに使うので、座標の印は数を書いたときだけ読む（相対の基準に戻す <p> は無い）。
 # まだ描かない印：<&絵文字>（絵文字の置き場所が決まっていない）、<$名前>（テキストのプリセットが無い）。読んで外すだけ。
+# 縦書きの揃え（anchor 9〜17）では、文字を上から下へ、行を右から左の列に並べる（印の無い縦書きと同じ置き方）。
 extends RefCounted
 
 const SPAN_PREFIXES := ["gw", "gh", "tw", "th", "tr"]
@@ -223,6 +224,8 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 	var start := 0
 	var order := 0
 	var width := float(base.get("width", 0.0))
+	# 縦書きでは pen は列の上からの位置で、1文字ごとに「文字の大きさ＋字間」だけ下へ進む。行は列（右から左）。
+	var vertical := int(base.get("anchor", -1)) >= 9
 	for index in breaks.size() + 1:
 		var finish: int = breaks[index] if index < breaks.size() else text.length()
 		if index == breaks.size() and start >= text.length():
@@ -279,7 +282,9 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 		var font: Font = font_for.call(String(state.family), bool(state.bold), bool(state.italic))
 		var pixels := maxi(1, roundi(float(state.size)))
 		var advance := font.get_string_size(piece, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x * float(state.tw)
-		if fixed == null and width > 0.0 and pen > 0.0 and pen + advance > width:
+		# 進む量：横書きは文字の幅、縦書きは文字の大きさ（縦の送り）。
+		var forward := float(state.size) * float(state.th) if vertical else advance
+		if fixed == null and width > 0.0 and pen > 0.0 and pen + forward > width:
 			lines.append({"width": 0.0, "size": float(state.size), "gh": 0.0, "ruby": 0.0})
 			pen = 0.0
 			lift = 0.0
@@ -296,7 +301,9 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 		else:
 			glyph.x = pen
 			glyph.lift = lift
-			pen += advance + float(state.gw)
+			if vertical:
+				glyph.forward = forward
+			pen += forward + float(state.gw)
 			line.width = maxf(float(line.width), pen - float(state.gw))
 			line.size = maxf(float(line.size), float(state.size))
 		line.gh = float(state.gh)
@@ -322,8 +329,45 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 				var line: Dictionary = lines[int(glyph.line)]
 				line.ruby = maxf(float(line.ruby), float(glyph.size) * float(ruby.scale))
 				break
-	_place_lines(lines, glyphs, base)
+	if vertical:
+		_place_columns(lines, glyphs, base)
+	else:
+		_place_lines(lines, glyphs, base)
 	return {"glyphs": glyphs, "rubies": rubies, "lines": lines}
+
+
+# 縦書き：行を右から左の列に並べ、列の中で文字を上から下へ置く。揃えは印の無い縦書き（TextStyle.baseline）と同じ。
+# anchor 9〜17：横の位置（右・中・左）が anchor/3、縦の揃え（上・中央・下）が anchor%3。
+# 文字の x は文字の左端、baseline は基準線（文字の大きさの8割を上の余白として足す）。
+static func _place_columns(lines: Array[Dictionary], glyphs: Array[Dictionary], base: Dictionary) -> void:
+	var anchor := int(base.anchor)
+	var along := (anchor % 3) * 0.5
+	var across := floorf((anchor % 9) / 3.0) * 0.5
+	var size := float(base.size)
+	var step := float(base.step)
+	var count := lines.size()
+	for column in count:
+		var line := lines[column]
+		# 列の横の中心（物の位置からの差）。一列目が一番右。列の間は行の送りに行間を足す。
+		var middle := (across - 1.0) * size + ((count - 1) * across - column) * step + size * 0.5
+		var gap := 0.0
+		for earlier in column:
+			gap += float(lines[earlier].gh)
+		line.left = middle - gap
+		line.top = -float(line.width) * along
+		line.baseline = float(line.top)
+	for glyph: Dictionary in glyphs:
+		var line: Dictionary = lines[int(glyph.line)]
+		if glyph.has("fixed"):
+			var spot: Vector2 = glyph.fixed
+			glyph.x = float(lines[0].left) - float(glyph.size) * 0.5 + spot.x
+			glyph.baseline = float(lines[0].top) + float(glyph.size) * 0.8 + spot.y
+		else:
+			# 並べたときの x は列の上からの位置。文字を列の中心に置き、基準線は文字の高さの8割下。
+			var down := float(glyph.x)
+			glyph.x = float(line.left) - float(glyph.advance) * 0.5
+			glyph.baseline = float(line.top) + down + float(glyph.forward) * 0.8 + float(glyph.lift)
+
 
 
 # 行ごとの基準線と揃えを決め、文字の x と baseline を物の位置からの差にする。
