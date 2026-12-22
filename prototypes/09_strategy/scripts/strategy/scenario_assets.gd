@@ -18,6 +18,9 @@ const Library := preload("res://scripts/library.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
 const WORK_ID := "portable_work_id"
+# 初めての持ち出しで scripts/ を写す元と、写す下のフォルダの深さ。
+const SCRIPT_BUNDLED_ROOT := "res://data/strategy"
+const SCRIPT_FOLDER_DEPTH := 8
 
 var problem := ""
 var has_missing := false
@@ -69,6 +72,7 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		return result
 	var assets := folder.path_join("assets")
 	var created: PackedStringArray = []
+	var created_folders: PackedStringArray = []
 	result = DirAccess.make_dir_absolute(assets)
 	if result == OK:
 		for entry: Dictionary in _copies.values():
@@ -92,14 +96,63 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 				problem = "素材をコピーできませんでした：" + String(entry.source)
 				break
 	if result == OK:
+		var scripts := (source_root if not source_root.is_empty() else SCRIPT_BUNDLED_ROOT).path_join("scripts")
+		result = _copy_scripts(scripts, folder.path_join("scripts"), 0, created, created_folders)
+	if result == OK:
 		result = write_scenario.call(folder.path_join(FILE_NAME), payload)
 	if result != OK:
 		for path: String in created:
 			DirAccess.remove_absolute(path)
+		# 下のフォルダから順に消す。
+		for i in range(created_folders.size() - 1, -1, -1):
+			DirAccess.remove_absolute(created_folders[i])
 		DirAccess.remove_absolute(assets)
 		DirAccess.remove_absolute(folder)
 		if problem.is_empty():
 			problem = "作品を書き出せませんでした。"
+	return result
+
+
+# require の部品（scripts/ の .lua。下のフォルダは8段まで）を写す。写し元が無ければ何もしない。
+func _copy_scripts(from: String, to: String, depth: int, created: PackedStringArray, folders: PackedStringArray) -> Error:
+	if not DirAccess.dir_exists_absolute(from):
+		return OK
+	# リンク（ショートカットの一種）はたどらない。作品の外の物を写さないため。
+	var here := DirAccess.open(from)
+	if here == null:
+		return OK
+	for leaf: String in DirAccess.get_files_at(from):
+		if leaf.get_extension().to_lower() != "lua" or here.is_link(leaf):
+			continue
+		var result := _make_script_folder(to, folders)
+		if result == OK:
+			created.append(to.path_join(leaf))
+			result = DirAccess.copy_absolute(from.path_join(leaf), to.path_join(leaf))
+		if result != OK:
+			problem = "スクリプトの部品をコピーできませんでした：" + from.path_join(leaf)
+			return result
+	if depth >= SCRIPT_FOLDER_DEPTH:
+		return OK
+	for leaf: String in DirAccess.get_directories_at(from):
+		if here.is_link(leaf):
+			continue
+		var result := _copy_scripts(from.path_join(leaf), to.path_join(leaf), depth + 1, created, folders)
+		if result != OK:
+			return result
+	return OK
+
+
+# 写し先のフォルダを上から順に作り、作った物を覚える（失敗した時に消すため）。
+func _make_script_folder(path: String, folders: PackedStringArray) -> Error:
+	if DirAccess.dir_exists_absolute(path):
+		return OK
+	var result := _make_script_folder(path.get_base_dir(), folders)
+	if result == OK:
+		result = DirAccess.make_dir_absolute(path)
+		if result == OK:
+			folders.append(path)
+	if result != OK:
+		problem = "スクリプトの部品のフォルダーを作れません：" + path
 	return result
 
 
