@@ -98,7 +98,7 @@ func _verify_tracks(shot: Dictionary, stage: String) -> bool:
 	var lower := Image.load_from_file(base.source)
 	var upper := Image.load_from_file(clipped.source)
 	var position := (Cuts.STAGE_SIZE - Vector2(CANVAS_SIZE)) * 0.5 \
-		+ Vector2(LAYER_RECT.position) + Vector2(2.0, 2.0)
+		+ Vector2(LAYER_RECT.position) + Vector2(2.0, 1.0)
 	_check(lower != null and upper != null and lower.get_data() == PackedByteArray(PIXELS)
 		and upper.get_data() == PackedByteArray(PIXELS)
 		and Vector2(base.properties.x, base.properties.y).is_equal_approx(position),
@@ -225,7 +225,7 @@ func _verify_rendered_alpha(document: Dictionary) -> void:
 		var track: Dictionary = shot.tracks[index]
 		track.keys = {}
 		track.properties.x = 63.0 if index == 1 else 64.0
-		track.properties.y = 64.0
+		track.properties.y = 63.0
 		if index > 1:
 			track.properties.opacity = 0.0
 	var viewport := SubViewport.new()
@@ -243,7 +243,7 @@ func _verify_rendered_alpha(document: Dictionary) -> void:
 		var half := pixels.get_pixel(63, 62)
 		_check(outside.a < 0.04 and absf(half.a - 128.0 / 255.0) < 0.06,
 			"クリッピングは土台の透明部分に描かず、半透明のアルファを1回だけ使う")
-		shot.tracks[4].properties.merge({"x": 63.0, "y": 63.0, "opacity": 1.0}, true)
+		shot.tracks[4].properties.merge({"x": 63.0, "y": 62.0, "opacity": 1.0}, true)
 		var front := (await _draw_pixels(canvas, viewport, shot)).get_pixel(63, 62)
 		_check(front.a > half.a + 0.2 and front.r < half.r - 0.1,
 			"無関係な前景の帯はクリッピングされず、合成グループより手前に描く")
