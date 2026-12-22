@@ -21,8 +21,11 @@ var _source: Dictionary
 
 
 # board の子に見えない描画面を作る。使い終わったら close() で消す。
-func open(board: Control, transparent := false) -> void:
-	var size := Vector2i(Cuts.scene_size(board.shot).round())
+# document を渡せばその作品（バッチ出力の別シーン）を、無ければ下見と同じ作品を描く。
+func open(board: Control, transparent := false, document: Dictionary = {}) -> void:
+	var source: Variant = board._canvas
+	_source = source.shot if document.is_empty() else document
+	var size := Vector2i(Cuts.scene_size(_source).round())
 	_viewport = SubViewport.new()
 	_viewport.name = &"StoryFrameRender"
 	_viewport.size = Vector2i(maxi(1, size.x), maxi(1, size.y))
@@ -34,11 +37,10 @@ func open(board: Control, transparent := false) -> void:
 	_canvas.transparent = transparent
 	_viewport.add_child(_canvas)
 	_canvas.size = Vector2(_viewport.size)
-	var source: Variant = board._canvas
-	_source = source.shot
 	_canvas.present(_source)
-	# 下見で隠した帯・消音・単独表示は、書き出しでも同じにする。
-	_canvas.set_preview_tracks(source._preview_hidden, source._preview_muted, source._preview_solo)
+	# 下見で隠した帯・消音・単独表示は、今のシーンの書き出しでも同じにする。
+	if document.is_empty():
+		_canvas.set_preview_tracks(source._preview_hidden, source._preview_muted, source._preview_solo)
 
 
 # at 秒のコマを描いて画像で返す。描き終わるまで待つ（await で呼ぶ）。
@@ -47,8 +49,18 @@ func frame(at: float) -> Image:
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	await RenderingServer.frame_post_draw
 	# 入れ子のシーンや効果の子画面は1回遅れて描けることがあるので、もう一度描く。
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
+	# 画素を読むスクリプトは、読み戻しが揃う（pixels_settled）まで同じ時刻で描き直す（数回まで）。
+	for attempt in 6:
+		if not is_instance_valid(_viewport):
+			return null
+		if attempt > 0:
+			if _canvas.pixels_settled():
+				break
+			_canvas.seek(at, false, {"play_loops": false})
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+	if not is_instance_valid(_viewport):
+		return null
 	var image := _viewport.get_texture().get_image()
 	if image != null:
 		image.convert(Image.FORMAT_RGBA8)

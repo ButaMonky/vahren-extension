@@ -3,7 +3,10 @@
 # AVI の形：RIFF 'AVI ' ＝ LIST 'hdrl'（avih・LIST 'strl'（strh・strf））＋ LIST 'movi'（'00dc' のコマ）＋ idx1。
 extends RefCounted
 
+# AVI（RIFF）の大きさの欄は 32 bit なので、4GB 少し手前で書き足しを断る。
+const LIMIT := 4_000_000_000
 var _file: FileAccess
+var _failed := false
 var _width := 0
 var _height := 0
 var _frames := 0
@@ -87,8 +90,11 @@ func open(path: String, width: int, height: int, rate: float) -> bool:
 	return true
 
 
-# 1コマ（JPEG のバイト列）を書き足す。
-func add_jpeg(bytes: PackedByteArray) -> void:
+# 1コマ（JPEG のバイト列）を書き足す。4GB を超える・書けないときは false（以後は書き足さない）。
+func add_jpeg(bytes: PackedByteArray) -> bool:
+	if _failed or bytes.is_empty() or _file.get_position() + bytes.size() + _index.size() + 64 > LIMIT:
+		_failed = true
+		return false
 	var offset := _file.get_position() - _movi_start
 	_chunk_head("00dc", bytes.size())
 	_file.store_buffer(bytes)
@@ -102,18 +108,24 @@ func add_jpeg(bytes: PackedByteArray) -> void:
 	_index.append_array(entry.data_array)
 	_frames += 1
 	_largest = maxi(_largest, bytes.size())
+	if _file.get_error() != OK:
+		_failed = true
+	return not _failed
 
 
 # 画像を JPEG にして書き足す。quality は 0〜1。
-func add_image(image: Image, quality: float) -> void:
+func add_image(image: Image, quality: float) -> bool:
+	if image == null or image.is_empty():
+		_failed = true
+		return false
 	var picture := image
 	if picture.get_width() != _width or picture.get_height() != _height:
 		picture = image.duplicate()
 		picture.resize(_width, _height)
-	add_jpeg(picture.save_jpg_to_buffer(quality))
+	return add_jpeg(picture.save_jpg_to_buffer(quality))
 
 
-# 索引と大きさを書いて閉じる。書いたコマ数を返す。
+# 索引と大きさを書いて閉じる。書いたコマ数を返す（途中で失敗していたら 0）。
 func close() -> int:
 	if _file == null:
 		return 0
@@ -128,9 +140,10 @@ func close() -> int:
 	_put(_avih_buffer_at, _largest + 8)
 	_put(_strh_length_at, _frames)
 	_put(_strh_buffer_at, _largest + 8)
+	_failed = _failed or _file.get_error() != OK
 	_file.close()
 	_file = null
-	return _frames
+	return 0 if _failed else _frames
 
 
 func _put(at: int, value: int) -> void:

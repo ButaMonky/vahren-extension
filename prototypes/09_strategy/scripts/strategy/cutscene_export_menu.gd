@@ -11,6 +11,7 @@ const Render := preload("cutscene_frame_render.gd")
 const AviWriter := preload("cutscene_avi_writer.gd")
 const AppMenu := preload("cutscene_app_menu.gd")
 const SceneValues := preload("cutscene_scene_values.gd")
+const Cuts := preload("cutscene_sample.gd")
 const SETTINGS_PATH := "user://cutscene_export.cfg"
 const AVI := "AVIファイル出力"
 const PNG := "PNGファイル出力"
@@ -28,7 +29,6 @@ const NOTES := {
 static var test_path := ""
 # 試験用：クリップボードへ渡す代わりに、作った PNG の場所をここに残す。
 static var clipboard_written := ""
-static var _busy := false
 
 
 static func labels() -> Array[String]:
@@ -41,7 +41,7 @@ static func labels() -> Array[String]:
 static func available(board: Control, label: String) -> bool:
 	if NOTES.has(label) or label == SETTINGS:
 		return true
-	return not _busy and not board.shot.is_empty()
+	return not _busy(board) and not board.shot.is_empty()
 
 
 static func apply(board: Control, label: String) -> void:
@@ -153,16 +153,19 @@ static func _choose(board: Control, caption: String, filters: Array, folder: boo
 
 # ---- 範囲 ----
 
-# 書き出す時刻の並び（シーンのフレームレートで1コマずつ）。フレーム範囲選択があればその中だけ。
-static func frame_times(board: Control) -> Array[float]:
-	var line: Control = board._timeline
-	var selection: RefCounted = line.frame_range
+# 書き出す時刻の並び（シーンのフレームレートで1コマずつ）。
+# 今のシーンは、フレーム範囲選択があればその中だけ。document（バッチ出力の各シーン）を渡せば全体。
+static func frame_times(board: Control, document: Dictionary = {}) -> Array[float]:
+	var shot: Dictionary = board.shot if document.is_empty() else document
 	var start := 0.0
-	var finish := float(board.shot.duration)
-	if selection.anchor >= 0:
-		start = selection.endpoint(line, true) / float(line.FPS)
-		finish = (selection.endpoint(line, false) + 1) / float(line.FPS)
-	var rate := SceneValues.rate(board.shot)
+	var finish := float(shot.get("duration", 0.0))
+	if document.is_empty():
+		var line: Control = board._timeline
+		var selection: RefCounted = line.frame_range
+		if selection.anchor >= 0:
+			start = selection.endpoint(line, true) / float(line.FPS)
+			finish = (selection.endpoint(line, false) + 1) / float(line.FPS)
+	var rate := SceneValues.rate(shot)
 	var times: Array[float] = []
 	var count := maxi(1, ceili((finish - start) * rate - 0.0001))
 	for i in count:
@@ -170,43 +173,102 @@ static func frame_times(board: Control) -> Array[float]:
 	return times
 
 
+# ---- 書き出し中 ----
+# 書き出しの間は「書き出し中」の窓を出して、編集・シーンの切り替えをさせない（窓の「中止」で止められる）。
+# 途中で窓が閉じられた・作品が閉じられた・board が消えたら、そこで止める。
+
+static func _busy(board: Control) -> bool:
+	return is_instance_valid(board) and board.has_meta(&"story_exporting")
+
+
+static func _begin(board: Control, caption: String) -> AcceptDialog:
+	board.pause()
+	board._finish_current_gesture()
+	var dialog := AcceptDialog.new()
+	dialog.name = &"StoryExportBusy"
+	dialog.title = caption
+	dialog.dialog_text = "書き出し中…"
+	dialog.ok_button_text = "中止"
+	dialog.exclusive = true
+	dialog.set_meta(&"shot", board.shot)
+	dialog.confirmed.connect(dialog.set_meta.bind(&"cancel", true))
+	dialog.canceled.connect(dialog.set_meta.bind(&"cancel", true))
+	board.set_meta(&"story_exporting", true)
+	board.add_child(dialog)
+	dialog.popup_centered()
+	return dialog
+
+
+# まだ続けてよいか。
+static func _alive(board: Control, dialog: AcceptDialog) -> bool:
+	return is_instance_valid(board) and is_instance_valid(dialog) and not dialog.has_meta(&"cancel") \
+		and is_same(board.shot, dialog.get_meta(&"shot"))
+
+
+static func _progress(dialog: AcceptDialog, done: int, total: int) -> void:
+	if is_instance_valid(dialog):
+		dialog.dialog_text = "書き出し中… %d / %d コマ" % [done, total]
+
+
+# 書き出しを終える。2枚目の描画面がスクリプトの共用の表を空にしたので、下見も出し直して揃える。
+static func _end(board: Control, dialog: AcceptDialog) -> bool:
+	var canceled := not _alive(board, dialog)
+	if is_instance_valid(dialog):
+		dialog.queue_free()
+	if is_instance_valid(board):
+		board.remove_meta(&"story_exporting")
+		board._canvas.present(board._canvas.shot)
+	return canceled
+
+
 # ---- 書き出しの本体 ----
 
 static func _write_still(path: String, board: Control, format: String) -> void:
 	var values := settings()
 	var image: Image = await Render.render(board, board.time, format == "png" and values.transparent)
-	var result: Error = image.save_png(path) if format == "png" else image.save_jpg(path, values.jpeg_quality / 100.0)
+	if not is_instance_valid(board):
+		return
+	board._canvas.present(board._canvas.shot)
+	var result: Error = FAILED
+	if image != null:
+		result = image.save_png(path) if format == "png" else image.save_jpg(path, values.jpeg_quality / 100.0)
 	_report(board, result == OK, path)
 
 
 static func _write_avi_file(path: String, board: Control) -> void:
-	_busy = true
-	var frames := await write_avi(board, path)
-	_busy = false
+	var dialog := _begin(board, AVI)
+	var frames := await write_avi(board, path, dialog)
+	if _end(board, dialog):
+		return _stopped(board)
 	_report(board, frames > 0, path, "%d コマ" % frames)
 
 
-# AVI に書き出し、書いたコマ数を返す（失敗なら 0）。
-static func write_avi(board: Control, path: String) -> int:
-	var times := frame_times(board)
-	var size := Vector2i(board.Cuts.scene_size(board.shot).round())
+# AVI に書き出し、書いたコマ数を返す（失敗・中止なら 0）。document を渡せばそのシーンの全体。
+static func write_avi(board: Control, path: String, dialog: AcceptDialog, document: Dictionary = {}) -> int:
+	var shot: Dictionary = board.shot if document.is_empty() else document
+	var times := frame_times(board, document)
+	var size := Vector2i(Cuts.scene_size(shot).round())
 	var writer := AviWriter.new()
-	if not writer.open(path, size.x, size.y, SceneValues.rate(board.shot)):
+	if not writer.open(path, size.x, size.y, SceneValues.rate(shot)):
 		return 0
 	var quality: float = settings().jpeg_quality / 100.0
 	var renderer := Render.new()
-	renderer.open(board, false)
+	renderer.open(board, false, document)
+	var ok := true
 	for i in times.size():
 		var image: Image = await renderer.frame(times[i])
-		writer.add_image(image, quality)
-		if i % 30 == 0:
-			board._show_track_status("書き出し中… %d / %d コマ" % [i + 1, times.size()])
+		if not _alive(board, dialog) or not writer.add_image(image, quality):
+			ok = false
+			break
+		if i % 10 == 0:
+			_progress(dialog, i + 1, times.size())
 	renderer.close()
-	return writer.close()
+	var frames := writer.close()
+	return frames if ok else 0
 
 
 static func _write_sequence(folder: String, board: Control) -> void:
-	_busy = true
+	var dialog := _begin(board, SEQUENCE)
 	DirAccess.make_dir_recursive_absolute(folder)
 	var times := frame_times(board)
 	var renderer := Render.new()
@@ -215,40 +277,52 @@ static func _write_sequence(folder: String, board: Control) -> void:
 	var ok := true
 	for i in times.size():
 		var image: Image = await renderer.frame(times[i])
-		ok = ok and image.save_png(folder.path_join("%s_%05d.png" % [base, i])) == OK
-		if i % 30 == 0:
-			board._show_track_status("書き出し中… %d / %d コマ" % [i + 1, times.size()])
+		if not _alive(board, dialog) or image == null \
+				or image.save_png(folder.path_join("%s_%05d.png" % [base, i])) != OK:
+			ok = false
+			break
+		if i % 10 == 0:
+			_progress(dialog, i + 1, times.size())
 	renderer.close()
-	_busy = false
+	if _end(board, dialog):
+		return _stopped(board)
 	_report(board, ok, folder, "%d 枚" % times.size())
 
 
-# Root と一覧の独立したシーンを、それぞれ「シーン名.avi」に書き出す。終わったら元のシーンへ戻す。
+# Root と一覧の独立したシーンを、それぞれ「シーン名.avi」に書き出す。
+# シーンを切り替えずに、各シーンの作品を書き出し用の描画面へ直接出す（編集の履歴・表示履歴を変えない）。
+# Root を開いているときだけ（子のシーンの中では、Root の中身がまだ子の変更を含まないため）。
 static func _write_batch(folder: String, board: Control) -> void:
-	_busy = true
+	if not board._navigation.parents.is_empty():
+		board._show_track_status("バッチ出力は Root を開いているときに使えます。Root へ戻ってから選んでください。")
+		return
+	var dialog := _begin(board, BATCH)
 	DirAccess.make_dir_recursive_absolute(folder)
-	var navigation: Variant = board._navigation
-	var back: Array = navigation.current_path()
-	var model: Dictionary = navigation.document(board.shot)
-	var targets: Array = [{}]
-	targets.append_array(model.get("editor_scenes", []))
+	var targets: Array = [{"title": board._scene_title(), "shot": board.shot}]
+	for entry: Dictionary in board.shot.get("editor_scenes", []):
+		if entry.get("shot") is Dictionary:
+			targets.append({"title": board._scene_title(entry), "shot": entry.shot})
 	var written := 0
 	var used := {}
-	for entry: Dictionary in targets:
-		if entry.is_empty():
-			navigation.back_to(board, 0)
-		else:
-			navigation.switch_scene(board, entry)
-		await board.get_tree().process_frame
-		var name := _safe_name(board._scene_title())
-		while used.has(name):
+	for target: Dictionary in targets:
+		if not _alive(board, dialog):
+			break
+		var name := _safe_name(String(target.title))
+		# Windows はファイル名の大小文字を区別しないので、小文字で重なりを見る。
+		while used.has(name.to_lower()):
 			name += "_"
-		used[name] = true
-		if await write_avi(board, folder.path_join(name + ".avi")) > 0:
+		used[name.to_lower()] = true
+		var document: Dictionary = {} if is_same(target.shot, board.shot) else target.shot
+		if await write_avi(board, folder.path_join(name + ".avi"), dialog, document) > 0:
 			written += 1
-	navigation._open_path(board, back)
-	_busy = false
+	if _end(board, dialog):
+		return _stopped(board)
 	_report(board, written == targets.size(), folder, "%d / %d シーン" % [written, targets.size()])
+
+
+static func _stopped(board: Control) -> void:
+	if is_instance_valid(board):
+		board._show_track_status("書き出しを中止しました（途中までのファイルは使えないことがあります）。")
 
 
 static func _safe_name(text: String) -> String:
@@ -259,6 +333,8 @@ static func _safe_name(text: String) -> String:
 
 
 static func _report(board: Control, ok: bool, path: String, detail := "") -> void:
+	if not is_instance_valid(board):
+		return
 	if ok:
 		board._show_track_status("書き出しました%s：%s" % [("（" + detail + "）") if not detail.is_empty() else "", path])
 	else:
@@ -270,6 +346,9 @@ static func _report(board: Control, ok: bool, path: String, detail := "") -> voi
 # 今のコマを PNG にして OS のクリップボードへ置く。Godot だけでは画像を置けないので、Windows は PowerShell に頼む。
 static func copy_to_clipboard(board: Control, transparent: bool) -> void:
 	var image: Image = await Render.render(board, board.time, transparent)
+	if not is_instance_valid(board):
+		return
+	board._canvas.present(board._canvas.shot)
 	var path := ProjectSettings.globalize_path("user://cutscene_clipboard.png")
 	if image == null or image.save_png(path) != OK:
 		board._show_track_status("画像を作れませんでした。")
@@ -280,10 +359,14 @@ static func copy_to_clipboard(board: Control, transparent: bool) -> void:
 	if OS.get_name() != "Windows":
 		board._show_track_status("この OS では画像をクリップボードへ置けません。画像は次に保存しました：" + path)
 		return
-	# PNG（透過を保つ）と普通の画像の両方を置く。パスは自分で作った固定の場所だけを渡す。
+	# PNG（透過を保つ）と普通の画像の両方を置く。パスは文に埋めず、環境変数で渡す（引用符の崩れを避ける）。
+	OS.set_environment("VAHREN_EX_CLIPBOARD_PNG", path)
 	var script := "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;" \
-		+ "$p='%s';$i=[System.Drawing.Image]::FromFile($p);$m=New-Object IO.MemoryStream;" % path.replace("'", "''") \
+		+ "$p=$env:VAHREN_EX_CLIPBOARD_PNG;$i=[System.Drawing.Image]::FromFile($p);$m=New-Object IO.MemoryStream;" \
 		+ "$i.Save($m,[System.Drawing.Imaging.ImageFormat]::Png);$d=New-Object Windows.Forms.DataObject;" \
 		+ "$d.SetData('PNG',$m);$d.SetImage($i);[Windows.Forms.Clipboard]::SetDataObject($d,$true);$i.Dispose()"
-	OS.create_process("powershell.exe", ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script])
-	board._show_track_status("今のコマをクリップボードにコピーしました。")
+	var pid := OS.create_process("powershell.exe", ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script])
+	if pid < 0:
+		board._show_track_status("クリップボードへ置けませんでした（PowerShell を起動できません）。画像は次に保存しました：" + path)
+	else:
+		board._show_track_status("今のコマをクリップボードへ送りました（反映まで少しかかります）。")

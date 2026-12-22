@@ -4,6 +4,7 @@ extends "res://tests/editor_issue_1641_main_menu.gd"
 const Export := preload("res://scripts/strategy/cutscene_export_menu.gd")
 const AppMenu := preload("res://scripts/strategy/cutscene_app_menu.gd")
 var folder := ""
+var board: Control
 
 
 func _sub(parent: PopupMenu, label: String) -> PopupMenu:
@@ -14,7 +15,7 @@ func _sub(parent: PopupMenu, label: String) -> PopupMenu:
 func _wait_done() -> void:
 	for i in 600:
 		await process_frame
-		if not Export._busy:
+		if not board.has_meta(&"story_exporting"):
 			break
 	for i in 6:
 		await process_frame
@@ -32,13 +33,15 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(folder)
 	var old_settings := FileAccess.get_file_as_string(Export.SETTINGS_PATH)
 	await _settle()
-	var board := Board.new()
+	board = Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot({"duration": 0.5, "layer_order": "free", "tracks": [],
 		"editor_scenes": [{"id": "s1", "shot": {"scene_name": "二つ目", "duration": 0.25, "tracks": []}}]})
 	board.add_short_text()
 	await _settle()
+	var before := JSON.stringify(board.shot)
+	var history_size: int = board._history.size()
 	var bar := board.find_child("StoryMainMenu", true, false) as HBoxContainer
 	var file := (bar.get_child(0) as MenuButton).get_popup()
 	var edit := (bar.get_child(1) as MenuButton).get_popup()
@@ -54,12 +57,15 @@ func _run() -> void:
 		(dialog.find_child("Quality", true, false) as SpinBox).value = 70
 		(dialog.find_child("Transparent", true, false) as CheckBox).button_pressed = true
 		dialog.confirmed.emit()
+		dialog.hide()
 	_check(Export.settings().jpeg_quality == 70 and Export.settings().transparent, "設定を保存する")
 	for label: String in ["出力プラグインの設定", "コーデックの設定"]:
 		_choose(settings, label)
 		await _settle()
 		var note := board.get_node_or_null(NodePath(AppMenu.DIALOG_NAME)) as AcceptDialog
 		_check(note != null and (note.get_node("Body") as RichTextLabel).text.contains("Motion JPEG"), "説明 " + label)
+		if note != null:
+			note.hide()
 	# PNG（背景透過）と JPEG。
 	board.seek(0.25)
 	Export.test_path = folder.path_join("still.png")
@@ -94,13 +100,42 @@ func _run() -> void:
 	var frames_at := 12 + 12 + 8 + 16
 	_check(_u32(avi, frames_at) == 30, "AVI のコマ数 %d" % _u32(avi, frames_at))
 	_check(avi.slice(avi.size() - 30 * 16 - 8, avi.size() - 30 * 16 - 4).get_string_from_ascii() == "idx1", "索引")
-	# バッチ：Root と一覧のシーンを1本ずつ。元のシーンへ戻る。
+	var movi_at := 12 + 8 + 192 + 8
+	var idx_at := avi.size() - 30 * 16
+	_check(avi.slice(movi_at, movi_at + 4).get_string_from_ascii() == "movi", "movi の位置")
+	var first := movi_at + _u32(avi, idx_at + 8)
+	_check(avi.slice(first, first + 4).get_string_from_ascii() == "00dc" and _u32(avi, first + 4) == _u32(avi, idx_at + 12), "索引が最初のコマを指す")
+	# 書き出し中は「書き出し中」の窓が出て、中止できる。
+	Export.test_path = folder.path_join("stop.avi")
+	_choose(output, "AVIファイル出力")
+	await process_frame
+	var busy := board.get_node_or_null(^"StoryExportBusy") as AcceptDialog
+	_check(busy != null and busy.visible and busy.exclusive, "書き出し中の窓")
+	_check(not Export.available(board, "PNGファイル出力"), "書き出し中は重ねて押せない")
+	if busy != null:
+		busy.confirmed.emit()
+	await _wait_done()
+	_check(not board.has_meta(&"story_exporting") and Export.available(board, "PNGファイル出力"), "中止すると元に戻る")
+	_check(board._track_status.text.contains("中止"), "中止の知らせ")
+	# バッチ：Root と一覧のシーンを1本ずつ。シーンを切り替えないので、表示履歴も変わらない。
+	var visits: Array = board._navigation.visits.duplicate(true)
 	Export.test_path = folder.path_join("batch")
 	_choose(file, "バッチ出力")
 	await _wait_done()
 	var movies := DirAccess.get_files_at(Export.test_path)
 	_check(movies.size() == 2 and movies.has("二つ目.avi"), "シーンごとの AVI %s" % [movies])
-	_check(board._navigation.current_path() == [], "元のシーンへ戻る")
+	var second := FileAccess.get_file_as_bytes(Export.test_path.path_join("二つ目.avi"))
+	_check(second.size() > 100 and _u32(second, frames_at) == 15, "二つ目は 0.25 秒で 15 コマ")
+	_check(board._navigation.current_path() == [] and board._navigation.visits == visits, "シーンと表示履歴はそのまま")
+	# 子のシーンの中では、バッチ出力は Root へ戻るよう知らせて何もしない。
+	board._navigation.switch_scene(board, board.shot.editor_scenes[0])
+	await _settle()
+	Export.test_path = folder.path_join("batch_child")
+	_choose(file, "バッチ出力")
+	await _wait_done()
+	_check(not DirAccess.dir_exists_absolute(Export.test_path), "子のシーンではバッチ出力しない")
+	board._navigation.back_to(board, 0)
+	await _settle()
 	# クリップボード：試験では PNG を作るところまで。
 	Export.test_path = folder.path_join("unused")
 	_choose(edit, "クリップボードにイメージをコピー(背景透過)")
@@ -121,7 +156,7 @@ func _run() -> void:
 		panel.hide()
 		await _wait_done()
 	_check(not Export.clipboard_written.is_empty(), "右クリックからコピー")
-	_check(not board.can_undo_edit() or board._history.size() == 1, "書き出しで作品を変えない")
+	_check(JSON.stringify(board.shot) == before and board._history.size() == history_size, "書き出しで作品も履歴も変えない")
 	Export.test_path = ""
 	if old_settings.is_empty():
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(Export.SETTINGS_PATH))
