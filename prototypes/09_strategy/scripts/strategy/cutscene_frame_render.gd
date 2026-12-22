@@ -38,8 +38,8 @@ func open(board: Control, transparent := false, document: Dictionary = {}) -> vo
 	_viewport.add_child(_canvas)
 	_canvas.size = Vector2(_viewport.size)
 	_canvas.present(_source)
-	# 下見で隠した帯・消音・単独表示は、今のシーンの書き出しでも同じにする。
-	if document.is_empty():
+	# 下見で隠した帯・消音・単独表示は、今のシーンの書き出し（バッチの Root も）でも同じにする。
+	if is_same(_source, source.shot):
 		_canvas.set_preview_tracks(source._preview_hidden, source._preview_muted, source._preview_solo)
 
 
