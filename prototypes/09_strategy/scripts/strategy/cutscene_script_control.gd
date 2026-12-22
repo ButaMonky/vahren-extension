@@ -23,6 +23,7 @@ const ScriptEffects := preload("cutscene_script_effects.gd")
 const Header := preload("cutscene_script_header.gd")
 const ScriptRequire := preload("cutscene_script_require.gd")
 const ScriptRoot := preload("cutscene_script_root.gd")
+const ScriptAudio := preload("cutscene_script_audio.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -54,6 +55,9 @@ local GPU_BASE = {"gpu"}
 -- require・obj.module（#2673 段階6a）。読むのは Godot 側（cutscene_script_require.gd）。翻訳した部品は「場所＋中身」で覚える。
 local script_module, script_module_note = script_module, script_module_note
 local module_chunks, module_chunk_count = {}, 0
+-- obj.getaudio（#2673 段階6b）。音を読むのは Godot 側（cutscene_script_audio.gd）。
+local script_audio = script_audio
+local move_values = table.move
 
 -- ---- 実行ごとに入れ替わる状態（RGB の時間の割合や print の行に使う） ----
 local state = {time = 0, totaltime = 0}
@@ -1451,8 +1455,22 @@ function run_script_control(id, values)
         return nil
     end
 
-    for _, name in ipairs({"getaudio", "filter"}) do
-        o[name] = noop
+    o.filter = noop
+
+    -- n, rate[, buf] = obj.getaudio(buf, file, type, size)。引数がおかしい時は 0, 0。1回の文で 8 回まで。
+    local audio_calls = 0
+    function o.getaudio(buf, file, kind, size)
+        if buf ~= nil and type(buf) ~= "table" then return 0, 0 end
+        if type(file) ~= "string" or #file > 1024 or type(kind) ~= "string" or #kind > 32 then return 0, 0 end
+        if size == nil then size = false elseif type(size) ~= "number" then return 0, 0 end
+        if audio_calls >= 8 then return 0, 0 end
+        audio_calls = audio_calls + 1
+        local info = script_audio(file, kind, size, state.time, tostring(option_values.object_key or ""))
+        local n = info.n
+        if n == 0 then return 0, 0 end
+        if buf == nil then return n, info.rate, info.data end
+        move_values(info.data, 1, n, 1, buf)
+        return n, info.rate
     end
 
     -- テキストの <?…?> の中では画素の関数は何もしない（0 の並びを返す）。
@@ -1724,7 +1742,9 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 	var values := values_of(pose, age, length, seed, context)
 	if item.has("script_values"):
 		values["script_values"] = item["script_values"]
+	_begin_audio(context)
 	var result := run(source, values)
+	ScriptAudio.finish()
 	if not result.get("problem", "").is_empty():
 		return []
 	var anchors: Array = result.get("anchors", [])
@@ -1757,6 +1777,26 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 		extra.append(stage)
 		pose.script_blend = Render.blend_key(str(stage.script_draw.blend))
 	return extra
+
+
+# getaudio の audiobuffer 用に、今の場面と場面の時刻を渡す。frame_key（「時刻×10000|帯の id」）の時刻は
+# 帯の start ＋ キーの基準からの秒数なので、分割した帯でもそろうように start を引いてキーの基準を足す。
+# 作品か帯が分からなければ渡さない（audiobuffer は全部 0 になる）。
+static func _begin_audio(context: Dictionary) -> void:
+	var shot: Variant = context.get("shot")
+	var options: Variant = context.get("options")
+	if not shot is Dictionary or not options is Dictionary:
+		return
+	var key := str(options.get("frame_key", ""))
+	var cut := key.find("|")
+	if cut < 0:
+		return
+	var id := key.substr(cut + 1)
+	for track: Variant in shot.get("tracks", []):
+		if track is Dictionary and str(track.get("id", "")) == id:
+			var start := float(track.get("start", 0.0))
+			ScriptAudio.begin(shot, float(key.substr(0, cut).to_int()) / 10000.0 - start + float(track.get("key_start", start)))
+			return
 
 
 # obj.sx・obj.sy（横と縦の拡大率の掛け算）を、物の「拡大率 scale と縦横比 aspect」に戻す。
@@ -2120,6 +2160,8 @@ static func _compile_problem(source: String) -> String:
 		# require・obj.module（段階6a）。
 		_vm.push_variant("script_module", Callable(ScriptRequire, "read"))
 		_vm.push_variant("script_module_note", Callable(ScriptRequire, "module_missing"))
+		# obj.getaudio（段階6b）。
+		_vm.push_variant("script_audio", Callable(ScriptAudio, "read"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
 				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
