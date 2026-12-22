@@ -96,9 +96,43 @@ func _run() -> void:
 	map._path = path
 	# 開いたファイルとの食い違いの確認（#1267）は、この試験の新しい保存先では使わない。
 	map._disk_hash = ""
+	# 演出を編集してから保存すると、その編集がファイルに入る。
+	board.add_short_text()
+	await _settle()
+	_check(map._dirty, "演出の編集で未保存になる")
+	# 未保存のまま「終了」「再起動」「新規作成」を選んでも、確認なしには進まない。
+	_choose(file, "終了")
+	await _settle()
+	var confirm := map.get_node_or_null("StrategyQuitConfirm") as ConfirmationDialog
+	_check(quits == 0 and confirm != null and confirm.visible, "未保存なら終了の前に確認")
+	if confirm != null:
+		confirm.canceled.emit()
+	await _settle()
+	var bar0 := board.find_child("StoryMainMenu", true, false) as HBoxContainer
+	_choose((bar0.get_child(1) as MenuButton).get_popup(), "アプリケーションを再起動")
+	await _settle()
+	_check(quits == 0 and map._status.text.contains("保存してから再起動"), "未保存なら再起動しない")
+	_check(map._dirty and board.shot.tracks.size() == 1, "取りやめた後も演出の編集が残る")
 	_choose(file, "プロジェクトを保存")
 	await _settle()
 	_check(FileAccess.file_exists(path) and not map._dirty, "作品を保存する %s %s %s" % [FileAccess.file_exists(path), map._dirty, map._status.text])
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var saved_tracks: Array = saved.events[0].nodes[0].shot.tracks if saved is Dictionary else []
+	_check(saved_tracks.size() == 1 and saved_tracks[0].get("kind", "") == "text", "演出の編集がファイルに入る %s" % [saved_tracks])
+	# 保存して終了：外でファイルが消えていたら、確認窓を出して終了しない。
+	DirAccess.remove_absolute(path)
+	_choose(file, "プロジェクトを保存して終了")
+	await _settle()
+	var conflict := map.get_node_or_null("StrategySaveConflict") as ConfirmationDialog
+	_check(quits == 0 and conflict != null, "保存できなければ終了しない")
+	if conflict != null:
+		conflict.canceled.emit()
+	await _settle()
+	map._write_save(path)
+	_choose(file, "プロジェクトを保存して終了")
+	await _settle()
+	_check(quits == 1 and FileAccess.file_exists(path), "保存できたら終了する")
+	quits = 0
 	var bar := board.find_child("StoryMainMenu", true, false) as HBoxContainer
 	var edit := (bar.get_child(1) as MenuButton).get_popup()
 	_choose(edit, "アプリケーションを再起動")

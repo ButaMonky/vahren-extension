@@ -20,7 +20,8 @@
 - 制作画面の外（単体の試験など）では作品の項目は灰色のまま。
 
 ## 試験（Linux Godot 4.7.2、xvfb）
-- 新規 editor_cutscene_file_menu 19/19（制作画面の外では押せない、説明の窓、制作画面の中で保存・再起動を断る・終了・閉じる）。
+- 新規 editor_cutscene_file_menu 26/26（制作画面の外では押せない、説明の窓、演出を編集→保存でファイルに入る、未保存なら終了・再起動に確認・取りやめても編集が残る、保存して終了はファイルが消えていたら終了しない、終了・閉じる）。
+- 独立レビューの指摘で、Enter 前の数値欄を先に確定する・保存して終了は本当に書けたときだけ終了する、に直した。
 - 既存 editor_issue_1641_main_menu 96/96、editor_cutscene_app_menu 46/46、check_issue_1215_preview_child_mute、check_strategy_quit_request 21/21、check_strategy_save_conflict 22/22。
 
 ## 残り
