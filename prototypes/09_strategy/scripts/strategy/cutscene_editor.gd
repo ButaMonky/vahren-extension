@@ -12181,6 +12181,13 @@ func _sync_object_guide(track: Dictionary) -> void:
 		_object_guide.finish_gesture()
 		_object_guide.hide()
 		return
+	_present_object_guide(track)
+	_object_guide.show()
+
+
+# 操作枠に今の選択と物の枠を渡す（表示はしない）。メニューの「正面に向ける」「画面にフィット」は、
+# 直接操作を切って操作枠が隠れている間もこれで選択を最新にしてから使う。
+func _present_object_guide(track: Dictionary) -> void:
 	var items := ObjectGeometry.items(_canvas, shot, _timeline.lock_preview_with_layer)
 	if not _anchor_locks.is_empty():
 		items = items.filter(func(item: Dictionary) -> bool: return not _anchor_locks.has(item.id))
@@ -12201,7 +12208,6 @@ func _sync_object_guide(track: Dictionary) -> void:
 			item.merge(ObjectGeometry.move_path(shot, item, MARKER_FPS))
 	_object_guide.preview_time = time
 	_object_guide.present(items, ids, primary, _canvas.output_rect())
-	_object_guide.show()
 
 
 # 下見の選択をタイムラインと右欄に反映する。

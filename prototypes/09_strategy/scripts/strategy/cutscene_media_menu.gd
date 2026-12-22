@@ -16,6 +16,8 @@ const COMMANDS: Array[String] = [
 static func available(board: Control, label: String) -> bool:
 	if board._playing:
 		return false
+	if label == FIT or label == FRONT:
+		_refresh_targets(board)
 	match label:
 		FIT:
 			return board._object_guide.can_edit_selected("scale")
@@ -23,9 +25,17 @@ static func available(board: Control, label: String) -> bool:
 			return board._object_guide.can_edit_selected("rotation")
 		TEXT:
 			var track: Dictionary = board._current()
-			return track.get("kind", "") == "text" and not track.get("locked", false)
+			var body := board.find_child("TextBody", true, false) as TextEdit
+			return track.get("kind", "") == "text" and not track.get("locked", false) \
+					and body != null and body.is_visible_in_tree()
 	var action := MediaKeys.action_for(label)
 	return not action.is_empty() and MediaKeys.available(board, action)
+
+
+# 直接操作を切っていると操作枠は隠れたまま古い選択を持つので、今の選択で枠を作り直す。
+static func _refresh_targets(board: Control) -> void:
+	if not board._object_guide.visible and not board.shot.is_empty():
+		board._present_object_guide(board._current())
 
 
 static func apply(board: Control, label: String) -> void:

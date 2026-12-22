@@ -78,6 +78,13 @@ func _run() -> void:
 		_choose(scenes, BACK)
 		await _settle()
 	_check(_where(board) == ["s1"], "s4→s3→s1 %s" % [_where(board)])
+	# 素材の取り込み中は切り替えられないので、履歴を消さずに何もしない。
+	var count: int = board._navigation.visits.size()
+	board._media_import_thread = Thread.new()
+	_choose(scenes, BACK)
+	await _settle()
+	_check(_where(board) == ["s1"] and board._navigation.visits.size() == count, "取り込み中は履歴を変えない")
+	board._media_import_thread = null
 	# 履歴にあるシーンを消したら、飛ばしてその先へ戻る。
 	var model: Dictionary = board._navigation.document(board.shot)
 	await _open(board, "s2")

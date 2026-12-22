@@ -73,6 +73,29 @@ func _run() -> void:
 	await _settle()
 	var focus := root.gui_get_focus_owner()
 	_check(focus != null and focus.name == &"TextBody", "本文に入力が移る %s" % focus)
+	# 直接操作を切って操作枠が隠れている間に選び直しても、今の選択の物だけが変わる。
+	board.add_short_text()
+	await _settle()
+	var other: String = board.shot.tracks[1].id
+	board._select_preview_objects(PackedStringArray([id]), id)
+	await _settle()
+	_choose(media, "メディアを右回転")
+	board._object_guide_mode.button_pressed = false
+	board._sync_object_guide(board._current())
+	await _settle()
+	_check(not board._object_guide.visible, "直接操作を切ると操作枠は隠れる")
+	board._select_preview_objects(PackedStringArray([other]), other)
+	await _settle()
+	_choose(media, "メディアを右回転")
+	_choose(media, "メディアを右回転")
+	var first_turn := float(board.shot.tracks[0].get("properties", {}).get("rotation", 0.0))
+	_choose(media, "メディアを正面に向ける")
+	await _settle()
+	_check(is_equal_approx(float(board.shot.tracks[0].get("properties", {}).get("rotation", 0.0)), first_turn), "選んでいない物は変えない")
+	_check(is_zero_approx(float(board.shot.tracks[1].get("properties", {}).get("rotation", 0.0))), "選び直した物を正面に向ける")
+	board._object_guide_mode.button_pressed = true
+	board._select_preview_objects(PackedStringArray([id]), id)
+	await _settle()
 	board.shot.tracks[0].locked = true
 	media.about_to_popup.emit()
 	_check(media.is_item_disabled(_index(media, "メディアを右に移動")), "鍵の物は動かせない")

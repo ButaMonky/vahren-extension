@@ -198,6 +198,9 @@ func _drop_cache() -> void:
 		board.pause()
 	board._canvas.present(board._resolved_preview())
 	board._refresh_track_preview()
+	# シーン再生の窓は別の描画面なので、同じシーンでも出し直させる。
+	board._scene_player._document = {}
+	board._scene_player.sync_frame()
 	board._show_track_status("キャッシュを破棄しました。素材を読み込み直して描き直します。")
 
 

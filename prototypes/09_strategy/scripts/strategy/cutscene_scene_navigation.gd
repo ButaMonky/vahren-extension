@@ -177,11 +177,17 @@ func can_step_visit(direction: int) -> bool:
 
 
 # 表示履歴を1つ戻る／進む。消えたシーンは履歴から外して、その先を探す。
+# 素材の取り込み中など切り替えられないときは、履歴を変えずに何もしない。
 func step_visit(board: Control, direction: int) -> bool:
+	if not _ready_to_switch(board):
+		return false
 	while can_step_visit(direction):
 		var target := visit_at + direction
-		if _open_path(board, visits[target]):
+		if not _resolve_visit(document(board.shot), visits[target]).is_empty() or visits[target].is_empty():
+			if not _open_path(board, visits[target]):
+				return false
 			visit_at = target
+			_drop_repeats()
 			return true
 		visits.remove_at(target)
 		if direction < 0:
@@ -189,27 +195,44 @@ func step_visit(board: Control, direction: int) -> bool:
 	return false
 
 
-# Root から帯IDをたどって開く。途中の帯が無ければ何もしない（今の表示のまま）。
-func _open_path(board: Control, path: Array) -> bool:
-	var model: Dictionary = document(board.shot)
-	var targets: Array[Dictionary] = []
+# Root（model）から帯IDをたどった先の帯を順に返す。途中で見つからなければ空。
+func _resolve_visit(model: Dictionary, path: Array) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	var level := model
 	for id: Variant in path:
-		var found := {}
-		for track: Dictionary in model.get("tracks", []) + model.get("editor_scenes", []):
+		var hit := {}
+		for track: Dictionary in level.get("tracks", []) + level.get("editor_scenes", []):
 			if track.get("id") == id and track.get("shot") is Dictionary and not track.get("locked", false):
-				found = track
+				hit = track
 				break
-		if found.is_empty():
-			return false
-		targets.append(found)
-		model = found.shot
+		if hit.is_empty():
+			return []
+		found.append(hit)
+		level = hit.shot
+	return found
+
+
+# Root へ戻ってから、帯IDで引き直した帯を順に開く（戻る途中で作品の辞書が作り直されても新しい方を開く）。
+func _open_path(board: Control, path: Array) -> bool:
 	_replaying = true
 	if not parents.is_empty():
 		back_to(board, 0)
-	for track: Dictionary in targets:
-		enter(board, track)
+	if parents.is_empty():
+		for track: Dictionary in _resolve_visit(board.shot, path):
+			enter(board, track)
 	_replaying = false
 	return current_path() == path
+
+
+# 途中を消して同じシーンが隣り合ったら1つにまとめ、「戻る」が空振りしないようにする。
+func _drop_repeats() -> void:
+	var i := visits.size() - 1
+	while i > 0:
+		if visits[i] == visits[i - 1]:
+			visits.remove_at(i)
+			if visit_at >= i:
+				visit_at -= 1
+		i -= 1
 
 # 一覧の独立シーンはRootの帯に含めず、一覧の順に並べる。
 func next_title(root: Dictionary) -> String:
