@@ -3359,6 +3359,7 @@ func end_edit_session() -> void:
 	_child_positions = {}
 	_navigation.child_ranges = {}
 	_navigation.scene_clipboard = {}
+	_navigation.reset_visits()
 	pause()
 	_anchor_locks.clear()
 	_heading_flags.clear()

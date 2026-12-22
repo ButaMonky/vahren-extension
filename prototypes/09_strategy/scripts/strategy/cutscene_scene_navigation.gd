@@ -5,6 +5,12 @@ var parents: Array[Dictionary] = []
 # 同じIDが別の親にも存在するため、直下の子だけをIDで引く。
 var child_ranges := {}
 var scene_clipboard := {}
+# 表示履歴（AviUtl2 の「前のシーンに戻る／次のシーンに進む」）。各要素は Root から開いた帯IDの並び（Root は空）。
+# 戻ってから別のシーンを開くと、進む側の履歴は消える。保存はしない（作品を閉じると空に戻る）。
+var visits: Array = [[]]
+var visit_at := 0
+var _replaying := false
+var _visit_pending := false
 
 
 func _capture(line: Control) -> Dictionary:
@@ -93,6 +99,7 @@ func enter(board: Control, track: Dictionary) -> void:
 	board._refresh_markers()
 	board._refresh_track_preview()
 	board.history_changed.emit()
+	_queue_visit()
 
 
 # 親の履歴には、子での一連の操作を一つの変更として追加する。
@@ -126,6 +133,83 @@ func back_to(board: Control, depth: int) -> void:
 		board._refresh_track_preview()
 		board._record_edit("子シーンの変更を反映", parent.view)
 	board.history_changed.emit()
+	_queue_visit()
+
+
+# 今開いているシーンを Root からの帯IDの並びで返す。
+func current_path() -> Array:
+	var path := []
+	for parent: Dictionary in parents:
+		path.append(parent.id)
+	return path
+
+
+# 「Rootへ戻ってから開く」のような続けての切替を、表示履歴では1回にまとめる。
+func _queue_visit() -> void:
+	if _replaying or _visit_pending:
+		return
+	_visit_pending = true
+	_note_visit.call_deferred()
+
+
+func _note_visit() -> void:
+	_visit_pending = false
+	if _replaying:
+		return
+	var path := current_path()
+	if visit_at < visits.size() and visits[visit_at] == path:
+		return
+	visits.resize(visit_at + 1)
+	visits.append(path)
+	visit_at = visits.size() - 1
+
+
+# 作品を閉じたときに表示履歴を空にする。
+func reset_visits() -> void:
+	visits = [[]]
+	visit_at = 0
+	_visit_pending = false
+
+
+func can_step_visit(direction: int) -> bool:
+	var target := visit_at + direction
+	return target >= 0 and target < visits.size()
+
+
+# 表示履歴を1つ戻る／進む。消えたシーンは履歴から外して、その先を探す。
+func step_visit(board: Control, direction: int) -> bool:
+	while can_step_visit(direction):
+		var target := visit_at + direction
+		if _open_path(board, visits[target]):
+			visit_at = target
+			return true
+		visits.remove_at(target)
+		if direction < 0:
+			visit_at -= 1
+	return false
+
+
+# Root から帯IDをたどって開く。途中の帯が無ければ何もしない（今の表示のまま）。
+func _open_path(board: Control, path: Array) -> bool:
+	var model: Dictionary = document(board.shot)
+	var targets: Array[Dictionary] = []
+	for id: Variant in path:
+		var found := {}
+		for track: Dictionary in model.get("tracks", []) + model.get("editor_scenes", []):
+			if track.get("id") == id and track.get("shot") is Dictionary and not track.get("locked", false):
+				found = track
+				break
+		if found.is_empty():
+			return false
+		targets.append(found)
+		model = found.shot
+	_replaying = true
+	if not parents.is_empty():
+		back_to(board, 0)
+	for track: Dictionary in targets:
+		enter(board, track)
+	_replaying = false
+	return current_path() == path
 
 # 一覧の独立シーンはRootの帯に含めず、一覧の順に並べる。
 func next_title(root: Dictionary) -> String:

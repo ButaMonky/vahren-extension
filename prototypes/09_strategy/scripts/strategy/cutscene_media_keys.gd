@@ -22,16 +22,34 @@ static func apply(board: Control, event: InputEventKey) -> bool:
 	if not line._band_id.is_empty() or line.dragging or line.marker_drag >= 0 or line._order_drag \
 			or line._key_range_start >= 0.0 or not board._object_guide._drag.is_empty():
 		return true
+	return run(board, ACTIONS[event.keycode])
+
+
+# メニューの項目名から、キーと同じ操作を引く。無ければ空。
+static func action_for(label: String) -> Array:
+	for action: Array in ACTIONS.values():
+		if action[2] == label:
+			return action
+	return []
+
+
+# いまの物にこの操作ができるか（キーとメニューで同じ条件）。
+static func available(board: Control, action: Array) -> bool:
 	var track: Dictionary = board._current()
 	if track.is_empty() or track.get("locked", false) or track.kind == "camera" or board._playing:
 		return false
 	if not board._group_view.is_empty() or board._layer_is_locked(board.Layers.layer_of(track)):
 		return false
-	var action: Array = ACTIONS[event.keycode]
+	return Cuts.settings_for(track).has(action[0])
+
+
+# キー（テンキー）と上のメニュー「編集＞メディア操作」の共通の本体。
+static func run(board: Control, action: Array) -> bool:
+	if not available(board, action):
+		return false
+	var track: Dictionary = board._current()
 	var prop: String = action[0]
 	var schema := Cuts.settings_for(track)
-	if not schema.has(prop):
-		return false
 	var amount := Ops.media_step(prop) * float(action[1])
 	if prop == "scale":
 		amount /= 100.0
