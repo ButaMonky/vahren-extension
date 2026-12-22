@@ -2045,6 +2045,52 @@ func _quit_custom_action(action_name: StringName, dialog: ConfirmationDialog) ->
 	_quit_app()
 
 
+# カットエディターの上のメニュー「ファイル」から呼ばれる（#1563）。AviUtl2 の「プロジェクト」を作品に読み替える。
+# 新規・開くは作品を入れ替えるので、先にイベント編集を閉じてから、いつもの確認つきの操作を呼ぶ。
+func cutscene_file_command(command: String) -> void:
+	match command:
+		"save":
+			_quick_save()
+		"save_as":
+			_choose_file(true)
+		"close":
+			_close_event_editors()
+		"new":
+			_close_event_editors()
+			_request_new()
+		"open":
+			_close_event_editors()
+			_choose_file(false)
+		"quit":
+			_request_quit()
+		"save_quit":
+			# 保存先が決まっていない・同梱の見本なら、保存先を選ぶだけにする（終了はしない）。
+			if _path.is_empty() or BundledPath.is_bundled(_path) or not _repair_previous.is_empty():
+				_quick_save()
+				return
+			_commit_focused_number(true)
+			_save(_path)
+			if not _needs_quit_confirm():
+				_quit_app()
+		"restart":
+			if _needs_quit_confirm():
+				_status.text = "保存していない変更があります。保存してから再起動してください。"
+				return
+			# 制作画面を閉じても終了しない作り（quit_action あり）では、終了したときに急に再起動しないよう断る。
+			if quit_action.is_valid():
+				_status.text = "この画面の閉じ方では再起動できません。終了してから開き直してください。"
+				return
+			OS.set_restart_on_exit(true, OS.get_cmdline_args())
+			_quit_app()
+
+
+# 開いているイベント編集（カットエディターを含む）を、×で閉じたときと同じ手順で閉じる。
+func _close_event_editors() -> void:
+	for child in get_children():
+		if child is EventEditor and not child.is_queued_for_deletion():
+			child.close_requested.emit()
+
+
 func _close() -> void:
 	if not _repair_previous.is_empty():
 		_request_cancel_repair()
