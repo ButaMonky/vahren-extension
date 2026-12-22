@@ -1348,9 +1348,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			continue
 		Refs.apply(shot, track, pose, position, clock)
 		if kind == "audio":
-			# 音声フィルタ効果（音量フェード・音量調整・モノラル化）を音の値に重ねる。
-			AudioEffects.apply(track, pose, key_time, _key_horizon(track), audio_bands.get(track.id, []))
-			layer_audio(shot, track, pose)
+			_audio_values(shot, track, pose, key_time, audio_bands)
 		# グループ制御（入れ子は外側まで）の行列と、付けたフィルタ効果。効果は物の効果・レイヤーのフィルタ効果の後に掛ける。
 		var group := {} if groups.is_empty() else group_effect(shot, track, groups)
 		var own_bands: Array = bands.get(track.id, [])
@@ -1500,9 +1498,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 						var anchor: Variant = track.get("anchor")
 						frame.anchor = anchor.duplicate() if anchor is Dictionary else {}
 			elif kind == "audio":
-				frame.offset = _media_time(track, at)
-				if track.has("split_group"):
-					frame.playback_id = track.split_group
+				_audio_place(track, frame, at)
 			var items: Array = result[ARRAY_KEYS[kind]]
 			if LEGACY_KIND_RANK.has(kind):
 				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
@@ -1533,6 +1529,50 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	_find_clip_masks(shot, result, groups, cameras, camera_depths)
 	_apply_audio_controls(shot, at, duration, clock, timing, result)
 	return result
+
+
+# 音の帯の値：音声フィルタ効果（音量フェード・音量調整・モノラル化）とレイヤー設定を重ねる。
+static func _audio_values(shot: Dictionary, track: Dictionary, pose: Dictionary, key_time: float, bands: Dictionary) -> void:
+	AudioEffects.apply(track, pose, key_time, _key_horizon(track), bands.get(track.id, []))
+	layer_audio(shot, track, pose)
+
+
+# 音の帯の鳴らす位置（素材の秒）と、分割した帯で共有する再生の名前。
+static func _audio_place(track: Dictionary, frame: Dictionary, at: float) -> void:
+	frame.offset = _media_time(track, at)
+	if track.has("split_group"):
+		frame.playback_id = track.split_group
+
+
+# 場面の時刻 at で鳴っている音の帯（kind audio・有効なもの）を、画面の物を作らずに値だけ返す
+# （スクリプトの getaudio 用。sample を呼ぶと回り込むので呼ばない）。
+# 返す並びは {id, source, offset, volume, pan, mono（無ければ null）, track}。動画の音・台詞の声・入れ子の中の音は入れない。
+static func sounding(shot: Dictionary, at: float) -> Array:
+	var duration := float(shot.get("duration", 0))
+	var now := clampf(at, 0.0, duration)
+	var timing := ObjectControl.time_controls(shot)
+	var bands := _band_effects(shot, now, duration, {}, timing, true)
+	var result := {"audio": []}
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != "audio" or track.has("clear_audio_buffer") or not track.get("enabled", true):
+			continue
+		var start := float(track.start)
+		var end := float(track.end)
+		if now < start or now > end or (now == end and end < duration):
+			continue
+		var key_time := Motion.key_time(track, now, {}) - key_origin(track)
+		var pose := _track_pose(track, key_time)
+		Refs.apply(shot, track, pose, now, {})
+		_audio_values(shot, track, pose, key_time, bands)
+		var frame := {"id": track.id, "source": track.get("source", ""), "offset": key_time, "pose": pose, "track": track}
+		_audio_place(track, frame, now)
+		result.audio.append(frame)
+	_apply_audio_controls(shot, now, duration, {}, timing, result)
+	var heard: Array = []
+	for sound: Dictionary in result.audio:
+		heard.append({"id": sound.id, "source": sound.source, "offset": sound.offset, "volume": float(sound.pose.get("volume", 1.0)),
+			"pan": float(sound.pose.get("pan", 0.0)), "mono": sound.pose.get("mono"), "track": sound.track})
+	return heard
 
 
 # 音の制御：オーディオバッファとグループ制御(音声)を、上の段で鳴っている音（result.audio）に重ねる。
@@ -1715,6 +1755,7 @@ static func _active_composites(shot: Dictionary, at: float, duration: float, tim
 		var inner := ObjectControl.composite_shot(shot, span, GROUP_TARGET_KINDS)
 		entry.span = span
 		entry.shot = inner.shot
+		entry.shot["sound_scene"] = shot.get("sound_scene", shot)
 		entry.members = inner.members
 		result.append(entry)
 	return result
@@ -1852,6 +1893,8 @@ static func _filter_object_split(shot: Dictionary, at: float, duration: float, c
 				lower.append(track)
 	var inner := shot.duplicate()
 	inner.tracks = upper
+	# 子画面の中のスクリプトの getaudio は、元の場面の音の帯を読む（子画面には音の帯が無いため）。
+	inner.sound_scene = shot.get("sound_scene", shot)
 	var outer := shot.duplicate()
 	outer.tracks = lower
 	var compositions: Array[Dictionary] = []
@@ -1907,7 +1950,8 @@ static func _add_previous_object(shot: Dictionary, track: Dictionary, at: float,
 					and str(item.get("filter_name")) in FilterChain.SUPPORTED:
 				filters.append(item)
 	var slot: int = result.compositions.size()
-	result.compositions.append({"id": track.id, "shot": {"duration": shot.get("duration", 0.0), "layer_order": "free", "tracks": tracks},
+	result.compositions.append({"id": track.id, "shot": {"duration": shot.get("duration", 0.0), "layer_order": "free", "tracks": tracks,
+		"sound_scene": shot.get("sound_scene", shot)},
 		"time": at, "opacity": clampf(float(pose.get("opacity", 1.0)), 0.0, 1.0), "mask": {}, "blend": track.get("blend", "normal"),
 		"placement": composition_placement(pose), "outline": {}, "filters": filters, "silent": true})
 	result.order.append({"kind": COMPOSITION, "slot": slot, "id": track.id})
