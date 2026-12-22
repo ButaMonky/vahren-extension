@@ -25,6 +25,7 @@ const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
 const ObjectSelection := preload("cutscene_object_selection.gd")
 const MediaMenu := preload("cutscene_media_menu.gd")
+const AppMenu := preload("cutscene_app_menu.gd")
 const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
 const REFERENCED_SCENE := "オブジェクトが参照しているシーンに移動"
 const NEXT_VISIT := "次のシーンに進む(表示履歴)"
@@ -118,6 +119,8 @@ func setup(editor: Control) -> void:
 		actions[label] = ObjectSelection.apply.bind(board, ObjectSelection.COMMANDS[label])
 	for label: String in MediaMenu.COMMANDS:
 		actions[label] = MediaMenu.apply.bind(board, label)
+	for label: String in AppMenu.commands():
+		actions[label] = AppMenu.apply.bind(board, label)
 	for label: String in HEIGHT_STEP:
 		actions[label] = _height.bind(HEIGHT_STEP[label])
 	for label: String in SWITCHES:
@@ -232,7 +235,7 @@ func _enter_referenced_scene() -> void:
 
 # 選択と履歴の状態を、開く直前と実行前に確認する。
 func _available(command: String) -> bool:
-	if command == AUX_BARS or command == LOG_SETTINGS:
+	if command == AUX_BARS or command == LOG_SETTINGS or AppMenu.commands().has(command):
 		return true
 	if board.shot.is_empty() or not actions.has(command):
 		return false
