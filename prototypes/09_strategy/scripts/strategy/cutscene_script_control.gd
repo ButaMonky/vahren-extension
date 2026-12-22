@@ -3,7 +3,7 @@
 # AviUtl2 の obj のうち、物の値と時刻（x・y・z・time・frame など）と、読む・計算する関数
 # （obj.rand・rand1・getvalue・getinfo・getoption・getpoint・interpolation、RGB・HSV・OR・AND・XOR・SHIFT・rotation、
 #  print・global、LuaJIT 向けの bit・math.pow・table.getn）と obj.effect・obj.draw を用意する（#2673 段階1）。
-# 文の頭の --track@ などの頭書きは、既定値だけを Lua の変数に入れる（つまみにするのは段階5）。
+# 文の頭の --track@ などの頭書きは cutscene_script_header.gd が読み、今は既定値を Lua の変数に入れる（欄は段階5の後の小段）。
 # obj.effect（フィルタ効果を掛ける）と obj.draw（物の写しを描く）は、物のフィルタ効果の並びに段を足す。
 # どの種類の物も同じ物の出力（cutscene_canvas.gd）でその並びを通すので、画像・テキスト・背景などすべてに効く（#2443）。
 # 設定（obj.setoption・getoption）と、描く命令（draw・drawpoly・load・copybuffer・clearbuffer）の記録（描画リスト）までは
@@ -18,6 +18,7 @@ const Assets := preload("cutscene_script_assets.gd")
 const Layers := preload("cutscene_layers.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptEffects := preload("cutscene_script_effects.gd")
+const Header := preload("cutscene_script_header.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -1487,10 +1488,6 @@ end
 
 static var _vm = null
 static var _compiled := {}
-# 頭書きを読んだ結果（文ごと）と、頭書きの行の形。
-static var _headers := {}
-static var _header_pattern: RegEx = null
-static var _old_pattern: RegEx = null
 
 
 # 物の値 pose に、スクリプト制御 item の文を掛ける。age・length は秒、seed は物ごとの乱数の種。
@@ -1908,12 +1905,15 @@ static func _compile_problem(source: String) -> String:
 static func run(source: String, values: Dictionary) -> Dictionary:
 	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
 		return {"problem": "スクリプトの上限は64 KiBです。"}
-	var failed := _compile_problem(source)
+	# 複数登録の文（@名前）は、選んだ区切りの文だけを動かす。
+	var parsed := Header.parse(source)
+	var body := str(parsed.body)
+	var failed := _compile_problem(body)
 	if not failed.is_empty():
 		return {"problem": failed}
-	var id := hash(source)
+	var id := hash(body)
 	var given := values.duplicate()
-	var header := parse_header(source)
+	var header := Header.resolve(parsed, {})
 	# 辞書の鍵は文字（String）にする。ドット書きの代入は StringName になり、Lua へ渡せない。
 	given["vars"] = header.vars
 	given["track_vars"] = header.track_vars
@@ -2072,224 +2072,14 @@ static func clear_global() -> void:
 		_vm.call_function("clear_global_script_control", [])
 
 
-# ---- 頭書き（--track@ など）。文の最初の、-- で始まる行の並びを読んで、既定値だけを取り出す ----
-# 結果：vars＝変数名→既定値、track_vars＝--track@ の変数名→数、old＝旧形式の track0〜3・check0 の値。
-# 同じ文は何度も読まないよう、覚えておく。
+# ---- 頭書き（--track@ など）。読むのは cutscene_script_header.gd ----
+# 既定値だけの結果：vars＝変数名→既定値、track_vars＝--track@ の変数名→数、old＝旧形式の track0〜3・check0〜3 の値。
 static func parse_header(source: String) -> Dictionary:
-	if _headers.has(source):
-		return _headers[source]
-	if _headers.size() > 256:
-		_headers.clear()
-	var result := {"vars": {}, "track_vars": {}, "old": {}}
-	if _header_pattern == null:
-		_header_pattern = RegEx.new()
-		_header_pattern.compile("^--(track|check|color|file|select|value)@([A-Za-z_][A-Za-z0-9_]*):(.*)$")
-		_old_pattern = RegEx.new()
-		_old_pattern.compile("^--(track|check)([0-3]):(.*)$")
-	for raw: String in source.split("\n"):
-		var line := raw.strip_edges()
-		if line.is_empty():
-			continue
-		if not line.begins_with("--"):
-			break
-		var found := _header_pattern.search(line)
-		if found != null:
-			_header_new(result, found.get_string(1), found.get_string(2), found.get_string(3))
-			continue
-		found = _old_pattern.search(line)
-		if found != null:
-			_header_old(result, found.get_string(1), int(found.get_string(2)), found.get_string(3))
-			continue
-		if line.begins_with("--dialog:"):
-			_header_dialog(result, line.substr(9))
-	_headers[source] = result
-	return result
+	return Header.resolve(Header.parse(source), {})
 
 
-# 新形式（--名前@変数名:…）1行。
-static func _header_new(result: Dictionary, kind: String, name: String, rest: String) -> void:
-	var parts := rest.split(",")
-	match kind:
-		"track":
-			var number := _number_of(parts[3]) if parts.size() > 3 else 0.0
-			result.vars[name] = number
-			result.track_vars[name] = number
-		"check":
-			result.vars[name] = _check_value(parts[1] if parts.size() > 1 else "0")
-		"color":
-			result.vars[name] = _color_value(parts[1] if parts.size() > 1 else "0")
-		"file":
-			result.vars[name] = ""
-		"select":
-			var head := parts[0]
-			var equal := head.find("=")
-			var text := head.substr(equal + 1).strip_edges() if equal >= 0 else "0"
-			var read := read_literal(text)
-			result.vars[name] = read.value if read.ok else text
-		"value":
-			var comma := rest.find(",")
-			if comma >= 0:
-				var read := read_literal(rest.substr(comma + 1))
-				if read.ok:
-					result.vars[name] = read.value
-
-
-# 旧形式（--track0:…、--check0:…）1行。obj.track0〜3・obj.check0 の既定値になる。
-static func _header_old(result: Dictionary, kind: String, index: int, rest: String) -> void:
-	var parts := rest.split(",")
-	if kind == "track":
-		result.old["track%d" % index] = _number_of(parts[3]) if parts.size() > 3 else 0.0
-	elif index == 0:
-		var value: Variant = _check_value(parts[1] if parts.size() > 1 else "0")
-		result.old["check0"] = value if value is bool else float(value) != 0.0
-
-
-# 旧形式の --dialog:名前/chk,変数名=既定;… から、変数の既定値だけを取り出す。
-static func _header_dialog(result: Dictionary, rest: String) -> void:
-	for entry: String in rest.split(";"):
-		var comma := entry.find(",")
-		var equal := entry.find("=", comma + 1)
-		if comma < 0 or equal < 0:
-			continue
-		var name := entry.substr(comma + 1, equal - comma - 1).strip_edges()
-		var read := read_literal(entry.substr(equal + 1))
-		if name.is_valid_identifier() and read.ok:
-			result.vars[name] = read.value
-
-
-static func _number_of(text: String) -> float:
-	var read := read_literal(text)
-	return float(read.value) if read.ok and (read.value is float or read.value is int) else 0.0
-
-
-# --check の既定：true/false は真偽、数はそのまま数。
-static func _check_value(text: String) -> Variant:
-	var read := read_literal(text)
-	if read.ok and (read.value is bool or read.value is int or read.value is float):
-		return read.value
-	return 0
-
-
-# --color の既定（0xRRGGBB か 10進数）を整数にする。
-static func _color_value(text: String) -> int:
-	var read := read_literal(text)
-	return int(read.value) if read.ok and (read.value is float or read.value is int) else 0
-
-
-# Lua の値の書き方（数・文字列・true/false・入れ子の { } の表）だけを読む小さな読み手。load で実行はしない。
-# 結果：{ok, value}。表は Dictionary（並んだ値は 1 から始まる整数の鍵、名前つきは文字の鍵）。
 static func read_literal(text: String) -> Dictionary:
-	var cursor := [0]
-	var value: Variant = _read_value(text, cursor, 0)
-	if value is _Failure:
-		return {"ok": false, "value": null}
-	_skip_space(text, cursor)
-	if cursor[0] != text.length():
-		return {"ok": false, "value": null}
-	return {"ok": true, "value": value}
-
-
-# 読めなかったことを表す印。
-class _Failure:
-	pass
-
-
-static func _skip_space(text: String, cursor: Array) -> void:
-	while cursor[0] < text.length() and text[cursor[0]] in [" ", "\t", "\r", "\n"]:
-		cursor[0] += 1
-
-
-static func _read_value(text: String, cursor: Array, depth: int) -> Variant:
-	if depth > 8:
-		return _Failure.new()
-	_skip_space(text, cursor)
-	if cursor[0] >= text.length():
-		return _Failure.new()
-	var c: String = text[cursor[0]]
-	if c == "{":
-		cursor[0] += 1
-		return _read_table(text, cursor, depth)
-	if c == "\"" or c == "'":
-		return _read_string(text, cursor)
-	var start: int = cursor[0]
-	while cursor[0] < text.length() and not text[cursor[0]] in [",", ";", "}", " ", "\t", "\r", "\n", "="]:
-		cursor[0] += 1
-	var word := text.substr(start, cursor[0] - start)
-	if word == "true":
-		return true
-	if word == "false":
-		return false
-	var body := word.trim_prefix("-").trim_prefix("+")
-	if body.begins_with("0x") or body.begins_with("0X"):
-		if not body.substr(2).is_valid_hex_number():
-			return _Failure.new()
-		var big := body.hex_to_int()
-		return -big if word.begins_with("-") else big
-	if word.is_valid_int():
-		return word.to_int()
-	if word.is_valid_float():
-		return word.to_float()
-	return _Failure.new()
-
-
-static func _read_string(text: String, cursor: Array) -> Variant:
-	var quote: String = text[cursor[0]]
-	cursor[0] += 1
-	var out := ""
-	while cursor[0] < text.length():
-		var c: String = text[cursor[0]]
-		cursor[0] += 1
-		if c == quote:
-			return out
-		if c == "\\" and cursor[0] < text.length():
-			var next: String = text[cursor[0]]
-			cursor[0] += 1
-			out += {"n": "\n", "t": "\t", "r": "\r"}.get(next, next)
-		else:
-			out += c
-	return _Failure.new()
-
-
-# 名前に使える文字（英数字と _）か。
-static func _is_word_char(c: String) -> bool:
-	return c == "_" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")
-
-
-static func _read_table(text: String, cursor: Array, depth: int) -> Variant:
-	var table := {}
-	var position := 1
-	while true:
-		_skip_space(text, cursor)
-		if cursor[0] >= text.length():
-			return _Failure.new()
-		if text[cursor[0]] == "}":
-			cursor[0] += 1
-			return table
-		# 名前つき（名前 = 値）かどうかを先読みする。
-		var named := ""
-		var key_start: int = cursor[0]
-		while cursor[0] < text.length() and _is_word_char(text[cursor[0]]):
-			cursor[0] += 1
-		var word := text.substr(key_start, cursor[0] - key_start)
-		_skip_space(text, cursor)
-		if word.is_valid_identifier() and cursor[0] < text.length() and text[cursor[0]] == "=" \
-				and (cursor[0] + 1 >= text.length() or text[cursor[0] + 1] != "="):
-			cursor[0] += 1
-			named = word
-		else:
-			cursor[0] = key_start
-		var value: Variant = _read_value(text, cursor, depth + 1)
-		if value is _Failure:
-			return value
-		if named.is_empty():
-			table[position] = value
-			position += 1
-		else:
-			table[named] = value
-		_skip_space(text, cursor)
-		if cursor[0] < text.length() and text[cursor[0]] in [",", ";"]:
-			cursor[0] += 1
-	return _Failure.new()
+	return Header.read_literal(text)
 
 
 static func _problem(result: Variant) -> String:
