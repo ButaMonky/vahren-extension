@@ -6,7 +6,7 @@
 AviUtl2 本体・説明書・解析資料の文章やコードはリポジトリに入れない。以下は説明書（lua.txt）と付属の台本の動きを読んで、こちらの言葉で書いた仕様。説明書に書かれていない所を近い形で決めた所は「推測」と書く。
 
 担当・作業ブランチ・PR は小段ごとに #228 に記録する。
-**8章の判断（作者に決めてほしいこと、10 個）の答えが出るまで、6a に取りかからない。** 以下の本文は、8章がすべておすすめ（A）になった場合の書き方。違う答えになったら、architect がこの仕様書を直してから渡す。
+**8章の判断は作者が 2026-12-22 に 10点ともおすすめ（A）に決めた。本文は A の書き方。** 競合確認（2026-12-22）：開いている PR で `bridge.gd`・`strategy_map_editor.gd`・`cutscene_script_assets.gd`・`cutscene_object_motion_effects.gd` などを触るものは無い。未対応の穴：持ち出しは、文の中にファイル名で書いただけの画像・音を写さない（別の判断が要る。段階6の後で扱う）。
 
 ```scope
 allow: docs/codex/tasks/ISSUE-2673-stage6-shader-audio.md
@@ -19,6 +19,7 @@ allow: prototypes/09_strategy/scripts/strategy/cutscene_script_shader.gd.uid
 allow: prototypes/09_strategy/scripts/strategy/cutscene_script_root.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_script_root.gd.uid
 allow: prototypes/09_strategy/scripts/strategy/cutscene_script_assets.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_object_motion_effects.gd
 allow: prototypes/09_strategy/scripts/strategy/strategy_map_editor.gd
 allow: prototypes/09_strategy/scripts/bridge.gd
 allow: prototypes/09_strategy/shaders/cutscene_script_user*.gdshader*
@@ -110,8 +111,11 @@ deny: prototypes/09_strategy/tests/cutscene_script_s5_*.gd
 - `cutscene_script_root.gd` が `Assets.root` を書き換える。実際に値が変わる時は `Assets.clear()` で記憶も空にする。呼び口は2つ。
   - 遊ぶ時（試遊を含む）：`bridge.gd` の `core` に setter を付け、`set_play(String(core.portable_work.get("path", "")).get_base_dir())`。`core` が null・`portable_work` が空なら `res://data/strategy`。今の代入箇所（`strategy_main.gd`・`bridge.gd`・`main.gd`・`game_launcher.gd`）はすべて `Bridge.core` を通り、`portable_work` は代入の前に入っているので、ほかのファイルは変えない。
   - 制作中：`strategy_map_editor.gd` が `_ready` で `set_editor(func(): return doc._portable_root)`、`_exit_tree` で `set_editor(Callable())`（遊ぶ側の値に戻る）。`scenario_authoring.gd` に setter を付けないのは、検査用の使い捨ての文書（`portable_game.gd`・`game_catalog.gd` など）が値を上書きするため。
-  - `sync()`：`set_editor` の関数がある時だけ、その値で `Assets.root` を書き直す（無い時は何もしないので、`Assets.root` を直接替える今の試験はそのまま）。`ScriptControl.run` の最初と、`cutscene_script_settings_rows.gd` がファイル選択で `Assets.root` を使う前に呼ぶ。
-- `Assets.resolve` は、相対の書き方のファイルが作品のフォルダに無ければ、同梱の `res://data/strategy` の同じ場所を見る（持ち出し作品にしたことで、今まで読めていた同梱の素材が読めなくならないように）。どちらの場合も「そのフォルダの中」の確かめは同じ。`cutscene_script_assets.gd` で変えるのはこれだけ。
+  - `sync()`：`set_editor` の関数がある時だけ、その値で `Assets.root` を書き直す（無い時は何もしないので、`Assets.root` を直接替える今の試験はそのまま）。**返る値が空（持ち出しでない作品は `doc._portable_root` が `""`）なら `res://data/strategy` を書く。**呼ぶ所は3つ：`ScriptControl.run` の最初、`cutscene_script_settings_rows.gd` がファイル選択で `Assets.root` を使う前、`cutscene_object_motion_effects.gd` の `apply` が `object_size` を呼ぶ前（`object_size` は `run` より前に `Assets.root` を使う）。
+- `Assets.resolve` で同梱の素材も読めるようにする（持ち出し作品にしたことで、今まで読めていた同梱の素材が読めなくならないように）。`cutscene_script_assets.gd` で変えるのはこの2つだけ。
+  - 相対の書き方：作品のフォルダに無ければ、同梱の `res://data/strategy` の同じ場所を見る。「無い」は `FileAccess.file_exists` と `ResourceLoader.exists` の両方が偽のこと（書き出したゲームの取り込み済みの画像は `file_exists` だけでは見つからない）。
+  - 絶対の書き方：`res://data/strategy` 以下の中なら、作品のフォルダが別でも許す（持ち出し作品は `res://` の参照を書き換えずに保つ。`scenario_assets.gd` の `_is_external_asset`・`_pack_external`）。同梱の外の `res://` は今までどおり断る。
+  - どの場合も、拡張子の決まりと「そのフォルダの中」の確かめ（`..` で外へ出られない）は今と同じ。
 - この切り替えは `load()` などの段階2の読み込み、`require`、`getaudio` の全部に効く。pixelshader・computeshader はファイルを読まない（中身は文の中、入力はバッファと `"random"` だけ）ので関係しない。
 
 **部品の読み込み**
@@ -130,6 +134,8 @@ deny: prototypes/09_strategy/tests/cutscene_script_s5_*.gd
 
 `n, rate[, buf] = obj.getaudio(buf, file, type, size)`。buf が表なら 1 番目から書き込み、nil なら3つ目の戻り値で表を返す。引数がおかしいときは誤りにせず `0, 0` を返す。
 
+- **`rate` は 48000 固定**（ファイル指定も audiobuffer も。`0, 0` を返す時は除く）。元の速さが違うサンプルは直線補間（前後2つの値の間を比例で埋める）で 48000 にそろえてから、pcm・FFT・混ぜる計算に使う。元の速さは、直接読む WAV ならファイルの速さ、`mix_audio` で読むなら装置の出力の速さ（`AudioServer.get_mix_rate()`。`cutscene_waveform.gd` の波形の読みと同じ）。
+
 - `file`：
   - `"audiobuffer"`：今の場面の**音の帯**（kind `audio`、有効なもの。ほかの場面を入れ子にした中の音は入れない）を足したもの（判断5）。動画の音・台詞の声・ゲームの BGM と効果音（`Audio`）は入れない。写す計算は下の「audiobuffer の計算」。
   - それ以外：作品のフォルダの中の `wav`・`ogg`・`mp3` だけ（`Assets.resolve`）。追加の形式（ffmpeg を起動して読むもの）と FLAC などは、スクリプトからは読まない（判断6）。
@@ -147,7 +153,9 @@ deny: prototypes/09_strategy/tests/cutscene_script_s5_*.gd
   - 左右：`pose.mono` があれば先に左右を平均し、次に `p = pan / AUDIO_PAN_LIMIT` で `L' = L×c(1−p) + R×(1−c(1+p))`、`R' = R×c(1+p) + L×(1−c(1−p))`（`c` は 0〜1 に収める。Godot の定位の効果と同じ式のつもり。推測）。
   - 掛けないもの：遊ぶ人の音量設定、下見の音量つまみ・消音・単独試聴。足した後は 16bit の範囲に収める。
   - **飛ばす帯**：`m4a`・`flac` などスクリプトから読めない形式の帯と、作品のフォルダの外のファイルの帯（本当の場所は canvas と同じ `Rig.image_path(SOURCE_BASE, source)` で出してから `Assets.resolve(…, ["wav","ogg","mp3"])` を通す）。飛ばした帯は無いものとして残りを足し、ログ1回。
-- **場面と時刻の渡し方**：`ScriptControl.run(source, values)` は作品を受け取らないので、引数は変えず、`cutscene_script_audio.gd` に static の `begin(shot, at)`・`finish()` を置く（画素の `Pixels.begin` と同じ形）。`cutscene_script_control.gd` の `apply` が `run` の前後で呼ぶ。`shot` は `context.shot`、`at` は `context.options.frame_key` の「|」の前の数 ÷ 10000（帯の開始＋物の時刻）。`shot` か `frame_key` が無い時（テキストの `<?…?>` など）は `begin` せず、audiobuffer は `n = size` で全部 0。
+- **場面と時刻の渡し方**：`ScriptControl.run(source, values)` は作品を受け取らないので、引数は変えず、`cutscene_script_audio.gd` に static の `begin(shot, at)`・`finish()` を置く（画素の `Pixels.begin` と同じ形）。`cutscene_script_control.gd` の `apply` が `run` の前後で呼ぶ。`shot` は `context.shot`。`frame_key`（`context.options.frame_key`、「時刻×10000|帯の id」）の数は `track.start + age`（`cutscene_object_motion_effects.gd` の `apply`）だが、`age` は `key_origin(track)`（`key_start`、無ければ `start`。`cutscene_sample.gd`）から数えるので、分割した帯（`key_start < start`）ではそのままだとずれる。そこで **`at` ＝ `frame_key` の「|」の前の数 ÷ 10000 − `track.start` ＋ `key_origin(track)`** とする。`track` は「|」の後ろの id で `shot.tracks` から引く。
+  - `shot` か `frame_key` が無い時、id の帯が見つからない時は `begin` せず、audiobuffer は `n = size` で全部 0。テキストの `<?…?>`、文字ごとの効果の呼び出し（`{"index": …}` だけが渡る）などがこれに当たる。
+  - 許すずれ：時間制御・クリック待ちの中では、`at` が場面の今の時刻と違うことがある。文字ごとの呼び出しは上のとおり全部 0。どれも直さない。
 - デコード：8/16bit の WAV は中身を直接。ほかは `AudioStreamPlayback.mix_audio`（波形表示と同じやり方）。`AudioNative`（C++）と `Audio` は変えない。
 - 上限：1回の文で 8 回まで。1ファイル 64 MiB・10 分まで。覚えるのは 8 本・合計 256 MiB まで（古い順に捨てる）。結果は「中身（ファイルなら場所と更新時刻、audiobuffer なら帯の一覧の値）・位置・種類・片側」で覚える。
 - **1コマ全体の上限**（FFT を GDScript で計算するので、物が多いと重い）：画面の更新1回（`Engine.get_process_frames()`）の間に、覚えに無く**新しく計算する**のは合計 32 回まで、そのうち FFT は 8 回まで、新しいファイルのデコードは 2 本まで。audiobuffer で混ぜる帯は 32 本まで（超えた帯は飛ばす）。超えた呼び出しは `0, 0` とログ1回。数は仮で、6b で FFT 1回の時間を測って報告する。
@@ -258,24 +266,25 @@ AviUtl2 の computeshader は画素を好きな場所へ書けるが、Godot の
 担当の目安：6a〜6b・6e〜6g は implementer、6c・6d（安全の中心）は implementer が作り、reviewer が「守りを抜ける文」を必ず試す。
 
 ### 6a require
-- 触るファイル：`cutscene_script_require.gd`・`cutscene_script_root.gd`（新規）、`cutscene_script_control.gd`、`cutscene_script_assets.gd`（3.2 の同梱を見る分だけ）、`bridge.gd`（`core` の setter だけ）、`strategy_map_editor.gd`（`set_editor` の2行だけ）、`cutscene_script_settings_rows.gd`（`sync()` を呼ぶだけ）、`scenario_assets.gd`（`scripts/` を写す分だけ）、`tests/cutscene_script_s6_require.gd`。
+- 触るファイル：`cutscene_script_require.gd`・`cutscene_script_root.gd`（新規）、`cutscene_script_control.gd`、`cutscene_script_assets.gd`（3.2 の同梱を見る分だけ）、`bridge.gd`（`core` の setter だけ）、`strategy_map_editor.gd`（`set_editor` の2行だけ）、`cutscene_script_settings_rows.gd`（`sync()` を呼ぶだけ）、`cutscene_object_motion_effects.gd`（`object_size` の前で `sync()` を呼ぶだけ）、`scenario_assets.gd`（`scripts/` を写す分だけ）、`tests/cutscene_script_s6_require.gd`。
 - 合格の試験：
   1. `scripts/util.lua` の関数を呼べる。`require("a.b")`。同じ回の2回目は同じ表。
   2. `..`・絶対パス・`res://`・`user://`・`/`・`\`・`:` の名前はすべて失敗。作品のフォルダの外のファイルは読めない。
   3. バイトコードは読まない。部品の中でも `os`・`io`・`load`・`package` は nil。
   4. 循環、9 段、33 個、64 KiB 超、書き方の誤り、無いファイルが誤りになり、`pcall` で受けられる。部品の中の無限ループは命令数の上限で止まる。
   5. ファイルを書き換えると次の回から新しい中身。`obj.module` は nil で文は続く。
-  6. 作品のフォルダの切り替え：持ち出し作品の `portable_work` を持つ `Bridge.core` を入れると `Assets.root` がそのフォルダ、null で `res://data/strategy`。制作画面の `_portable_root` が `run` の時に反映され、閉じると戻る。持ち出し作品でも同梱の素材の相対指定が読める。`Assets.root` を直接替える今の試験が変わらず通る。
+  6. 作品のフォルダの切り替え：持ち出し作品の `portable_work` を持つ `Bridge.core` を入れると `Assets.root` がそのフォルダ、null で `res://data/strategy`。制作画面の `_portable_root` が `run` の時に反映され、空（持ち出しでない作品）なら `res://data/strategy` になり、閉じると戻る。持ち出し作品でも、同梱の素材の相対指定と `res://data/strategy/…` の絶対指定が読め、同梱の外の `res://` は断る。`run` より前の `obj.w`・`obj.h` も今の作品の画像の大きさになる。`Assets.root` を直接替える今の試験が変わらず通る。
   7. 持ち出し（`source_root` が空の時と、ある時の両方）の先に `scripts/` の `.lua` があり、その作品を開くと `require` できる。
 
 ### 6b getaudio
 - 触るファイル：`cutscene_script_audio.gd`（新規）、`cutscene_script_control.gd`、`cutscene_sample.gd`（`sounding` と、そのための帯の値の計算の切り出し）、`tests/cutscene_script_s6_audio.gd`（試験の音は試験コードの中で作る。音のファイルを入れない）。
 - 合格の試験：
-  1. 作った正弦波の WAV で、pcm の値・`.l`／`.r`・rate が合う。
+  1. 作った正弦波の WAV で、pcm の値・`.l`／`.r` が合う。元が 44100 の WAV でも `rate` は 48000 で、周波数がずれない。
   2. spectrum の一番強い本が正しい周波数。fourier は 1024 個。
   3. audiobuffer：帯が無ければ 0、帯の音量・フェード・`audio_mix`（区分と、音楽を下げる分）・左右が反映される、場面の時刻が同じなら何度呼んでも同じ値、遊ぶ人の音量設定を変えても同じ値。`shot` か `frame_key` が無ければ全部 0。
   4. `file` がフォルダの外・`flac`・追加の形式なら `0, 0`。audiobuffer ではそういう帯を飛ばして残りを足す。変な引数で文が止まらない。9 回目は `0, 0`。1コマ全体の上限を超えた呼び出しは `0, 0`、次のコマはまた計算する。
   5. 今までの音の再生の試験が変わらず通る。
+  6. 分割した帯（`key_start < start`）の文で audiobuffer を読むと、分割前の帯が同じ場面の時刻で読んだ値と同じになる。
 
 ### 6c shader の読み手と安全の検査（画面なし）
 - 触るファイル：`cutscene_script_shader.gd`（新規）、`tests/cutscene_script_s6_shader_check.gd`。
@@ -351,8 +360,6 @@ AviUtl2 の computeshader は画素を好きな場所へ書けるが、Godot の
 ## 8. 作者に決めてほしいこと
 
 **決定（作者 2026-12-22）：10点ともおすすめの A（図 ui/aviutl-stage6-shader-audio-decisions.png）。**
-
-**一時停止（2026-12-22）：作者の指示で、仕様書の見直し（独立レビューの指摘6点は反映済み、再レビューは未実施）の段階で止めた。実装は未着手。再開時は、再レビュー → #228 で bridge.gd・strategy_map_editor.gd・cutscene_script_assets.gd の競合確認 → 6a から。未対応の穴：持ち出しは文の中にファイル名で書いた画像・音を写さない（別の判断が要る）。**
 
 それぞれ A がおすすめ。
 
