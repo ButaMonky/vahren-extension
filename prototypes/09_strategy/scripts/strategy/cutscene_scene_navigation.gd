@@ -183,6 +183,12 @@ func step_visit(board: Control, direction: int) -> bool:
 		return false
 	while can_step_visit(direction):
 		var target := visit_at + direction
+		# 途中が消えて今と同じシーンが隣に来たら、開き直して空振りしないよう飛ばす。
+		if visits[target] == current_path():
+			visits.remove_at(target)
+			if direction < 0:
+				visit_at -= 1
+			continue
 		if not _resolve_visit(document(board.shot), visits[target]).is_empty() or visits[target].is_empty():
 			if not _open_path(board, visits[target]):
 				return false
