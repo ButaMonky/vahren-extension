@@ -27,6 +27,7 @@ const ObjectSelection := preload("cutscene_object_selection.gd")
 const MediaMenu := preload("cutscene_media_menu.gd")
 const AppMenu := preload("cutscene_app_menu.gd")
 const FileMenu := preload("cutscene_file_menu.gd")
+const ExportMenu := preload("cutscene_export_menu.gd")
 const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
 const REFERENCED_SCENE := "オブジェクトが参照しているシーンに移動"
 const NEXT_VISIT := "次のシーンに進む(表示履歴)"
@@ -124,6 +125,8 @@ func setup(editor: Control) -> void:
 		actions[label] = AppMenu.apply.bind(board, label)
 	for label: String in FileMenu.labels():
 		actions[label] = FileMenu.apply.bind(board, label)
+	for label: String in ExportMenu.labels():
+		actions[label] = ExportMenu.apply.bind(board, label)
 	for label: String in HEIGHT_STEP:
 		actions[label] = _height.bind(HEIGHT_STEP[label])
 	for label: String in SWITCHES:
@@ -242,6 +245,8 @@ func _available(command: String) -> bool:
 		return true
 	if FileMenu.labels().has(command):
 		return FileMenu.available(board, command)
+	if ExportMenu.labels().has(command):
+		return ExportMenu.available(board, command)
 	if board.shot.is_empty() or not actions.has(command):
 		return false
 	if command == REFERENCED_SCENE:

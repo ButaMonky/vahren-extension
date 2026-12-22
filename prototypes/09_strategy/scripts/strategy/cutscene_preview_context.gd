@@ -63,6 +63,9 @@ static func open(hovered: Control, board: Variant) -> bool:
 				_switch(menu, label, guide.show_rotation, guide.toggle_rotation)
 			"音量レベルメーターの表示(プレビュー)":
 				_switch(menu, label, board._status.meter.visible, layout._toggle_view.bind(layout.LEVEL_METER))
+			"クリップボードにイメージをコピー", "クリップボードにイメージをコピー(背景透過)":
+				var export := preload("cutscene_export_menu.gd")
+				_action(menu, label, export.available(board, label), export.apply.bind(board, label))
 			_:
 				_disabled(menu, label)
 	_speeds(menu)
