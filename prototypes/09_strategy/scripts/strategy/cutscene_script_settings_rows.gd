@@ -11,6 +11,7 @@ const SliderRow := preload("cutscene_track_bar.gd")
 const Caption := preload("cutscene_number_caption.gd")
 const Toggle := preload("cutscene_text_style.gd").TextOption
 const Assets := preload("cutscene_script_assets.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 const Bundled := preload("bundled_path.gd")
 const UiFont := preload("cutscene_ui_font.gd")
 # 欄を持つ種類と、並びの区切りになる種類。
@@ -483,6 +484,7 @@ static func _open_path(button: Button, ctx: Dictionary, entry: Dictionary) -> vo
 		for extension: String in _file_extensions():
 			patterns.append("*." + extension)
 		chooser.filters = PackedStringArray([",".join(patterns) + " ; 画像・動画・書体", "*.* ; すべてのファイル"])
+	ScriptRoot.sync()
 	var start := ProjectSettings.globalize_path(Assets.root)
 	if DirAccess.dir_exists_absolute(start):
 		chooser.current_dir = start
@@ -518,6 +520,7 @@ static func _relative_path(path: String, folder: bool) -> String:
 
 
 static func _choose_path(path: String, chooser: FileDialog, button: Button, ctx: Dictionary, entry: Dictionary) -> void:
+	ScriptRoot.sync()
 	var relative := _relative_path(path, entry.type == "folder")
 	if relative.is_empty():
 		ctx.board._show_track_status("作品のデータのフォルダの中に置いてから選んでください（場所：%s）"

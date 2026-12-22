@@ -21,6 +21,8 @@ const Layers := preload("cutscene_layers.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptEffects := preload("cutscene_script_effects.gd")
 const Header := preload("cutscene_script_header.gd")
+const ScriptRequire := preload("cutscene_script_require.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -49,6 +51,9 @@ local pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn =
 local pixel_data_get, pixel_data_put = pixel_data_get, pixel_data_put
 -- GPU にしか無い下地の説明（読み取り専用の使い回し）。
 local GPU_BASE = {"gpu"}
+-- require・obj.module（#2673 段階6a）。読むのは Godot 側（cutscene_script_require.gd）。翻訳した部品は「場所＋中身」で覚える。
+local script_module, script_module_note = script_module, script_module_note
+local module_chunks, module_chunk_count = {}, 0
 
 -- ---- 実行ごとに入れ替わる状態（RGB の時間の割合や print の行に使う） ----
 local state = {time = 0, totaltime = 0}
@@ -1440,6 +1445,12 @@ function run_script_control(id, values)
         return true
     end
 
+    -- obj.module（.mod2 の部品）は作らない。nil を返し、物ごとに1回ログ。
+    function o.module(name)
+        script_module_note(tostring(option_values.object_key or ""), string.sub(tostring(name), 1, 128))
+        return nil
+    end
+
     for _, name in ipairs({"getaudio", "filter"}) do
         o[name] = noop
     end
@@ -1454,6 +1465,54 @@ function run_script_control(id, values)
 
     local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk},
         {__index = library, __metatable = false})
+    -- ---- require("名前")（#2673 段階6a）：作品のフォルダの scripts/名前.lua を、この文と同じ囲いで動かす ----
+    -- 1回の文の中で同じ名前は1回だけ動かす。部品は 32 個・合計 256 KiB・入れ子 8 段まで。命令数は本体と合計。
+    local modules, module_failed, loading = {}, {}, {}
+    local depth, module_count, module_bytes, asks = 0, 0, 0, 0
+    environment.require = function(name)
+        if type(name) ~= "string" or #name > 512 or string.find(name, "%c") then
+            error("require の名前が使えません", 0)
+        end
+        if modules[name] ~= nil then return modules[name] end
+        if module_failed[name] then error(module_failed[name], 0) end
+        if loading[name] then error("require が循環しています：" .. name, 0) end
+        if depth >= 8 then error("require の入れ子は 8 段までです", 0) end
+        if module_count >= 32 then error("require は1回の文で 32 個までです", 0) end
+        if asks >= 64 then error("require の呼び出しが多すぎます", 0) end
+        asks = asks + 1
+        local info = script_module(name)
+        local problem = info.problem
+        local module_chunk
+        if not problem then
+            if module_bytes + info.size > 262144 then error("require の合計は 256 KiB までです", 0) end
+            module_chunk = module_chunks[info.key]
+            if not module_chunk then
+                module_chunk, problem = load(info.source, "@" .. name, "t", environment)
+                if module_chunk then
+                    if module_chunk_count >= 64 then module_chunks, module_chunk_count = {}, 0 end
+                    module_chunks[info.key] = module_chunk
+                    module_chunk_count = module_chunk_count + 1
+                end
+            end
+        end
+        if problem then
+            module_failed[name] = problem
+            error(problem, 0)
+        end
+        module_count = module_count + 1
+        module_bytes = module_bytes + info.size
+        set_environment(module_chunk, 1, environment)
+        depth = depth + 1
+        loading[name] = true
+        local ok, value = raw_pcall(module_chunk, name)
+        loading[name] = nil
+        depth = depth - 1
+        if over_limit then error(LIMIT_MESSAGE, 0) end
+        if not ok then error(value, 0) end
+        if value == nil then value = true end
+        modules[name] = value
+        return value
+    end
     -- 頭書き（--track@ など）の既定値を、文の変数として入れる。
     for name, value in pairs(vars) do
         if type(name) == "string" and name ~= "obj" then environment[name] = value end
@@ -1465,7 +1524,7 @@ function run_script_control(id, values)
     local anchor_saved = anchor_info["saved"] or {}
     local anchor_flags = {inout = true, xyz = true, screen = true, small = true, snap = true, target = true}
     local anchor_lines = {line = true, loop = true, star = true, arm = true}
-    local anchor_reserved = {obj = true, rand = true, rand1 = true, mes = true, __chunk = true}
+    local anchor_reserved = {obj = true, rand = true, rand1 = true, mes = true, __chunk = true, require = true}
 
     local function finite(v)
         return type(v) == "number" and v == v and v ~= huge and v ~= -huge
@@ -2058,6 +2117,9 @@ static func _compile_problem(source: String) -> String:
 		_vm.push_variant("asset_measure", Callable(Assets, "measure"))
 		# obj.effect の道の分け方（段階4b）。
 		_vm.push_variant("effect_of", Callable(ScriptEffects, "lua_effect"))
+		# require・obj.module（段階6a）。
+		_vm.push_variant("script_module", Callable(ScriptRequire, "read"))
+		_vm.push_variant("script_module_note", Callable(ScriptRequire, "module_missing"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
 				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
@@ -2076,6 +2138,8 @@ static func _compile_problem(source: String) -> String:
 # 文を動かした結果（problem が空なら ox などの値を持つ）。Lua が使えないときは problem を返す。
 # 文の頭書き（保存した値 values["script_values"] か既定値）と、print の行（Godot のログへ出す）もここで扱う。
 static func run(source: String, values: Dictionary) -> Dictionary:
+	# 制作中は、読む前に今の作品のフォルダへ合わせる（段階6a）。
+	ScriptRoot.sync()
 	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
 		return {"problem": "スクリプトの上限は64 KiBです。"}
 	# 複数登録の文（@名前）は、選んだ区切り（script_values の "@"）の文だけを動かす。

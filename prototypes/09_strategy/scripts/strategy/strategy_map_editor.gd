@@ -11,6 +11,7 @@ const FactionEditor := preload("scenario_faction_editor.gd")
 const ProjectInspector := preload("scenario_project_inspector.gd")
 const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
 const Composition := preload("cutscene_composition.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 const CutsceneTrackBar := preload("cutscene_track_bar.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
@@ -280,6 +281,7 @@ class MapCanvas extends Control:
 
 
 func _ready() -> void:
+	ScriptRoot.set_editor(_script_work_root)
 	var title_timer := Timer.new()
 	title_timer.wait_time = 0.4
 	title_timer.autostart = true
@@ -1961,7 +1963,13 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	ScriptRoot.set_editor(Callable())
 	get_tree().auto_accept_quit = true
+
+
+# スクリプト制御が読むフォルダ：今の文書の持ち出し作品の場所（持ち出しでなければ空）。
+func _script_work_root() -> String:
+	return doc._portable_root
 
 
 func _notification(what: int) -> void:
