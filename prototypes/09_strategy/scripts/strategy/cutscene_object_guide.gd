@@ -391,6 +391,12 @@ func _face_front(point: Vector2) -> bool:
 			on_selected = on_selected or selected.has(id)
 	if not on_selected:
 		return false
+	face_front_selected()
+	return true
+
+
+# 選択中の物の X・Y・Z 軸回転を0にする。Alt＋ダブルクリックと「メディアを正面に向ける」が使う。
+func face_front_selected() -> bool:
 	var changes: Array[Dictionary] = []
 	for item in _group():
 		var values := {}
@@ -402,11 +408,43 @@ func _face_front(point: Vector2) -> bool:
 			changes.append({"id": item.id, "values": values, "absolute": true})
 	_drag.clear()
 	if changes.is_empty():
-		return true
+		return false
 	edit_started.emit()
 	values_changed.emit(changes)
 	edit_finished.emit()
 	return true
+
+
+# 「メディアを画面にフィット」：選択中の物の拡大率を、絵の縦横比を保ったまま画面の枠に収まる値にする。
+# 枠の辺の長さ（回転していても辺に沿って測る）と画面の枠を同じ画面座標で比べるので、Z の遠近も含めて収まる。
+# 位置と回転は変えない。拡大率を持たない物（骨組みの立ち絵など）は対象外。
+func fit_selected() -> bool:
+	var changes: Array[Dictionary] = []
+	for item in _group():
+		if not item.has("scale") or not _stage.has_area():
+			continue
+		var quad: PackedVector2Array = item.quad
+		var width := quad[0].distance_to(quad[1])
+		var height := quad[0].distance_to(quad[3])
+		if width <= 0.0 or height <= 0.0:
+			continue
+		var ratio := minf(_stage.size.x / width, _stage.size.y / height)
+		changes.append({"id": item.id, "values": {"scale": float(item.scale) * ratio}, "absolute": true})
+	_drag.clear()
+	if changes.is_empty():
+		return false
+	edit_started.emit()
+	values_changed.emit(changes)
+	edit_finished.emit()
+	return true
+
+
+# メニューから実行できるか。拡大率または回転を持つ選択中の物があるとき。
+func can_edit_selected(prop: String) -> bool:
+	for item in _group():
+		if item.has(prop):
+			return true
+	return false
 
 
 # 画面の移動量を、物の作品の座標の移動量へ直す（Z で縮んだ分も戻す）。

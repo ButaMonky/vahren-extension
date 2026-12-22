@@ -44,6 +44,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 # 立ち絵の動きの編集画面は開いたときに読み込む（約6千行あり、起動のたびに組み立てると遅くなる）。
 const MOTION_MAKER_PATH := "res://scripts/editor/motion_maker.gd"
 const ObjectGuide := preload("cutscene_object_guide.gd")
+const ScriptAnchorGuide := preload("cutscene_script_anchor_guide.gd")
 const ReloadPng := preload("cutscene_preview_png_reload.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
@@ -275,6 +276,7 @@ var _particle_collision := ParticleCollisionEditor.new()
 var _emission_guide: EmissionGuide
 var _camera_guide: CameraGuide
 var _object_guide: ObjectGuide
+var _anchor_guide: ScriptAnchorGuide
 var _preview_portrait_move := {}
 # 下見のドラッグを始めたときの操作枠とキー。AviUtl2 と同じく、つかんだ時点の値に動かした量を足す。
 var _preview_edit_items := {}
@@ -3078,6 +3080,7 @@ func _ready() -> void:
 	_object_guide.values_changed.connect(_set_preview_object_values)
 	_object_guide.edit_finished.connect(_finish_preview_object_edit)
 	_object_guide.section_pinned.connect(_sync_preview_section_pin)
+	_anchor_guide = ScriptAnchorGuide.attach(self, stage)
 	preload("cutscene_camera_drag.gd").attach(self, stage)  # #1563 O10：カメラ制御の右ドラッグ
 	_mask_overlay = BoundsOverlay.new()
 	_mask_overlay.focus_mode = Control.FOCUS_CLICK
@@ -3356,6 +3359,7 @@ func end_edit_session() -> void:
 	_child_positions = {}
 	_navigation.child_ranges = {}
 	_navigation.scene_clipboard = {}
+	_navigation.reset_visits()
 	pause()
 	_anchor_locks.clear()
 	_heading_flags.clear()
@@ -3522,6 +3526,8 @@ func _finish_current_gesture() -> void:
 		_camera_guide.finish_drag()
 	if _object_guide != null:
 		_object_guide.finish_gesture()
+	if _anchor_guide != null:
+		_anchor_guide.finish_gesture()
 	_finish_edit_group()
 
 
@@ -12171,6 +12177,8 @@ func _toggle_layer_preview_lock() -> void:
 
 
 func _sync_object_guide(track: Dictionary) -> void:
+	if _anchor_guide != null:
+		_anchor_guide.sync(track)
 	if _object_guide == null:
 		return
 	var active := _object_guide_mode.button_pressed and not _playing and not shot.is_empty() and not _camera_guide.visible
@@ -12178,6 +12186,13 @@ func _sync_object_guide(track: Dictionary) -> void:
 		_object_guide.finish_gesture()
 		_object_guide.hide()
 		return
+	_present_object_guide(track)
+	_object_guide.show()
+
+
+# 操作枠に今の選択と物の枠を渡す（表示はしない）。メニューの「正面に向ける」「画面にフィット」は、
+# 直接操作を切って操作枠が隠れている間もこれで選択を最新にしてから使う。
+func _present_object_guide(track: Dictionary) -> void:
 	var items := ObjectGeometry.items(_canvas, shot, _timeline.lock_preview_with_layer)
 	if not _anchor_locks.is_empty():
 		items = items.filter(func(item: Dictionary) -> bool: return not _anchor_locks.has(item.id))
@@ -12198,7 +12213,6 @@ func _sync_object_guide(track: Dictionary) -> void:
 			item.merge(ObjectGeometry.move_path(shot, item, MARKER_FPS))
 	_object_guide.preview_time = time
 	_object_guide.present(items, ids, primary, _canvas.output_rect())
-	_object_guide.show()
 
 
 # 下見の選択をタイムラインと右欄に反映する。

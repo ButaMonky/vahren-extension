@@ -17,8 +17,10 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const TextFace := preload("cutscene_text_face.gd")
 const Message := preload("cutscene_message.gd")
 
-# 読める場所の基準（作品のフォルダ）。今は canvas の SOURCE_BASE のフォルダと同じ。試験では一時フォルダに替えてよい。
-static var root := "res://data/strategy"
+# 同梱のデータのフォルダ。作品のフォルダに無い素材・部品はここも見る（#2673 段階6a）。
+const BUNDLED_ROOT := "res://data/strategy"
+# 読める場所の基準（作品のフォルダ）。開いている作品で cutscene_script_root.gd が切り替える。試験では一時フォルダに替えてよい。
+static var root := BUNDLED_ROOT
 # 読める書体ファイルの種類（拡張子）。
 const FONT_EXTENSIONS := ["ttf", "otf", "woff", "woff2"]
 # 文字の上限：1つの文字の絵に使う文字数と、文字の大きさ（画素）、字間・行間の幅。
@@ -86,8 +88,22 @@ static func resolve(path: String, extensions: Array = IMAGE_EXTENSIONS) -> Strin
 	var ignore_case := OS.get_name() == "Windows" or OS.get_name() == "macOS"
 	for base: String in _bases():
 		if Bundled.is_inside(full, base, ignore_case):
-			return Bundled.normalize(full, false)
+			var found := Bundled.normalize(full, false)
+			# 相対の書き方で作品のフォルダに無ければ、同梱の同じ場所を見る。
+			if not absolute and root != BUNDLED_ROOT and not _present(found):
+				var shared := BUNDLED_ROOT.path_join(text)
+				if Bundled.is_inside(shared, BUNDLED_ROOT, ignore_case) and _present(Bundled.normalize(shared, false)):
+					return Bundled.normalize(shared, false)
+			return found
+	# 絶対の書き方でも、同梱のフォルダの中（res://）は作品のフォルダが別でも読める。
+	if text.begins_with("res://") and Bundled.is_inside(text, BUNDLED_ROOT, ignore_case):
+		return Bundled.normalize(text, false)
 	return ""
+
+
+# 書き出したゲームの取り込み済みの画像は file_exists だけでは見つからないので、両方で確かめる。
+static func _present(path: String) -> bool:
+	return FileAccess.file_exists(path) or ResourceLoader.exists(path)
 
 
 # 基準の場所の書き方の一覧（res:// と、その絶対パス）。

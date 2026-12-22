@@ -14,6 +14,7 @@ const ScriptControl := preload("cutscene_script_control.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const SceneValues := preload("cutscene_scene_values.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 
 # シーンのフレームレートが分からないときの1秒のコマ数（AviUtl2 のコマで数える効果は、シーンのフレームレートで数える）。
 const FPS := 60.0
@@ -93,6 +94,7 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	# 下の絵を読める物は1コマ 4 個まで。数えるための鍵（その時刻|物の番号。Lua に渡す辞書なので鍵は String）を渡す（#2673 2h）。
 	context.options["frame_key"] = "%d|%s" % [roundi((float(track.get("start", 0.0)) + age) * 10000.0), str(track.get("id", ""))]
 	# obj.w・obj.h：物の元の画像の大きさ（測る道具 cutscene_script_assets.gd。測れない種類は 0 のまま）。
+	ScriptRoot.sync()
 	var measured := ScriptAssets.object_size(kind, track, pose)
 	if measured != Vector2.ZERO:
 		context.size = measured

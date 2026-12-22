@@ -3,11 +3,13 @@
 # AviUtl2 の obj のうち、物の値と時刻（x・y・z・time・frame など）と、読む・計算する関数
 # （obj.rand・rand1・getvalue・getinfo・getoption・getpoint・interpolation、RGB・HSV・OR・AND・XOR・SHIFT・rotation、
 #  print・global、LuaJIT 向けの bit・math.pow・table.getn）と obj.effect・obj.draw を用意する（#2673 段階1）。
-# 文の頭の --track@ などの頭書きは、既定値だけを Lua の変数に入れる（つまみにするのは段階5）。
+# 文の頭の --track@ などの頭書きは cutscene_script_header.gd が読み、保存した値（項目の script_values）か既定値を
+# Lua の変数に入れる（値を変える欄は段階5の後の小段）。
 # obj.effect（フィルタ効果を掛ける）と obj.draw（物の写しを描く）は、物のフィルタ効果の並びに段を足す。
 # どの種類の物も同じ物の出力（cutscene_canvas.gd）でその並びを通すので、画像・テキスト・背景などすべてに効く（#2443）。
 # 設定（obj.setoption・getoption）と、描く命令（draw・drawpoly・load・copybuffer・clearbuffer）の記録（描画リスト）までは
 # 作ってあるが、実際に描くのはまだ obj.draw の写しだけ（#2673 段階2a）。画素の読み書きなどはまだ何もしない。
+# obj.setanchor（段階5e）は、点の座標を変数に入れ、下見に出す点の記録を pose["script_anchors"] に足す（描くのは段階5f）。
 # 文の誤りや命令の数の上限で止まったときは、何も変えない。
 extends RefCounted
 
@@ -18,6 +20,9 @@ const Assets := preload("cutscene_script_assets.gd")
 const Layers := preload("cutscene_layers.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptEffects := preload("cutscene_script_effects.gd")
+const Header := preload("cutscene_script_header.gd")
+const ScriptRequire := preload("cutscene_script_require.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -46,6 +51,9 @@ local pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn =
 local pixel_data_get, pixel_data_put = pixel_data_get, pixel_data_put
 -- GPU にしか無い下地の説明（読み取り専用の使い回し）。
 local GPU_BASE = {"gpu"}
+-- require・obj.module（#2673 段階6a）。読むのは Godot 側（cutscene_script_require.gd）。翻訳した部品は「場所＋中身」で覚える。
+local script_module, script_module_note = script_module, script_module_note
+local module_chunks, module_chunk_count = {}, 0
 
 -- ---- 実行ごとに入れ替わる状態（RGB の時間の割合や print の行に使う） ----
 local state = {time = 0, totaltime = 0}
@@ -401,6 +409,8 @@ function run_script_control(id, values)
     local vars, track_vars, filters = o.vars or {}, o.track_vars or {}, o.filters or {}
     local clock_now, frame_max, layer_max = number_of(o.clock), o.frame_max, o.layer_max
     local option_values = o.option_values or {}
+    local anchor_info = o.anchor_info or {}
+    o.anchor_info = nil
     o.vars, o.track_vars, o.filters, o.clock, o.frame_max, o.layer_max = nil, nil, nil, nil, nil, nil
     o.option_values = nil
     state.time, state.totaltime = number_of(o.time), number_of(o.totaltime)
@@ -1435,7 +1445,13 @@ function run_script_control(id, values)
         return true
     end
 
-    for _, name in ipairs({"setanchor", "getaudio", "filter"}) do
+    -- obj.module（.mod2 の部品）は作らない。nil を返し、物ごとに1回ログ。
+    function o.module(name)
+        script_module_note(tostring(option_values.object_key or ""), string.sub(tostring(name), 1, 128))
+        return nil
+    end
+
+    for _, name in ipairs({"getaudio", "filter"}) do
         o[name] = noop
     end
 
@@ -1449,10 +1465,215 @@ function run_script_control(id, values)
 
     local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk},
         {__index = library, __metatable = false})
+    -- ---- require("名前")（#2673 段階6a）：作品のフォルダの scripts/名前.lua を、この文と同じ囲いで動かす ----
+    -- 1回の文の中で同じ名前は1回だけ動かす。部品は 32 個・合計 256 KiB・入れ子 8 段まで。命令数は本体と合計。
+    local modules, module_failed, loading = {}, {}, {}
+    local depth, module_count, module_bytes, asks = 0, 0, 0, 0
+    environment.require = function(name)
+        if type(name) ~= "string" or #name > 512 or string.find(name, "%c") then
+            error("require の名前が使えません", 0)
+        end
+        if modules[name] ~= nil then return modules[name] end
+        if module_failed[name] then error(module_failed[name], 0) end
+        if loading[name] then error("require が循環しています：" .. name, 0) end
+        if depth >= 8 then error("require の入れ子は 8 段までです", 0) end
+        if module_count >= 32 then error("require は1回の文で 32 個までです", 0) end
+        if asks >= 64 then error("require の呼び出しが多すぎます", 0) end
+        asks = asks + 1
+        local info = script_module(name)
+        local problem = info.problem
+        local module_chunk
+        if not problem then
+            if module_bytes + info.size > 262144 then error("require の合計は 256 KiB までです", 0) end
+            module_chunk = module_chunks[info.key]
+            if not module_chunk then
+                module_chunk, problem = load(info.source, "@" .. name, "t", environment)
+                if module_chunk then
+                    if module_chunk_count >= 64 then module_chunks, module_chunk_count = {}, 0 end
+                    module_chunks[info.key] = module_chunk
+                    module_chunk_count = module_chunk_count + 1
+                end
+            end
+        end
+        if problem then
+            module_failed[name] = problem
+            error(problem, 0)
+        end
+        module_count = module_count + 1
+        module_bytes = module_bytes + info.size
+        set_environment(module_chunk, 1, environment)
+        depth = depth + 1
+        loading[name] = true
+        local ok, value = raw_pcall(module_chunk, name)
+        loading[name] = nil
+        depth = depth - 1
+        if over_limit then error(LIMIT_MESSAGE, 0) end
+        if not ok then error(value, 0) end
+        if value == nil then value = true end
+        modules[name] = value
+        return value
+    end
     -- 頭書き（--track@ など）の既定値を、文の変数として入れる。
     for name, value in pairs(vars) do
         if type(name) == "string" and name ~= "obj" then environment[name] = value end
     end
+    -- ---- obj.setanchor（#2673 段階5e）：点の座標を変数に入れ、下見に出す点を記録する ----
+    -- 1回の呼び出しで 64 点、1回の文で 16 回・合計 256 点まで。
+    local anchors, anchor_at = {}, {}
+    local anchor_calls, anchor_points, anchor_over = 0, 0, false
+    local anchor_saved = anchor_info["saved"] or {}
+    local anchor_flags = {inout = true, xyz = true, screen = true, small = true, snap = true, target = true}
+    local anchor_lines = {line = true, loop = true, star = true, arm = true}
+    local anchor_reserved = {obj = true, rand = true, rand1 = true, mes = true, __chunk = true, require = true}
+
+    local function finite(v)
+        return type(v) == "number" and v == v and v ~= huge and v ~= -huge
+    end
+
+    -- 表 t の先頭から need 個の数の写し。exact なら個数がちょうどのときだけ。
+    local function anchor_numbers(t, need, exact)
+        if type(t) ~= "table" or (exact and #t ~= need) then return nil end
+        local out = {}
+        for i = 1, need do
+            local v = t[i]
+            if not finite(v) then return nil end
+            out[i] = v
+        end
+        return out
+    end
+
+    -- 名前と数の後ろの引数。知らない文字は読み飛ばす。
+    local function anchor_options(args)
+        local opt = {line = "", offset = {0, 0, 0}}
+        local i = 1
+        while i <= args.n do
+            local a = args[i]
+            if type(a) == "table" then
+                opt.coords = a
+            elseif anchor_lines[a] then
+                opt.line = a
+            elseif anchor_flags[a] then
+                opt[a] = true
+            elseif a == "mesh" and finite(args[i + 1]) and finite(args[i + 2]) then
+                opt.mesh = {floor(clamp(args[i + 1], 1, 64)), floor(clamp(args[i + 2], 1, 64))}
+                i = i + 2
+            elseif (a == "color" or a == "rgba") and finite(args[i + 1]) then
+                opt.color = floor(clamp(args[i + 1], 0, 0xffffffff)) & 0xffffffff
+                opt.rgba = a == "rgba"
+                i = i + 1
+            elseif a == "offset" or a == "offset.xyz" then
+                local count = a == "offset" and 2 or 3
+                for k = 1, count do
+                    if finite(args[i + k]) then opt.offset[k] = args[i + k] end
+                end
+                i = i + count
+            end
+            i = i + 1
+        end
+        return opt
+    end
+
+    -- 座標がまだ無いときの位置：1個なら中心、2個以上なら中心を囲む円の上（上から時計回り）。
+    local function anchor_auto(n, stride)
+        local out = {}
+        local radius = math.max(math.min(number_of(o.w), number_of(o.h)) / 2, 50)
+        for i = 0, n - 1 do
+            local x, y = 0, 0
+            if n > 1 then
+                local angle = math.pi * (2 * i / n - 0.5)
+                x = floor(math.cos(angle) * radius * 100 + 0.5) / 100
+                y = floor(math.sin(angle) * radius * 100 + 0.5) / 100
+            end
+            out[#out + 1] = x
+            out[#out + 1] = y
+            if stride == 3 then out[#out + 1] = 0 end
+        end
+        return out
+    end
+
+    -- つまみ（--track@ か旧形式）の点1つ。list は {名前, 値} の並びから選んだもの。
+    local function anchor_sliders(list)
+        local keys, points = {}, {}
+        for i = 1, #list do
+            keys[i] = list[i][1]
+            points[i] = number_of(list[i][2])
+        end
+        return keys, points
+    end
+
+    function o.setanchor(name, count, ...)
+        if not finite(count) then return nil end
+        local by_table = type(name) == "table"
+        if not by_table and type(name) ~= "string" then return nil end
+        -- 名前は 256 字まで（"a,b" の形も含む。長い文字の空白取りで重くならないように）
+        if not by_table and #name > 256 then return 0 end
+        local opt = anchor_options(table.pack(...))
+        local stride = opt.xyz and 3 or 2
+        local record_name, keys, source, points, n = "", {}, "fixed", nil, 1
+        local variable = false
+        if name == "track" then
+            local list = anchor_info["legacy"] or {}
+            if #list == 0 then list = anchor_info["tracks"] or {} end
+            if #list < stride then return 0 end
+            record_name, source = "track", "sliders"
+            keys, points = anchor_sliders({list[1], list[2], stride == 3 and list[3] or nil})
+        elseif not by_table and string.find(name, ",", 1, true) then
+            local known = {}
+            for _, pair in ipairs(anchor_info["tracks"] or {}) do known[pair[1]] = pair end
+            local list = {}
+            for part in string.gmatch(name, "[^,]+") do
+                local pair = known[string.match(part, "^%s*(.-)%s*$")]
+                if pair == nil or #list >= 3 then return 0 end
+                list[#list + 1] = pair
+            end
+            if #list < 2 then return 0 end
+            record_name, source, stride = name, "sliders", #list
+            keys, points = anchor_sliders(list)
+        else
+            if not by_table then
+                if not string.match(name, "^[%a_][%w_]*$") or #name > 256 or anchor_reserved[name]
+                    or library[name] ~= nil then return 0 end
+                variable = true
+                record_name, keys, source = name, {name}, "table"
+            end
+            n = floor(clamp(count, 0, 100000))
+            if by_table then n = math.min(n, #name // stride) end
+            if n < 1 then return 0 end
+        end
+        if anchor_calls >= 16 or anchor_points >= 256 then
+            anchor_over = true
+            return 0
+        end
+        local allowed = math.min(64, 256 - anchor_points)
+        if n > allowed then
+            n = allowed
+            anchor_over = true
+        end
+        if by_table then
+            points = anchor_numbers(name, n * stride, false)
+            if points == nil then return 0 end
+        elseif variable then
+            local need = n * stride
+            points = anchor_numbers(anchor_saved[name], need, true)
+                or anchor_numbers(rawget(environment, name), need, true)
+                or anchor_numbers(opt.coords, need, true)
+                or anchor_auto(n, stride)
+            rawset(environment, name, table.move(points, 1, need, 1, {}))
+        end
+        anchor_calls = anchor_calls + 1
+        anchor_points = anchor_points + n
+        local record = {name = record_name, keys = keys, source = source, stride = stride, points = points,
+            line = opt.line, mesh = opt.mesh, inout = opt.inout or false, color = opt.color, rgba = opt.rgba,
+            screen = opt.screen or false, small = opt.small or false, offset = opt.offset, snap = opt.snap or false,
+            target = opt.target or false}
+        local at = record_name ~= "" and anchor_at[record_name] or #anchors + 1
+        anchors[at] = record
+        if record_name ~= "" then anchor_at[record_name] = at end
+        return n
+    end
+    -- テキストの <?…?> の中では何もしない。
+    if option_values.no_pixels then o.setanchor = noop end
+
     set_environment(chunk, 1, environment)
     over_limit = false
     -- 命令数の上限。30万命令ごとに合図を受け、ふだんは1回目（30万）で止める。draw を 4096 回（記録の上限）呼ぶ文が
@@ -1471,7 +1692,8 @@ function run_script_control(id, values)
     -- frm（3d）：書いた所があれば差分を出す（描く順は段階2h の「frm への書き込み→draw」のまま、物の出力の上に重ねる）。
     if pany and popen[1] and popen[1] > 0 and pixel_pending(1) == 1 then px_emit(1, true) end
     local result = {problem = "", mes_text = mes_text, chunk_at = chunk_at, effects = effects, list = list, logs = logs, obj_changed = obj_changed,
-        effect_all = effect_all, reads_frame = reads_frame, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm}
+        effect_all = effect_all, reads_frame = reads_frame, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm,
+        anchors = anchors, anchor_over = anchor_over}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz", "sx", "sy"}) do
         local value = tonumber(o[name])
         if value == nil or value ~= value or value == huge or value == -huge then
@@ -1487,24 +1709,31 @@ end
 
 static var _vm = null
 static var _compiled := {}
-# 頭書きを読んだ結果（文ごと）と、頭書きの行の形。
-static var _headers := {}
-static var _header_pattern: RegEx = null
-static var _old_pattern: RegEx = null
 
 
 # 物の値 pose に、スクリプト制御 item の文を掛ける。age・length は秒、seed は物ごとの乱数の種。
 # context は物の帯の情報（省いてよい）：start＝帯の開始秒、layer＝帯の段（1 から）、filters＝帯に付いている効果の並び。
 # 文が obj.effect・obj.draw で足したフィルタ効果の段を返す（物のフィルタ効果の並びのこの位置に入る）。
+# obj.setanchor の点は pose["script_anchors"] に足す（band＝単独の効果帯の id、order＝context["script_order"]）。
 # obj.draw などの段は最後に付く（段の filter_name は Render.TITLE）。
 static func apply(item: Dictionary, pose: Dictionary, age: float, length: float, seed: int, context: Dictionary = {}) -> Array:
 	var options: Variant = item.get("filter_options", {})
 	var source := str(options.get("スクリプト", "")) if options is Dictionary else ""
 	if source.strip_edges().is_empty():
 		return []
-	var result := run(source, values_of(pose, age, length, seed, context))
+	var values := values_of(pose, age, length, seed, context)
+	if item.has("script_values"):
+		values["script_values"] = item["script_values"]
+	var result := run(source, values)
 	if not result.get("problem", "").is_empty():
 		return []
+	var anchors: Array = result.get("anchors", [])
+	if not anchors.is_empty():
+		for anchor: Dictionary in anchors:
+			anchor["band"] = str(item.get("band", ""))
+			anchor["order"] = int(context.get("script_order", 0))
+		# 前のスクリプト制御の分に足す（並びは新しく作る）。
+		pose["script_anchors"] = pose.get("script_anchors", []) + anchors
 	var extra := []
 	for call: Variant in _list(result.get("effects", [])):
 		var filter := effect_item(_list(call))
@@ -1888,6 +2117,9 @@ static func _compile_problem(source: String) -> String:
 		_vm.push_variant("asset_measure", Callable(Assets, "measure"))
 		# obj.effect の道の分け方（段階4b）。
 		_vm.push_variant("effect_of", Callable(ScriptEffects, "lua_effect"))
+		# require・obj.module（段階6a）。
+		_vm.push_variant("script_module", Callable(ScriptRequire, "read"))
+		_vm.push_variant("script_module_note", Callable(ScriptRequire, "module_missing"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
 				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
@@ -1904,20 +2136,34 @@ static func _compile_problem(source: String) -> String:
 
 
 # 文を動かした結果（problem が空なら ox などの値を持つ）。Lua が使えないときは problem を返す。
-# 文の頭書きの既定値と、print の行（Godot のログへ出す）もここで扱う。
+# 文の頭書き（保存した値 values["script_values"] か既定値）と、print の行（Godot のログへ出す）もここで扱う。
 static func run(source: String, values: Dictionary) -> Dictionary:
+	# 制作中は、読む前に今の作品のフォルダへ合わせる（段階6a）。
+	ScriptRoot.sync()
 	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
 		return {"problem": "スクリプトの上限は64 KiBです。"}
-	var failed := _compile_problem(source)
+	# 複数登録の文（@名前）は、選んだ区切り（script_values の "@"）の文だけを動かす。
+	var saved: Variant = values.get("script_values")
+	var selected := ""
+	if saved is Dictionary and saved.get("@") is String:
+		selected = saved.get("@")
+	var parsed := Header.parse(source, selected)
+	var body := str(parsed.body)
+	var failed := _compile_problem(body)
 	if not failed.is_empty():
 		return {"problem": failed}
-	var id := hash(source)
+	var id := hash(body)
 	var given := values.duplicate()
-	var header := parse_header(source)
+	# 保存した値の入れ物そのものは Lua へ渡さず、区切りの置き場の値を型と範囲を確かめて使う。
+	given.erase("script_values")
+	var stored := Header.stored_of(saved, str(parsed.block))
+	var header := Header.resolve(parsed, stored)
 	# 辞書の鍵は文字（String）にする。ドット書きの代入は StringName になり、Lua へ渡せない。
 	given["vars"] = header.vars
 	given["track_vars"] = header.track_vars
 	given.merge(header.old, true)
+	if body.contains("setanchor"):
+		given["anchor_info"] = _anchor_info(parsed, header, stored)
 	if not given.has("clock"):
 		given["clock"] = float(Time.get_ticks_msec()) / 1000.0
 	# 画素の係：文の間だけ記憶を持つ（Lua が誤りになっても finish は必ず呼ぶ）。物の鍵は values の option_values["object_key"]。
@@ -1937,6 +2183,9 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 			_print_line(str(line.get("level", "@info")), str(line.get("text", "")))
 	if str(result.get("problem", "")).is_empty():
 		_finish_list(result)
+		result["anchors"] = _anchor_records(result.get("anchors", []), str(parsed.block))
+		if bool(result.get("anchor_over", false)):
+			_log_anchor_over(object_key if not object_key.is_empty() else str(id))
 		# 読み戻しの命令に物の鍵を付ける（描き手が店の記憶の鍵を作る）。鍵は文字（String）で書く。
 		for op: Variant in _list(result.get("list", [])):
 			if op is Dictionary and str(op.get("op")) == "readback":
@@ -1944,6 +2193,85 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		if not pixels.is_empty():
 			_attach_pixels(result, pixels)
 	return result
+
+
+# obj.setanchor に渡す値（#2673 段階5e）。legacy＝旧形式のつまみ track0〜2、tracks＝--track@（どちらも [名前, 今の値] の並び）、
+# saved＝保存した値のうち「数の並びの表」の文字（名前 → 数の並び）。Lua に渡すので鍵は String。
+static func _anchor_info(parsed: Dictionary, header: Dictionary, stored: Dictionary) -> Dictionary:
+	var legacy := []
+	for i in 3:
+		var name := "track%d" % i
+		if not header.old.has(name):
+			break
+		legacy.append([name, header.old[name]])
+	var tracks := []
+	for item: Dictionary in parsed.items:
+		if str(item.type) == "track" and not item.has("legacy") and header.track_vars.has(item.name):
+			tracks.append([item.name, header.track_vars[item.name]])
+	var saved := {}
+	for name: String in stored:
+		var numbers := _anchor_numbers(stored[name])
+		if not numbers.is_empty():
+			saved[name] = numbers
+	return {"legacy": legacy, "tracks": tracks, "saved": saved}
+
+
+# "{1,2,…}" の形の文字を数の並びにする（64 点 × 3 まで）。ほかの形は空。
+static func _anchor_numbers(value: Variant) -> Array:
+	if not value is String or value.length() > 8192 or not value.strip_edges().begins_with("{"):
+		return []
+	var read := Header.read_literal(value)
+	if not read.ok or not read.value is Dictionary or read.value.size() > 192:
+		return []
+	var numbers := []
+	for i in range(1, read.value.size() + 1):
+		var number: Variant = read.value.get(i)
+		if not (number is int or number is float) or not is_finite(float(number)):
+			return []
+		numbers.append(number)
+	return numbers
+
+
+# Lua の点の記録を型のそろった辞書にする。color は Color か null（指定なし）。block は選んでいる区切りの名前。
+static func _anchor_records(raw: Variant, block: String) -> Array:
+	var records := []
+	for entry: Variant in _list(raw):
+		if not entry is Dictionary:
+			continue
+		var color: Variant = null
+		if entry.has("color"):
+			var packed := int(_num(entry.get("color"), 0.0))
+			color = Color8((packed >> 16) & 255, (packed >> 8) & 255, packed & 255,
+				(packed >> 24) & 255 if bool(entry.get("rgba", false)) else 255)
+		var points := []
+		for value: Variant in _list(entry.get("points", [])):
+			points.append(_num(value, 0.0))
+		var keys := []
+		for value: Variant in _list(entry.get("keys", [])):
+			keys.append(str(value))
+		var mesh := []
+		for value: Variant in _list(entry.get("mesh", [])):
+			mesh.append(int(_num(value, 1.0)))
+		var offset := []
+		for value: Variant in _list(entry.get("offset", [])):
+			offset.append(_num(value, 0.0))
+		records.append({"block": block, "name": str(entry.get("name", "")), "keys": keys,
+			"source": str(entry.get("source", "fixed")), "stride": int(_num(entry.get("stride"), 2.0)), "points": points,
+			"line": str(entry.get("line", "")), "mesh": mesh, "inout": bool(entry.get("inout", false)), "color": color,
+			"screen": bool(entry.get("screen", false)), "small": bool(entry.get("small", false)), "offset": offset,
+			"snap": bool(entry.get("snap", false)), "target": bool(entry.get("target", false))})
+	return records
+
+
+# 点が上限を超えた知らせは、物ごとに1回だけ出す。
+static var _anchor_logged := {}
+
+
+static func _log_anchor_over(key: String) -> void:
+	if _anchor_logged.has(key) or _anchor_logged.size() > 256:
+		return
+	_anchor_logged[key] = true
+	push_warning("[スクリプト制御] obj.setanchor は1回で 64 点、1つの文で 16 回・256 点までです。")
 
 
 # 画素の差分を結果に載せる（#2673 段階3a）。pixels ops に hash を足し、result["pixels"] に {hash → {image, mask, w, h}} を入れる。
@@ -2072,224 +2400,14 @@ static func clear_global() -> void:
 		_vm.call_function("clear_global_script_control", [])
 
 
-# ---- 頭書き（--track@ など）。文の最初の、-- で始まる行の並びを読んで、既定値だけを取り出す ----
-# 結果：vars＝変数名→既定値、track_vars＝--track@ の変数名→数、old＝旧形式の track0〜3・check0 の値。
-# 同じ文は何度も読まないよう、覚えておく。
+# ---- 頭書き（--track@ など）。読むのは cutscene_script_header.gd ----
+# 既定値だけの結果：vars＝変数名→既定値、track_vars＝--track@ の変数名→数、old＝旧形式の track0〜3・check0〜3 の値。
 static func parse_header(source: String) -> Dictionary:
-	if _headers.has(source):
-		return _headers[source]
-	if _headers.size() > 256:
-		_headers.clear()
-	var result := {"vars": {}, "track_vars": {}, "old": {}}
-	if _header_pattern == null:
-		_header_pattern = RegEx.new()
-		_header_pattern.compile("^--(track|check|color|file|select|value)@([A-Za-z_][A-Za-z0-9_]*):(.*)$")
-		_old_pattern = RegEx.new()
-		_old_pattern.compile("^--(track|check)([0-3]):(.*)$")
-	for raw: String in source.split("\n"):
-		var line := raw.strip_edges()
-		if line.is_empty():
-			continue
-		if not line.begins_with("--"):
-			break
-		var found := _header_pattern.search(line)
-		if found != null:
-			_header_new(result, found.get_string(1), found.get_string(2), found.get_string(3))
-			continue
-		found = _old_pattern.search(line)
-		if found != null:
-			_header_old(result, found.get_string(1), int(found.get_string(2)), found.get_string(3))
-			continue
-		if line.begins_with("--dialog:"):
-			_header_dialog(result, line.substr(9))
-	_headers[source] = result
-	return result
+	return Header.resolve(Header.parse(source), {})
 
 
-# 新形式（--名前@変数名:…）1行。
-static func _header_new(result: Dictionary, kind: String, name: String, rest: String) -> void:
-	var parts := rest.split(",")
-	match kind:
-		"track":
-			var number := _number_of(parts[3]) if parts.size() > 3 else 0.0
-			result.vars[name] = number
-			result.track_vars[name] = number
-		"check":
-			result.vars[name] = _check_value(parts[1] if parts.size() > 1 else "0")
-		"color":
-			result.vars[name] = _color_value(parts[1] if parts.size() > 1 else "0")
-		"file":
-			result.vars[name] = ""
-		"select":
-			var head := parts[0]
-			var equal := head.find("=")
-			var text := head.substr(equal + 1).strip_edges() if equal >= 0 else "0"
-			var read := read_literal(text)
-			result.vars[name] = read.value if read.ok else text
-		"value":
-			var comma := rest.find(",")
-			if comma >= 0:
-				var read := read_literal(rest.substr(comma + 1))
-				if read.ok:
-					result.vars[name] = read.value
-
-
-# 旧形式（--track0:…、--check0:…）1行。obj.track0〜3・obj.check0 の既定値になる。
-static func _header_old(result: Dictionary, kind: String, index: int, rest: String) -> void:
-	var parts := rest.split(",")
-	if kind == "track":
-		result.old["track%d" % index] = _number_of(parts[3]) if parts.size() > 3 else 0.0
-	elif index == 0:
-		var value: Variant = _check_value(parts[1] if parts.size() > 1 else "0")
-		result.old["check0"] = value if value is bool else float(value) != 0.0
-
-
-# 旧形式の --dialog:名前/chk,変数名=既定;… から、変数の既定値だけを取り出す。
-static func _header_dialog(result: Dictionary, rest: String) -> void:
-	for entry: String in rest.split(";"):
-		var comma := entry.find(",")
-		var equal := entry.find("=", comma + 1)
-		if comma < 0 or equal < 0:
-			continue
-		var name := entry.substr(comma + 1, equal - comma - 1).strip_edges()
-		var read := read_literal(entry.substr(equal + 1))
-		if name.is_valid_identifier() and read.ok:
-			result.vars[name] = read.value
-
-
-static func _number_of(text: String) -> float:
-	var read := read_literal(text)
-	return float(read.value) if read.ok and (read.value is float or read.value is int) else 0.0
-
-
-# --check の既定：true/false は真偽、数はそのまま数。
-static func _check_value(text: String) -> Variant:
-	var read := read_literal(text)
-	if read.ok and (read.value is bool or read.value is int or read.value is float):
-		return read.value
-	return 0
-
-
-# --color の既定（0xRRGGBB か 10進数）を整数にする。
-static func _color_value(text: String) -> int:
-	var read := read_literal(text)
-	return int(read.value) if read.ok and (read.value is float or read.value is int) else 0
-
-
-# Lua の値の書き方（数・文字列・true/false・入れ子の { } の表）だけを読む小さな読み手。load で実行はしない。
-# 結果：{ok, value}。表は Dictionary（並んだ値は 1 から始まる整数の鍵、名前つきは文字の鍵）。
 static func read_literal(text: String) -> Dictionary:
-	var cursor := [0]
-	var value: Variant = _read_value(text, cursor, 0)
-	if value is _Failure:
-		return {"ok": false, "value": null}
-	_skip_space(text, cursor)
-	if cursor[0] != text.length():
-		return {"ok": false, "value": null}
-	return {"ok": true, "value": value}
-
-
-# 読めなかったことを表す印。
-class _Failure:
-	pass
-
-
-static func _skip_space(text: String, cursor: Array) -> void:
-	while cursor[0] < text.length() and text[cursor[0]] in [" ", "\t", "\r", "\n"]:
-		cursor[0] += 1
-
-
-static func _read_value(text: String, cursor: Array, depth: int) -> Variant:
-	if depth > 8:
-		return _Failure.new()
-	_skip_space(text, cursor)
-	if cursor[0] >= text.length():
-		return _Failure.new()
-	var c: String = text[cursor[0]]
-	if c == "{":
-		cursor[0] += 1
-		return _read_table(text, cursor, depth)
-	if c == "\"" or c == "'":
-		return _read_string(text, cursor)
-	var start: int = cursor[0]
-	while cursor[0] < text.length() and not text[cursor[0]] in [",", ";", "}", " ", "\t", "\r", "\n", "="]:
-		cursor[0] += 1
-	var word := text.substr(start, cursor[0] - start)
-	if word == "true":
-		return true
-	if word == "false":
-		return false
-	var body := word.trim_prefix("-").trim_prefix("+")
-	if body.begins_with("0x") or body.begins_with("0X"):
-		if not body.substr(2).is_valid_hex_number():
-			return _Failure.new()
-		var big := body.hex_to_int()
-		return -big if word.begins_with("-") else big
-	if word.is_valid_int():
-		return word.to_int()
-	if word.is_valid_float():
-		return word.to_float()
-	return _Failure.new()
-
-
-static func _read_string(text: String, cursor: Array) -> Variant:
-	var quote: String = text[cursor[0]]
-	cursor[0] += 1
-	var out := ""
-	while cursor[0] < text.length():
-		var c: String = text[cursor[0]]
-		cursor[0] += 1
-		if c == quote:
-			return out
-		if c == "\\" and cursor[0] < text.length():
-			var next: String = text[cursor[0]]
-			cursor[0] += 1
-			out += {"n": "\n", "t": "\t", "r": "\r"}.get(next, next)
-		else:
-			out += c
-	return _Failure.new()
-
-
-# 名前に使える文字（英数字と _）か。
-static func _is_word_char(c: String) -> bool:
-	return c == "_" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")
-
-
-static func _read_table(text: String, cursor: Array, depth: int) -> Variant:
-	var table := {}
-	var position := 1
-	while true:
-		_skip_space(text, cursor)
-		if cursor[0] >= text.length():
-			return _Failure.new()
-		if text[cursor[0]] == "}":
-			cursor[0] += 1
-			return table
-		# 名前つき（名前 = 値）かどうかを先読みする。
-		var named := ""
-		var key_start: int = cursor[0]
-		while cursor[0] < text.length() and _is_word_char(text[cursor[0]]):
-			cursor[0] += 1
-		var word := text.substr(key_start, cursor[0] - key_start)
-		_skip_space(text, cursor)
-		if word.is_valid_identifier() and cursor[0] < text.length() and text[cursor[0]] == "=" \
-				and (cursor[0] + 1 >= text.length() or text[cursor[0] + 1] != "="):
-			cursor[0] += 1
-			named = word
-		else:
-			cursor[0] = key_start
-		var value: Variant = _read_value(text, cursor, depth + 1)
-		if value is _Failure:
-			return value
-		if named.is_empty():
-			table[position] = value
-			position += 1
-		else:
-			table[named] = value
-		_skip_space(text, cursor)
-		if cursor[0] < text.length() and text[cursor[0]] in [",", ";"]:
-			cursor[0] += 1
-	return _Failure.new()
+	return Header.read_literal(text)
 
 
 static func _problem(result: Variant) -> String:

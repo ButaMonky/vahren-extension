@@ -5,6 +5,7 @@ extends RefCounted
 const Caption := preload("cutscene_number_caption.gd")
 const Toggle := preload("cutscene_text_style.gd").TextOption
 const ColorRow := preload("cutscene_color_row.gd")
+const ScriptSettings := preload("cutscene_script_settings_rows.gd")
 const COLORS := ["色", "光色", "開始色", "終了色", "暗部色", "明部色", "変換前の色", "変換後の色", "縁色", "枠色", "影色", "基準色"]
 const CHOICES := {
 	"色調補正/色空間": ["YUV", "OKLAB"],
@@ -171,6 +172,12 @@ static func _input(board: Control, track: Dictionary, key: String, label: Button
 	return picker
 
 
+# 文を書き換えたら、頭書きの読み結果に合わせて下の欄を作り直す（文の入力欄はそのまま）。
+static func _change_script(body: TextEdit, settings: VBoxContainer, board: Control, track: Dictionary, key: String, group: String) -> void:
+	_change(body.text, board, track, key)
+	ScriptSettings.update(settings, board, track, group)
+
+
 # 見出しの開閉とスクロールに追従するよう、行ごとに登録する。
 static func add_option(board: Control, rows: Control, track: Dictionary, key: String, group := "object") -> void:
 	var value: Variant = track.filter_options[key]
@@ -185,9 +192,16 @@ static func add_option(board: Control, rows: Control, track: Dictionary, key: St
 		body.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
 		body.add_theme_font_size_override("font_size", 13)
 		body.text = value
-		body.text_changed.connect(func(): _change(body.text, board, track, key))
-		rows.add_child(body)
-		board._inspector.register_item(group, body)
+		# 効果の印（attached_effect）と折りたたみが欄の下まで届くよう、入力欄と欄を1つの入れ物にする。
+		var block := VBoxContainer.new()
+		block.name = "StoryScriptBlock_" + group
+		block.add_theme_constant_override("separation", 2)
+		block.add_child(body)
+		var settings := ScriptSettings.build(board, track, group)
+		block.add_child(settings)
+		body.text_changed.connect(_change_script.bind(body, settings, board, track, key, group))
+		rows.add_child(block)
+		board._inspector.register_item(group, block)
 		return
 	if value is bool:
 		var toggle := Toggle.new()

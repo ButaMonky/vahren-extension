@@ -11,6 +11,7 @@ const FactionEditor := preload("scenario_faction_editor.gd")
 const ProjectInspector := preload("scenario_project_inspector.gd")
 const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
 const Composition := preload("cutscene_composition.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 const CutsceneTrackBar := preload("cutscene_track_bar.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
@@ -280,6 +281,7 @@ class MapCanvas extends Control:
 
 
 func _ready() -> void:
+	ScriptRoot.set_editor(_script_work_root)
 	var title_timer := Timer.new()
 	title_timer.wait_time = 0.4
 	title_timer.autostart = true
@@ -1961,7 +1963,13 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	ScriptRoot.set_editor(Callable())
 	get_tree().auto_accept_quit = true
+
+
+# スクリプト制御が読むフォルダ：今の文書の持ち出し作品の場所（持ち出しでなければ空）。
+func _script_work_root() -> String:
+	return doc._portable_root
 
 
 func _notification(what: int) -> void:
@@ -2035,6 +2043,61 @@ func _quit_custom_action(action_name: StringName, dialog: ConfirmationDialog) ->
 		return  # 保存できなかった時（や人材の下書きが残る時）は終了せず、確認窓は開いたまま。再度選べる
 	dialog.queue_free()
 	_quit_app()
+
+
+# カットエディターの上のメニュー「ファイル」から呼ばれる（#1563）。AviUtl2 の「プロジェクト」を作品に読み替える。
+# 新規・開くは作品を入れ替えるので、先にイベント編集を閉じてから、いつもの確認つきの操作を呼ぶ。
+func cutscene_file_command(command: String) -> void:
+	# Enter 前の数値欄の値も作品に入れてから、未保存かどうかを判断する（入れないと確認なしで消える）。
+	_commit_focused_number(true)
+	match command:
+		"save":
+			_quick_save()
+		"save_as":
+			_choose_file(true)
+		"close":
+			_close_event_editors()
+		"new":
+			_close_event_editors()
+			_request_new()
+		"open":
+			_close_event_editors()
+			_choose_file(false)
+		"quit":
+			_request_quit()
+		"save_quit":
+			# 保存先が決まっていない・同梱の見本・修復中・修復用の下書きなら、いつもの保存だけにする（終了はしない）。
+			if _path.is_empty() or BundledPath.is_bundled(_path) or not _repair_previous.is_empty() or not doc.draft.is_empty():
+				_quick_save()
+				return
+			_save(_path)
+			# 本当に書けたとき（食い違いの確認窓が出ず、ファイルが今の中身と一致）だけ終了する。
+			var written := not is_instance_valid(_conflict_dialog) and FileAccess.file_exists(_path) \
+					and not _disk_hash.is_empty() and _file_hash(_path) == _disk_hash
+			if not written:
+				return
+			if _has_pending_person_draft():
+				_status.text = "保存しました。人材の窓に、まだ作品へ入れていない下書きがあるので終了しません。"
+				return
+			if not _needs_quit_confirm():
+				_quit_app()
+		"restart":
+			if _needs_quit_confirm():
+				_status.text = "保存していない変更があります。保存してから再起動してください。"
+				return
+			# 制作画面を閉じても終了しない作り（quit_action あり）では、終了したときに急に再起動しないよう断る。
+			if quit_action.is_valid():
+				_status.text = "この画面の閉じ方では再起動できません。終了してから開き直してください。"
+				return
+			OS.set_restart_on_exit(true, OS.get_cmdline_args())
+			_quit_app()
+
+
+# 開いているイベント編集（カットエディターを含む）を、×で閉じたときと同じ手順で閉じる。
+func _close_event_editors() -> void:
+	for child in get_children():
+		if child is EventEditor and not child.is_queued_for_deletion():
+			child.close_requested.emit()
 
 
 func _close() -> void:

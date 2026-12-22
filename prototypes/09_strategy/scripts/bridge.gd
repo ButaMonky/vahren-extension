@@ -14,8 +14,12 @@ const ACTIVE_BATTLE_PATH := "res://scripts/strategy/active_battle_save.gd"
 const GAME_CATALOG_PATH := "res://scripts/strategy/game_catalog.gd"
 const STRATEGY_DATA_PATH := "res://scripts/strategy/strategy_data.gd"
 const TERRAIN_LUA_PATH := "res://scripts/terrain_lua.gd"
+const SCRIPT_ROOT_PATH := "res://scripts/strategy/cutscene_script_root.gd"
 
-var core = null
+var core = null:
+	set(value):
+		core = value
+		_follow_work()
 var battle_request := {}      # {"attack": 出撃の中身, "stage": 戦闘の設定}
 # テスト戦闘の編成画面（test_battle_picker.gd）から始めた戦闘：{"stage": 戦闘の設定, "picker": 戻る場面, "setup": 編成}。
 #   戦略画面の戦闘（battle_request）とは別。空なら使わない。
@@ -323,6 +327,13 @@ func _accept_restored(restored: Dictionary, d: Dictionary, registered: bool, sav
 	restored_battle = pending
 	battle_save_id = String(d.active_battle.id) if not pending.is_empty() else ""
 	return true
+
+
+# 進行中の作品に合わせて、スクリプトが読むフォルダを切り替える（#2673 段階6a）。
+func _follow_work() -> void:
+	var work: Variant = core.get("portable_work") if core != null else null
+	var path := str(work.get("path", "")) if work is Dictionary else ""
+	_part(SCRIPT_ROOT_PATH).set_play(path.get_base_dir())
 
 
 # 使うときに部品を読み込む（一度読めば Godot が覚えているので、2回目からは速い）。

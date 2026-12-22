@@ -330,12 +330,23 @@ func open_context(from_empty_bookmark := false) -> void:
 	menu.set_item_disabled(add_index + 1, cursor < 0 or not bookmarks.has(history[cursor]))
 	menu.id_pressed.connect(_bookmark)
 	var dirs := PopupMenu.new()
+	# Ex の置き場所に読み替えた表（cutscene_app_folders.gd）で移動する。Ex に無いフォルダは説明を出す。
 	for folder: String in DIRS:
 		dirs.add_item(folder + "フォルダ")
-		dirs.set_item_disabled(dirs.item_count - 1, true)
+	dirs.index_pressed.connect(_open_app_folder.bind(dirs))
 	menu.add_submenu_node_item("アプリケーションデータ", dirs)
 	board._panel_layout.append_menu(menu, panel_id)
 	board._panel_layout._show_popup(menu, panel_id)
+
+
+# 「アプリケーションデータ」の各フォルダへ移動する。
+func _open_app_folder(index: int, dirs: PopupMenu) -> void:
+	var label := dirs.get_item_text(index)
+	var found := preload("cutscene_app_folders.gd").folder_for(label)
+	if String(found.path).is_empty():
+		preload("cutscene_app_menu.gd").show_info(board, label.trim_suffix("フォルダ"), String(found.note))
+	else:
+		navigate(String(found.path))
 
 
 # 編集中の枠に登録する。
