@@ -60,6 +60,8 @@ local module_chunks, module_chunk_count = {}, 0
 local script_audio = script_audio
 -- obj.pixelshader（#2673 段階6d）。掛けてよいかは Godot 側（cutscene_script_shader.gd）が決める。
 local script_shader = script_shader
+-- obj.computeshader（段階6e）。同じ名前の shader@ が無い時の知らせ方だけが違う。
+local script_compute = script_compute
 local move_values = table.move
 
 -- ---- 実行ごとに入れ替わる状態（RGB の時間の割合や print の行に使う） ----
@@ -1495,7 +1497,8 @@ function run_script_control(id, values)
         return plain, size[1], size[2]
     end
 
-    function o.pixelshader(name, target, resource, constants, blend, sampler)
+    -- request：掛けてよいかを聞く Godot の関数（pixelshader と computeshader で知らせる文が違う）。
+    local function run_shader(request, name, target, resource, constants, blend, sampler)
         if chunk_at ~= 0 or option_values.no_pixels or shader_calls >= 16 or n_entries >= ENTRY_LIMIT - 2 then
             return false
         end
@@ -1526,7 +1529,7 @@ function run_script_control(id, values)
         if type(constants) == "table" then
             for i = 1, math.min(#constants, 256) do numbers[i] = number_of(constants[i]) end
         end
-        local job = script_shader(name, type(sampler) == "string" and string.lower(sampler) or "clamp", numbers, tw, th)
+        local job = request(name, type(sampler) == "string" and string.lower(sampler) or "clamp", numbers, tw, th)
         if job == 0 then return false end
         shader_calls = shader_calls + 1
         -- 書いた画素の差分を先に出す（入力と出力）。
@@ -1554,6 +1557,18 @@ function run_script_control(id, values)
         -- 出力の中身は GPU にしか無くなる。
         px_reset(slot_of[buf], GPU_BASE)
         return true
+    end
+
+    function o.pixelshader(name, target, resource, constants, blend, sampler)
+        return run_shader(script_shader, name, target, resource, constants, blend, sampler)
+    end
+
+    -- ---- obj.computeshader(名前, 出力, 入力, 定数, 数X, 数Y, 数Z, サンプラー)（#2673 段階6e） ----
+    -- 同じ名前の shader@ を、最初の出力へ pixelshader（合成は copy）と同じように掛ける。数X・Y・Z は読み飛ばす。
+    -- 出力が2つ以上の時、2つ目からは変えない。守りと 1回の文の 16 回は pixelshader と同じものを通る。
+    function o.computeshader(name, target, resource, constants, count_x, count_y, count_z, sampler)
+        if type(target) == "table" then target = target[1] end
+        return run_shader(script_compute, name, target, resource, constants, "copy", sampler)
     end
 
     -- テキストの <?…?> の中では画素の関数は何もしない（0 の並びを返す）。
@@ -2258,6 +2273,8 @@ static func _compile_problem(source: String) -> String:
 		_vm.push_variant("script_audio", Callable(ScriptAudio, "read"))
 		# obj.pixelshader（段階6d）。
 		_vm.push_variant("script_shader", Callable(ScriptShader, "request"))
+		# obj.computeshader（段階6e）。
+		_vm.push_variant("script_compute", Callable(load("res://scripts/strategy/cutscene_script_control.gd"), "_compute_request"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
 				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
@@ -2313,8 +2330,11 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		object_key = str(shown.get("object_key", ""))
 	Pixels.begin(object_key, null, frame_key.substr(0, maxi(frame_key.find("|"), 0)))
 	ScriptShader.begin(body, object_key, frame_key)
+	_compute_body = body
+	_compute_object = object_key
 	var result = _vm.call_function("run_script_control", [id, given])
 	var jobs := ScriptShader.finish()
+	_compute_body = ""
 	var pixels := Pixels.finish()
 	if not result is Dictionary:
 		return {"problem": _problem(result)}
@@ -2339,6 +2359,24 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		if not pixels.is_empty():
 			_attach_pixels(result, pixels)
 	return result
+
+
+# ---- obj.computeshader（#2673 段階6e） ----
+# 今動かしている文の本文と物の鍵（知らせる文を選ぶため）。
+static var _compute_body := ""
+static var _compute_object := ""
+
+
+# Lua の obj.computeshader が呼ぶ。引数と結果は ScriptShader.request と同じ。
+# 同じ名前の shader@ が無い（無い名前・HLSL だけ）時は、書き直し方を知らせて 0。ほかの判断は request に任せる。
+static func _compute_request(name: String, sampler: String, constants: Variant, w: float, h: float) -> int:
+	if ScriptShader.enabled():
+		var checked := ScriptShader.lookup(_compute_body, name)
+		if checked.get("kind", "") in ["missing", "hlsl"]:
+			var text := "compute は1画素ずつの shader@ に書き直してください：" + name.left(64)
+			ScriptShader.report("%s（%s）" % [text, _compute_object.get_slice("#", 0)] if not _compute_object.is_empty() else text)
+			return 0
+	return ScriptShader.request(name, sampler, constants, w, h)
 
 
 # obj.setanchor に渡す値（#2673 段階5e）。legacy＝旧形式のつまみ track0〜2、tracks＝--track@（どちらも [名前, 今の値] の並び）、
