@@ -24,6 +24,7 @@ const Header := preload("cutscene_script_header.gd")
 const ScriptRequire := preload("cutscene_script_require.gd")
 const ScriptRoot := preload("cutscene_script_root.gd")
 const ScriptAudio := preload("cutscene_script_audio.gd")
+const ScriptShader := preload("cutscene_script_shader.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -57,6 +58,8 @@ local script_module, script_module_note = script_module, script_module_note
 local module_chunks, module_chunk_count = {}, 0
 -- obj.getaudio（#2673 段階6b）。音を読むのは Godot 側（cutscene_script_audio.gd）。
 local script_audio = script_audio
+-- obj.pixelshader（#2673 段階6d）。掛けてよいかは Godot 側（cutscene_script_shader.gd）が決める。
+local script_shader = script_shader
 local move_values = table.move
 
 -- ---- 実行ごとに入れ替わる状態（RGB の時間の割合や print の行に使う） ----
@@ -1473,6 +1476,86 @@ function run_script_control(id, values)
         return n, info.rate
     end
 
+    -- ---- obj.pixelshader(名前, 出力, 入力, 定数, 合成, サンプラー)（#2673 段階6d） ----
+    -- 描画リストに "shader" の命令を足すだけ。掛けたら true。1回の文で 16 回まで。テキストの <?…?> の中では何もしない。
+    local shader_calls = 0
+    local shader_blends = {copy = true, mask = true, draw = true, add = true}
+
+    -- 入力・出力の名前と今の大きさ。まだ無いバッファは nil。frm は下の絵を読む枠が要る。
+    local function shader_buffer(name)
+        local plain = buffer_name(name)
+        if plain == nil then return nil end
+        if plain == "obj" then return plain, floor(number_of(o.w)), floor(number_of(o.h)) end
+        if plain == "frm" then
+            if not measure("frame", frame_key) then return nil end
+            return plain, 1920, 1080
+        end
+        local size = bsize[plain]
+        if not size or not usable(plain) then return nil end
+        return plain, size[1], size[2]
+    end
+
+    function o.pixelshader(name, target, resource, constants, blend, sampler)
+        if chunk_at ~= 0 or option_values.no_pixels or shader_calls >= 16 or n_entries >= ENTRY_LIMIT - 2 then
+            return false
+        end
+        if type(name) ~= "string" or #name > 256 then return false end
+        hook_allowed = 7
+        local buf, tw, th = shader_buffer(target)
+        if buf == nil or tw < 1 or th < 1 then return false end
+        local names = {}
+        if type(resource) == "string" then
+            names[1] = resource
+        elseif type(resource) == "table" then
+            if #resource > 4 then return false end
+            for i = 1, #resource do names[i] = resource[i] end
+        elseif resource ~= nil then
+            return false
+        end
+        local inputs = {}
+        for i = 1, #names do
+            if type(names[i]) == "string" and string.lower(names[i]) == "random" then
+                inputs[i] = {buf = "random", w = 256, h = 256}
+            else
+                local plain, w, h = shader_buffer(names[i])
+                if plain == nil or w < 1 or h < 1 then return false end
+                inputs[i] = {buf = plain, w = w, h = h}
+            end
+        end
+        local numbers = {}
+        if type(constants) == "table" then
+            for i = 1, math.min(#constants, 256) do numbers[i] = number_of(constants[i]) end
+        end
+        local job = script_shader(name, type(sampler) == "string" and string.lower(sampler) or "clamp", numbers, tw, th)
+        if job == 0 then return false end
+        shader_calls = shader_calls + 1
+        -- 書いた画素の差分を先に出す（入力と出力）。
+        for i = 1, #inputs do
+            local idx = slot_of[inputs[i].buf]
+            if idx then px_flush(idx) end
+        end
+        px_flush(slot_of[buf])
+        for i = 1, #inputs do
+            if inputs[i].buf == "obj" then inputs[i].img = cur_img end
+            if inputs[i].buf == "frm" then reads_frame = true end
+        end
+        blend = type(blend) == "string" and string.lower(blend) or "copy"
+        local entry = {op = "shader", buf = buf, w = tw, h = th, res = inputs, job = job,
+            blend = shader_blends[blend] and blend or "copy"}
+        if buf == "obj" then
+            entry.prev = cur_img
+            entry.img = replace_image()
+        elseif buf == "tmp" then
+            tmp_exists = true
+        elseif buf == "frm" then
+            reads_frame = true
+        end
+        add_entry(entry)
+        -- 出力の中身は GPU にしか無くなる。
+        px_reset(slot_of[buf], GPU_BASE)
+        return true
+    end
+
     -- テキストの <?…?> の中では画素の関数は何もしない（0 の並びを返す）。
     if option_values.no_pixels then
         local function zeros() return 0, 0, 0, 0 end
@@ -1863,7 +1946,7 @@ static func _finish_list(result: Dictionary) -> void:
 		if (kind == "copy" and str(op.get("dst")) == "frm") or (kind == "clear" and str(op.get("buf")) == "frm" and op.has("color")):
 			drew = true
 		# frm への画素の差分（#2673 3d）も「frm に描いた」ことにする。
-		if kind == "pixels" and str(op.get("buf")) == "frm":
+		if (kind == "pixels" or kind == "shader") and str(op.get("buf")) == "frm":
 			drew = true
 		if (kind == "draw" or kind == "poly") and op.to == "frm":
 			blend = str(op.blend)
@@ -1906,7 +1989,18 @@ static func _plain_op(entry: Dictionary) -> Dictionary:
 		return _effect_op(op)
 	if kind == "load":
 		op["args"] = _list(op.get("args", []))
-	for key: String in ["w", "h", "img", "color", "pic", "prev", "n"]:
+	if kind == "shader":
+		var inputs := []
+		for entry_of: Variant in _list(op.get("res", [])):
+			var input := {}
+			for key: Variant in entry_of:
+				input[str(key)] = entry_of[key]
+			for key: String in ["w", "h", "img"]:
+				if input.has(key):
+					input[key] = int(_num(input[key], 0.0))
+			inputs.append(input)
+		op["res"] = inputs
+	for key: String in ["w", "h", "img", "color", "pic", "prev", "n", "job"]:
 		if op.has(key):
 			op[key] = int(_num(op[key], 0.0))
 	return op
@@ -2162,6 +2256,8 @@ static func _compile_problem(source: String) -> String:
 		_vm.push_variant("script_module_note", Callable(ScriptRequire, "module_missing"))
 		# obj.getaudio（段階6b）。
 		_vm.push_variant("script_audio", Callable(ScriptAudio, "read"))
+		# obj.pixelshader（段階6d）。
+		_vm.push_variant("script_shader", Callable(ScriptShader, "request"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
 				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
@@ -2216,7 +2312,9 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		frame_key = str(shown.get("frame_key", ""))
 		object_key = str(shown.get("object_key", ""))
 	Pixels.begin(object_key, null, frame_key.substr(0, maxi(frame_key.find("|"), 0)))
+	ScriptShader.begin(body, object_key, frame_key)
 	var result = _vm.call_function("run_script_control", [id, given])
+	var jobs := ScriptShader.finish()
 	var pixels := Pixels.finish()
 	if not result is Dictionary:
 		return {"problem": _problem(result)}
@@ -2232,6 +2330,12 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		for op: Variant in _list(result.get("list", [])):
 			if op is Dictionary and str(op.get("op")) == "readback":
 				op["key"] = object_key
+		# シェーダーの命令に、掛ける Shader と定数を付ける。
+		for op: Variant in _list(result.get("list", [])):
+			if op is Dictionary and str(op.get("op")) == "shader":
+				var job := int(op.get("job", 0))
+				if job >= 1 and job <= jobs.size():
+					op["run"] = jobs[job - 1]
 		if not pixels.is_empty():
 			_attach_pixels(result, pixels)
 	return result
@@ -2335,6 +2439,12 @@ static func _attach_pixels(result: Dictionary, fin: Dictionary) -> void:
 			op["h"] = dims[pic][1]
 		elif (str(op.op) == "draw" or str(op.op) == "poly") and again.has(int(op.get("img", 0))):
 			op["img"] = again[int(op.img)]
+		elif str(op.op) == "shader":
+			if again.has(int(op.get("prev", 0))):
+				op["prev"] = again[int(op.prev)]
+			for input: Dictionary in op.get("res", []):
+				if again.has(int(input.get("img", 0))):
+					input["img"] = again[int(input.img)]
 		kept.append(op)
 	result["list"] = kept
 	if not bool(fin.get("over", false)) and not fin.tables.is_empty():
