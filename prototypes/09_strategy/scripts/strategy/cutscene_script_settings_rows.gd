@@ -1,6 +1,7 @@
 # 「スクリプト制御」の頭書き（--track@ など）を、右パネルの欄にする（#2673 段階5c）。
 # 欄は文の入力欄の下の入れ物 StoryScriptSettings_<group> に並べ、変えた値は項目の script_values に保存する。
-# この小段で出すのは、つまみ・チェック・選択・色と、information・区切りの選択・全部を既定に戻すボタン。
+# 全部の種類の欄（つまみ・チェック・選択・色・色の一覧・ファイル・フォルダ・書体・図形・文字・値）と、
+# まとまり・区切り線・非表示の条件（#2673 段階5d）、information・区切りの選択・全部を既定に戻すボタン。
 # cutscene_filter_options.gd はここを使うので、こちらからは preload しない（循環を避ける）。
 extends RefCounted
 
@@ -9,7 +10,14 @@ const ColorRow := preload("cutscene_color_row.gd")
 const SliderRow := preload("cutscene_track_bar.gd")
 const Caption := preload("cutscene_number_caption.gd")
 const Toggle := preload("cutscene_text_style.gd").TextOption
-const SHOWN_TYPES := ["track", "check", "select", "color"]
+const Assets := preload("cutscene_script_assets.gd")
+const Bundled := preload("bundled_path.gd")
+const UiFont := preload("cutscene_ui_font.gd")
+# 欄を持つ種類と、並びの区切りになる種類。
+const SHOWN_TYPES := ["track", "check", "select", "color", "colorlist", "file", "folder", "font", "figure", "text",
+	"string", "value", "group", "group_end", "separator"]
+# まとまりの開閉を覚える場所（board のメタ。作品には保存しない）。
+const FOLDS := &"story_script_folds"
 # script_values に書き込める文字の合計（バイト）と鍵の数の上限。超える書き込みは断る。
 const TEXT_LIMIT := 65536
 const KEY_LIMIT := 256
@@ -53,9 +61,14 @@ static func _fill(box: VBoxContainer, board: Control, item: Dictionary, group: S
 	if not parsed.blocks.is_empty():
 		_block_row(ctx)
 	var stored := Header.stored_of(item.get("script_values"), ctx.block)
-	for entry: Dictionary in parsed.items:
+	# 項目ごとに、足した部品を覚える（非表示の条件とまとまりの開閉で出し入れする）。
+	var rows := []
+	ctx["rows"] = rows
+	for i in parsed.items.size():
+		var entry: Dictionary = parsed.items[i]
 		if not SHOWN_TYPES.has(entry.type):
 			continue
+		var from := box.get_child_count()
 		match str(entry.type):
 			"track":
 				_track_row(ctx, entry, _value(entry, stored))
@@ -65,6 +78,23 @@ static func _fill(box: VBoxContainer, board: Control, item: Dictionary, group: S
 				_select_row(ctx, entry, _value(entry, stored))
 			"color":
 				_color_rows(ctx, entry, _value(entry, stored))
+			"colorlist":
+				_color_list_rows(ctx, entry, _value(entry, stored))
+			"file", "folder":
+				_path_row(ctx, entry, str(_value(entry, stored)))
+			"font", "figure":
+				_name_row(ctx, entry, str(_value(entry, stored)))
+			"text":
+				_text_row(ctx, entry, str(_value(entry, stored)))
+			"string":
+				_line_row(ctx, entry, str(_value(entry, stored)))
+			"value":
+				_line_row(ctx, entry, _value_text(entry, stored))
+			"group":
+				_group_row(ctx, entry, i)
+			"separator":
+				_separator_row(ctx, entry, i)
+		rows.append({"entry": entry, "index": i, "controls": box.get_children().slice(from)})
 	if box.get_child_count() > parsed.information.size():
 		var reset := Button.new()
 		reset.name = "StoryScriptReset_" + group
@@ -73,6 +103,7 @@ static func _fill(box: VBoxContainer, board: Control, item: Dictionary, group: S
 		reset.visible = _has_saved(item, ctx.block)
 		reset.pressed.connect(_reset.bind(ctx))
 		box.add_child(reset)
+	_apply_visibility(ctx)
 	box.visible = box.get_child_count() > 0
 
 
@@ -234,20 +265,27 @@ static func _alpha_of(value: Variant) -> int:
 	return 255 if value == null else (int(value) >> 24) & 255
 
 
-static func _color_rows(ctx: Dictionary, entry: Dictionary, value: Variant) -> void:
+# index は色の一覧の何番目か（1色の欄は -1）。
+static func _color_rows(ctx: Dictionary, entry: Dictionary, value: Variant, index := -1) -> void:
+	var key := str(entry.name) if index < 0 else "%s_%d" % [entry.name, index]
+	var title := _title(entry)
+	if index >= 0:
+		var names: Array = entry.labels
+		var name := str(names[mini(index, names.size() - 1)])
+		title = str(entry.name) if name.is_empty() else name
 	var input := ColorRow.new()
-	input.name = _id(ctx, entry.name)
+	input.name = _id(ctx, key)
 	input.add_theme_font_size_override("font_size", 13)
 	var source := ColorPickerButton.new()
 	source.visible = false
 	input.add_child(source)
-	var widgets := {"input": input, "source": source, "unset": null, "alpha": null}
+	var widgets := {"input": input, "source": source, "unset": null, "alpha": null, "index": index}
 	var line := HBoxContainer.new()
 	line.add_child(input)
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if entry.has("undefined"):
 		var unset := Toggle.new()
-		unset.name = _id(ctx, str(entry.name) + "_unset")
+		unset.name = _id(ctx, key + "_unset")
 		unset.text = "未指定"
 		unset.clip_text = false
 		unset.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -255,19 +293,19 @@ static func _color_rows(ctx: Dictionary, entry: Dictionary, value: Variant) -> v
 		widgets.unset = unset
 		unset.toggled.connect(_change_unset.bind(widgets, ctx, entry))
 		line.add_child(unset)
-	var label := _row(ctx, _title(entry), line)
+	var label := _row(ctx, title, line)
 	_show_color(widgets, value)
 	var apply := _change_color.bind(widgets, ctx, entry)
 	source.color_changed.connect(apply)
-	input.pressed.connect(_open_color.bind(ctx.board, source, _title(entry), false))
-	input.dropper.pressed.connect(_open_color.bind(ctx.board, source, _title(entry), true))
+	input.pressed.connect(_open_color.bind(ctx.board, source, title, false))
+	input.dropper.pressed.connect(_open_color.bind(ctx.board, source, title, true))
 	input.code_button.pressed.connect(input.edit_code.bind(apply))
 	var menu: PopupMenu = input.presets.get_popup()
 	input.presets.about_to_popup.connect(_fill_presets.bind(ctx.board, menu))
 	menu.id_pressed.connect(_pick_preset.bind(ctx.board, menu, apply))
 	label.pressed.connect(input.pressed.emit)
 	if entry.has("alpha"):
-		var alpha := _slider(ctx, str(entry.name) + "_alpha", 0.0, 255.0, 1.0, float(_alpha_of(value)))
+		var alpha := _slider(ctx, key + "_alpha", 0.0, 255.0, 1.0, float(_alpha_of(value)))
 		widgets.alpha = alpha
 		alpha.value_changed.connect(_change_alpha.bind(widgets, ctx, entry))
 		_row(ctx, "不透明度", alpha)
@@ -296,9 +334,63 @@ static func _color_value(color: Color, alpha: int, entry: Dictionary) -> int:
 	return (alpha << 24) | value if entry.has("alpha") else value
 
 
+# 欄の今の色（null は未指定）。
+static func _color_now(ctx: Dictionary, entry: Dictionary, index: int) -> Variant:
+	var now: Variant = _now(ctx, entry)
+	if index < 0:
+		return now
+	return now[index].get("col") if index < now.size() else null
+
+
+static func _color_put(ctx: Dictionary, entry: Dictionary, index: int, value: Variant) -> bool:
+	if index < 0:
+		return _write(ctx, entry.name, value)
+	var colors := _colors_of(_now(ctx, entry))
+	if index >= colors.size():
+		return false
+	colors[index] = value
+	return _write(ctx, entry.name, Header._color_entries(colors))
+
+
+static func _colors_of(entries: Array) -> Array:
+	return entries.map(func(one: Dictionary): return one.get("col"))
+
+
+static func _color_list_rows(ctx: Dictionary, entry: Dictionary, value: Array) -> void:
+	for i in value.size():
+		_color_rows(ctx, entry, value[i].get("col"), i)
+	if entry.has("fixed"):
+		return
+	var line := HBoxContainer.new()
+	for pair: Array in [["_add", "色を足す", 1], ["_remove", "色を減らす", -1]]:
+		var button := Button.new()
+		button.name = _id(ctx, str(entry.name) + str(pair[0]))
+		button.text = pair[1]
+		button.add_theme_font_size_override("font_size", 12)
+		var next: int = value.size() + int(pair[2])
+		button.disabled = next < 1 or next > int(entry.max_count)
+		button.pressed.connect(_resize_colors.bind(int(pair[2]), ctx, entry))
+		line.add_child(button)
+	ctx.box.add_child(line)
+
+
+# 色を足す（直前の色の写し）・減らす。行の数が変わるので欄を作り直す。
+static func _resize_colors(step: int, ctx: Dictionary, entry: Dictionary) -> void:
+	var colors := _colors_of(_now(ctx, entry))
+	var count: int = colors.size() + step
+	if count < 1 or count > int(entry.max_count):
+		return
+	if step > 0:
+		colors.append(colors[-1])
+	else:
+		colors.resize(count)
+	if _write(ctx, entry.name, Header._color_entries(colors)):
+		_refill(ctx)
+
+
 static func _change_color(color: Color, widgets: Dictionary, ctx: Dictionary, entry: Dictionary) -> void:
-	var value := _color_value(color, _alpha_of(_now(ctx, entry)), entry)
-	if not _write(ctx, entry.name, value):
+	var value := _color_value(color, _alpha_of(_color_now(ctx, entry, widgets.index)), entry)
+	if not _color_put(ctx, entry, widgets.index, value):
 		widgets.source.color = widgets.source.get_meta(&"accepted")
 		return
 	_show_color(widgets, value)
@@ -307,9 +399,9 @@ static func _change_color(color: Color, widgets: Dictionary, ctx: Dictionary, en
 
 
 static func _change_alpha(alpha: float, widgets: Dictionary, ctx: Dictionary, entry: Dictionary) -> void:
-	var now: Variant = _now(ctx, entry)
+	var now: Variant = _color_now(ctx, entry, widgets.index)
 	var value := _color_value(Color.WHITE if now == null else _rgb_color(int(now)), int(alpha), entry)
-	if not _write(ctx, entry.name, value):
+	if not _color_put(ctx, entry, widgets.index, value):
 		widgets.alpha.set_value_no_signal(float(_alpha_of(now)))
 		widgets.alpha.bar.queue_redraw()
 		return
@@ -322,9 +414,12 @@ static func _change_unset(on: bool, widgets: Dictionary, ctx: Dictionary, entry:
 	var value: Variant = null
 	if not on:
 		var first: Variant = entry.get("default")
+		if int(widgets.index) >= 0:
+			var defaults: Array = entry.default
+			first = defaults[mini(widgets.index, defaults.size() - 1)].get("col")
 		value = _color_value(Color.WHITE, 255, entry) if first == null else int(first)
-	if not _write(ctx, entry.name, value):
-		widgets.unset.set_pressed_no_signal(_now(ctx, entry) == null)
+	if not _color_put(ctx, entry, widgets.index, value):
+		widgets.unset.set_pressed_no_signal(_color_now(ctx, entry, widgets.index) == null)
 		return
 	_show_color(widgets, value)
 	if widgets.alpha != null:
@@ -353,6 +448,300 @@ static func _pick_preset(id: int, board: Control, menu: PopupMenu, apply: Callab
 	var color: Variant = board._color_panel.palettes.preset_color(menu, id)
 	if color is Color:
 		apply.call(color)
+
+
+# ---- ファイル・フォルダ ----
+# 保存するのは作品のフォルダ（Assets.root）からの相対の書き方だけ。外の場所は保存しない。
+
+static func _path_row(ctx: Dictionary, entry: Dictionary, value: String) -> void:
+	var button := Button.new()
+	button.name = _id(ctx, entry.name)
+	button.clip_text = true
+	button.add_theme_font_size_override("font_size", 13)
+	_show_path(button, value)
+	var label := _row(ctx, _title(entry), button)
+	button.pressed.connect(_open_path.bind(button, ctx, entry))
+	label.pressed.connect(button.pressed.emit)
+
+
+static func _show_path(button: Button, value: String) -> void:
+	button.text = "（未選択）" if value.is_empty() else value.get_file()
+	button.tooltip_text = value
+
+
+static func _open_path(button: Button, ctx: Dictionary, entry: Dictionary) -> void:
+	var board: Control = ctx.board
+	board.pause()
+	var folder: bool = entry.type == "folder"
+	var chooser := FileDialog.new()
+	chooser.name = "StoryScriptFileDialog"
+	chooser.title = _title(entry)
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_DIR if folder else FileDialog.FILE_MODE_OPEN_FILE
+	if not folder:
+		var patterns := PackedStringArray()
+		for extension: String in _file_extensions():
+			patterns.append("*." + extension)
+		chooser.filters = PackedStringArray([",".join(patterns) + " ; 画像・動画・書体", "*.* ; すべてのファイル"])
+	var start := ProjectSettings.globalize_path(Assets.root)
+	if DirAccess.dir_exists_absolute(start):
+		chooser.current_dir = start
+	var chosen := _choose_path.bind(chooser, button, ctx, entry)
+	chooser.file_selected.connect(chosen)
+	chooser.dir_selected.connect(chosen)
+	if not str(_now(ctx, entry)).is_empty():
+		chooser.add_button("解除", true, "clear")
+		chooser.custom_action.connect(_clear_path.bind(chooser, button, ctx, entry))
+	chooser.canceled.connect(chooser.queue_free)
+	board.add_child(chooser)
+	chooser.popup_centered_ratio(0.7)
+
+
+static func _file_extensions() -> Array:
+	return Assets.IMAGE_EXTENSIONS + Assets.MOVIE_EXTENSIONS + Assets.FONT_EXTENSIONS
+
+
+# 作品のフォルダの中なら相対の書き方（フォルダ自身は "."）。外や、読めない名前は空。
+static func _relative_path(path: String, folder: bool) -> String:
+	var ignore_case := OS.get_name() == "Windows" or OS.get_name() == "macOS"
+	for base: String in Assets._bases():
+		if not Bundled.is_inside(path, base, ignore_case):
+			continue
+		var head := Bundled.normalize(base, false).trim_suffix("/")
+		var relative := Bundled.normalize(path, false).substr(head.length()).trim_prefix("/")
+		if folder:
+			if relative.is_empty():
+				return "."
+			return "" if Assets.resolve(relative.path_join("a.png")).is_empty() else relative
+		return "" if Assets.resolve(relative, _file_extensions()).is_empty() else relative
+	return ""
+
+
+static func _choose_path(path: String, chooser: FileDialog, button: Button, ctx: Dictionary, entry: Dictionary) -> void:
+	var relative := _relative_path(path, entry.type == "folder")
+	if relative.is_empty():
+		ctx.board._show_track_status("作品のデータのフォルダの中に置いてから選んでください（場所：%s）"
+			% ProjectSettings.globalize_path(Assets.root))
+	elif _write(ctx, entry.name, relative) and is_instance_valid(button):
+		_show_path(button, relative)
+	chooser.queue_free()
+
+
+static func _clear_path(_action: StringName, chooser: FileDialog, button: Button, ctx: Dictionary, entry: Dictionary) -> void:
+	if _write(ctx, entry.name, "") and is_instance_valid(button):
+		_show_path(button, "")
+	chooser.queue_free()
+
+
+# ---- 書体・図形（名前を選ぶ） ----
+
+static func _name_row(ctx: Dictionary, entry: Dictionary, value: String) -> void:
+	var names: Array = Array(Assets.FIGURE_NAMES)
+	if entry.type == "font":
+		names = Array(OS.get_system_fonts())
+		names.sort()
+	if not names.has(value):
+		names.push_front(value)
+	var picker := OptionButton.new()
+	picker.name = _id(ctx, entry.name)
+	for name: String in names:
+		picker.add_item("（指定なし）" if name.is_empty() else name)
+		picker.set_item_metadata(picker.item_count - 1, name)
+	picker.select(names.find(value))
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.add_theme_font_size_override("font_size", 13)
+	var label := _row(ctx, _title(entry), picker)
+	label.pressed.connect(picker.show_popup)
+	picker.item_selected.connect(_change_name.bind(picker, ctx, entry))
+
+
+static func _change_name(index: int, picker: OptionButton, ctx: Dictionary, entry: Dictionary) -> void:
+	if _write(ctx, entry.name, picker.get_item_metadata(index)):
+		return
+	var now := str(_now(ctx, entry))
+	for i in picker.item_count:
+		if picker.get_item_metadata(i) == now:
+			picker.select(i)
+
+
+# ---- 文字・値の入力欄 ----
+# 欄を離れた時（1行の欄は Enter も）に、打ち替えていれば書く。"shown" は打つ前に出していた文字。
+
+static func _text_row(ctx: Dictionary, entry: Dictionary, value: String) -> void:
+	var edit := TextEdit.new()
+	edit.name = _id(ctx, entry.name)
+	edit.custom_minimum_size.y = 64
+	edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	edit.add_theme_font_override("font", UiFont.regular())
+	edit.add_theme_font_size_override("font_size", 13)
+	edit.text = value
+	edit.set_meta(&"shown", edit.text)
+	var label := _row(ctx, _title(entry), edit)
+	label.pressed.connect(edit.grab_focus)
+	edit.focus_exited.connect(_commit_text.bind(edit, ctx, entry))
+
+
+static func _line_row(ctx: Dictionary, entry: Dictionary, value: String) -> void:
+	var edit := LineEdit.new()
+	edit.name = _id(ctx, entry.name)
+	edit.add_theme_font_size_override("font_size", 13)
+	edit.text = value
+	edit.set_meta(&"shown", edit.text)
+	var label := _row(ctx, _title(entry), edit)
+	label.pressed.connect(edit.grab_focus)
+	edit.text_submitted.connect(_submit_line.bind(edit))
+	edit.focus_exited.connect(_commit_text.bind(edit, ctx, entry))
+
+
+static func _submit_line(_text: String, edit: LineEdit) -> void:
+	edit.release_focus()
+
+
+static func _commit_text(edit: Control, ctx: Dictionary, entry: Dictionary) -> void:
+	var text: String = edit.get("text")
+	if text == edit.get_meta(&"shown"):
+		return
+	if entry.type == "value" and not Header.accept(entry, text).ok:
+		ctx.board._show_track_status("値の書き方が読めないので、保存しません（数・文字・{ } の表）。")
+	elif _write(ctx, entry.name, text):
+		edit.set_meta(&"shown", text)
+		return
+	edit.set("text", edit.get_meta(&"shown"))
+
+
+# 値の欄に出す文字。保存した文字が読めればそのまま、無ければ既定値を Lua の書き方にする。
+static func _value_text(entry: Dictionary, stored: Dictionary) -> String:
+	if stored.has(entry.name) and Header.accept(entry, stored[entry.name]).ok:
+		return stored[entry.name]
+	return _literal(entry.default) if entry.has("default") else ""
+
+
+static func _literal(value: Variant) -> String:
+	if value is String:
+		return "\"%s\"" % value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") \
+			.replace("\t", "\\t").replace("\r", "\\r")
+	if not value is Dictionary:
+		return var_to_str(value)
+	var parts := PackedStringArray()
+	var position := 1
+	while value.has(position):
+		parts.append(_literal(value[position]))
+		position += 1
+	for key: Variant in value:
+		if key is String:
+			parts.append("%s=%s" % [key, _literal(value[key])])
+	return "{%s}" % ",".join(parts)
+
+
+# ---- まとまり・区切り線・非表示の条件 ----
+
+static func _node_key(entry: Dictionary, index: int) -> String:
+	var name := str(entry.get("name", ""))
+	return str(index) if name.is_empty() else name
+
+
+# 並び順の番号も鍵に入れる（同じ名前のまとまりが2つあっても別々に開閉する）。
+static func _fold_key(ctx: Dictionary, entry: Dictionary, index: int) -> String:
+	return "%s/%s/%s/%d/%s/%s" % [ctx.board._current().get("id", ""), ctx.group, ctx.block, index, entry.name, entry.label]
+
+
+static func _is_open(ctx: Dictionary, entry: Dictionary, index: int) -> bool:
+	return ctx.board.get_meta(FOLDS, {}).get(_fold_key(ctx, entry, index), entry.open)
+
+
+static func _group_row(ctx: Dictionary, entry: Dictionary, index: int) -> void:
+	var button := Button.new()
+	button.name = "StoryScriptGroup_%s_%s" % [ctx.group, _node_key(entry, index)]
+	button.flat = true
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.add_theme_font_size_override("font_size", 13)
+	_show_group(button, str(entry.label), _is_open(ctx, entry, index))
+	button.pressed.connect(_toggle_group.bind(button, ctx, entry, index))
+	ctx.box.add_child(button)
+
+
+static func _show_group(button: Button, label: String, open: bool) -> void:
+	button.text = ("▼ " if open else "▶ ") + label
+
+
+static func _toggle_group(button: Button, ctx: Dictionary, entry: Dictionary, index: int) -> void:
+	var folds: Dictionary = ctx.board.get_meta(FOLDS, {})
+	var open := not _is_open(ctx, entry, index)
+	folds[_fold_key(ctx, entry, index)] = open
+	ctx.board.set_meta(FOLDS, folds)
+	_show_group(button, str(entry.label), open)
+	_apply_visibility(ctx)
+
+
+static func _separator_row(ctx: Dictionary, entry: Dictionary, index: int) -> void:
+	var line := VBoxContainer.new()
+	line.name = "StoryScriptSeparator_%s_%s" % [ctx.group, _node_key(entry, index)]
+	line.add_child(HSeparator.new())
+	if not str(entry.label).is_empty():
+		var label := Label.new()
+		label.text = entry.label
+		label.add_theme_font_size_override("font_size", 12)
+		line.add_child(label)
+	ctx.box.add_child(line)
+
+
+# 条件の左辺の数。分からないときは null（その条件は無視する）。
+static func _condition_value(ctx: Dictionary, name: String, stored: Dictionary) -> Variant:
+	for entry: Dictionary in ctx.parsed.items:
+		if str(entry.get("name", "")) != name or not entry.type in ["check", "select", "file", "folder"]:
+			continue
+		var value: Variant = _value(entry, stored)
+		if entry.type in ["file", "folder"]:
+			return 0.0 if str(value).is_empty() else 1.0
+		if value is bool or value is int or value is float:
+			return float(value)
+		return null
+	return {"filter": 0.0, "input": 1.0, "output": 1.0}.get(name)
+
+
+# どれか1つの条件でも満たせば隠す。
+static func _is_hidden(ctx: Dictionary, entry: Dictionary, stored: Dictionary) -> bool:
+	for condition: Dictionary in entry.get("hide", []):
+		if condition.has("always"):
+			return true
+		var left: Variant = _condition_value(ctx, condition.left, stored)
+		if left == null:
+			continue
+		var right: float = condition.value
+		match str(condition.op):
+			"==":
+				if left == right:
+					return true
+			"~=":
+				if left != right:
+					return true
+			">":
+				if left > right:
+					return true
+			"<":
+				if left < right:
+					return true
+	return false
+
+
+# まとまりは次の group まで。隠れた --group@ は、その場所でまとまりが終わるのと同じ扱い。
+static func _apply_visibility(ctx: Dictionary) -> void:
+	var stored := Header.stored_of(ctx.item.get("script_values"), ctx.block)
+	var open := true
+	for row: Dictionary in ctx.rows:
+		var entry: Dictionary = row.entry
+		var shown := not _is_hidden(ctx, entry, stored)
+		match str(entry.type):
+			"group":
+				open = _is_open(ctx, entry, int(row.index)) if shown else true
+			"group_end":
+				open = true
+			_:
+				shown = shown and open
+		for control: Control in row.controls:
+			if is_instance_valid(control):
+				control.visible = shown
 
 
 # ---- 書き込み ----
@@ -422,7 +811,10 @@ static func _write(ctx: Dictionary, name: String, value: Variant, top := false) 
 	var before: Dictionary = board._edit_view()
 	item["script_values"] = values
 	board._changed("スクリプトの設定を変更", before)
-	_sync_reset(ctx)
+	# ファイルの選択を開いたまま欄が作り直された時は、古い欄に触らない。
+	if is_instance_valid(ctx.box):
+		_sync_reset(ctx)
+		_apply_visibility(ctx)
 	return true
 
 
@@ -462,6 +854,12 @@ static func _reset(ctx: Dictionary) -> void:
 	else:
 		item["script_values"] = values
 	board._changed("スクリプトの設定を既定に戻す", before)
-	# 読み結果は同じなので、印を消して欄の値を作り直す。
+	_refill(ctx)
+
+
+# 読み結果は同じなので、印を消して欄を作り直す。
+static func _refill(ctx: Dictionary) -> void:
+	if not is_instance_valid(ctx.box):
+		return
 	ctx.box.remove_meta(&"signature")
-	update(ctx.box, board, item, ctx.group)
+	update(ctx.box, ctx.board, ctx.item, ctx.group)
