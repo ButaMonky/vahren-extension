@@ -1,5 +1,6 @@
 # 文の中の --[[shader@名前: 〜 ]] の区切りを読み、安全を確かめ、Godot のシェーダーの文字を組み立てる（#2673 段階6c）。
-# 画面なしで動く。実行と、1コマの合計・出力の大きさ・固まった記録などの守りは 6d。
+# 画面なしで動く。描くのは cutscene_script_render.gd。
+# 6d：掛けてよいかの判断（設定・固まった記録・翻訳の数・1コマの合計・出力の大きさ）もここ（下の「掛ける判断」）。
 #
 # 守りの形：注釈を空白にした ASCII だけを読み、こちらの決まった文法（使える物の一覧）で全部を解き、
 # Godot には「解いた語を空白でつないだ文字」だけを渡す。元の文字は渡さないので、検査と翻訳は食い違わない。
@@ -22,6 +23,17 @@ const LOOP_LIMIT := 256
 const DEPTH_LIMIT := 40
 const SAMPLERS := ["clamp", "clip", "loop", "mirror", "dot"]
 const CACHE_LIMIT := 128
+# uniform の数の上限（多すぎる定数は、グラフィックボード側の翻訳で失敗しうる。こちらからは失敗が分からない）。
+const UNIFORM_LIMIT := 64
+# 出力の縦横、翻訳の数（1コマ・起動中）、1コマの合計（画素数×読み回数、画素数×計算の重み）の上限。
+const OUTPUT_LIMIT := 4096
+const COMPILE_PER_FRAME := 2
+const COMPILE_LIMIT := 64
+const FRAME_READ_LIMIT := 268435456
+const FRAME_WEIGHT_LIMIT := 8589934592
+# 「試し中」を消すまでの画面の更新の回数と、設定の鍵。
+const TRIAL_FRAMES := 60
+const SETTING_KEY := "work_shaders"
 
 const UNIFORM_TYPES := {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4}
 const TYPES := ["void", "float", "int", "uint", "bool", "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4",
@@ -53,6 +65,35 @@ static var _cache := {}
 static var _read_cache := {}
 static var _reported := {}
 static var _token_pattern: RegEx
+
+# 「試し中」と止める一覧の置き場（試験は別の場所へ替える）。
+static var state_path := "user://cutscene_shader_state.cfg"
+static var _loaded := false
+static var _blocked := {}
+# 今の起動で「試し中」の中身（ハッシュ → 記録した時の画面の更新の番号）。
+static var _trials := {}
+static var _tried := {}
+# 翻訳できた物（ハッシュ|sampler → Shader）と、翻訳に失敗したハッシュ。
+static var _shaders := {}
+static var _broken := {}
+static var _compiles := 0
+static var _compile_frame := -1
+static var _compiles_in_frame := 0
+# 翻訳を次のコマに回した回数（canvas は、増えていたら次のコマで採時し直す）。
+static var _deferred := 0
+# 今文を動かしている描き手（canvas の番号：採時の順番）。同じ帯でも描き手が違えば別に数える。
+static var scope := ""
+# 今のコマの合計（呼び出しの鍵 → [読みの量, 重みの量]）。同じ物を同じコマで作り直しても二重に数えない。
+static var _spent_frame := -1
+static var _spent := {}
+# 今動かしている文の本文・物の鍵・掛けると決めた呼び出し。
+static var _body := ""
+static var _object := ""
+static var _frame_key := ""
+static var _jobs: Array = []
+static var _calls := 0
+static var _random: Texture2D
+static var _blank: Texture2D
 
 
 # 文（複数登録なら選んでいる区切りの本文）から定義を取り出す。
@@ -193,6 +234,258 @@ static func build(checked: Dictionary, sampler := "clamp") -> String:
 	text += checked["code"]
 	text += "void fragment() {\nCOLOR = %s(vec4(UV * target_size, 0.0, 1.0), UV);\n}\n" % checked["name"]
 	return text
+
+
+# ---- 掛ける判断（6d） ----
+# 文を動かす前後に ScriptControl.run が呼ぶ。finish は、掛けると決めた呼び出しの並び（{"shader", "params"}）を返す。
+static func begin(body: String, object_key: String, frame_key := "") -> void:
+	_body = body
+	_object = object_key
+	_frame_key = frame_key
+	_jobs = []
+	_calls = 0
+
+
+static func finish() -> Array:
+	var jobs := _jobs
+	_body = ""
+	_object = ""
+	_jobs = []
+	return jobs
+
+
+# 遊ぶ人の設定（作品の特殊な描画）。Bridge が無ければ入。
+static func enabled() -> bool:
+	var tree := Engine.get_main_loop() as SceneTree
+	var bridge: Node = tree.root.get_node_or_null("Bridge") if tree != null else null
+	return bridge == null or bool(bridge.setting(SETTING_KEY, true))
+
+
+# Lua の obj.pixelshader が呼ぶ。w・h は出力の大きさ、constants は数の並び。
+# 掛けるなら 1 からの番号、掛けない（false を返す・素通し）なら 0。
+static func request(name: String, sampler: String, constants: Variant, w: float, h: float) -> int:
+	if not enabled():
+		return 0
+	var checked := lookup(_body, name)
+	if checked.has("problem"):
+		_refuse(str(checked["problem"]))
+		return 0
+	if w < 1.0 or h < 1.0 or w > OUTPUT_LIMIT or h > OUTPUT_LIMIT:
+		_refuse("shader@%s の出力は縦横 %d までです" % [name, OUTPUT_LIMIT])
+		return 0
+	var shader := _shader_of(checked, sampler if SAMPLERS.has(sampler) else "clamp")
+	if shader == null or not _spend(int(w) * int(h), int(checked["reads"]), int(checked["weight"])):
+		return 0
+	var given := []
+	if constants is Array:
+		given = constants
+	elif constants is Dictionary:
+		for i in range(1, constants.size() + 1):
+			given.append(constants.get(i, constants.get(float(i))))
+	_jobs.append({"shader": shader, "params": pack(checked["uniforms"], given)})
+	return _jobs.size()
+
+
+# 掛けない理由を、物ごとに1回出す。
+static func _refuse(text: String) -> void:
+	report("%s（%s）" % [text, _object.get_slice("#", 0)] if not _object.is_empty() else text)
+
+
+# 翻訳した Shader。止めた中身・翻訳の失敗・翻訳の数の上限は null。
+static func _shader_of(checked: Dictionary, sampler: String) -> Shader:
+	var hash_of: String = checked["hash"]
+	_load_state()
+	if _blocked.has(hash_of):
+		_refuse("shader@%s は、前に固まった（または落ちた）ので止めています。設定の「作品の特殊な描画」を切→入にすると戻ります" % checked["name"])
+		return null
+	if _broken.has(hash_of):
+		return null
+	var key := hash_of + "|" + sampler
+	if _shaders.has(key):
+		return _shaders[key]
+	var frame := Engine.get_process_frames()
+	if frame != _compile_frame:
+		_compile_frame = frame
+		_compiles_in_frame = 0
+	if _compiles >= COMPILE_LIMIT:
+		_refuse("新しいシェーダーの翻訳は起動中 %d 個までです" % COMPILE_LIMIT)
+		return null
+	# 残りは次のコマ。
+	if _compiles_in_frame >= COMPILE_PER_FRAME:
+		_deferred += 1
+		return null
+	_compiles += 1
+	_compiles_in_frame += 1
+	_start_trial(hash_of)
+	var shader := compile(build(checked, sampler))
+	if shader == null:
+		_broken[hash_of] = true
+		_end_trial(hash_of)
+		_refuse("shader@%s を翻訳できません（型の間違いなど）" % checked["name"])
+		return null
+	_shaders[key] = shader
+	return shader
+
+
+static func deferred_count() -> int:
+	return _deferred
+
+
+# Godot に翻訳させる。失敗すると uniform の一覧が空になるので、目印の ah_ok で確かめる。
+static func compile(code: String) -> Shader:
+	var shader := Shader.new()
+	shader.code = code
+	for item: Dictionary in shader.get_shader_uniform_list():
+		if str(item.get("name")) == "ah_ok":
+			return shader
+	return null
+
+
+# 同じ画面で採り直す時、その画面の前の採時の分を合計から外す（描くのは最後の採時だけなので）。
+static func forget(canvas_id: int) -> void:
+	var head := "%d:" % canvas_id
+	for key: String in _spent.keys():
+		if key.begins_with(head):
+			_spent.erase(key)
+
+
+# 1コマの合計に足せれば true。
+static func _spend(pixels: int, reads: int, weight: int) -> bool:
+	var frame := Engine.get_process_frames()
+	if frame != _spent_frame:
+		_spent_frame = frame
+		_spent = {}
+	_calls += 1
+	# 鍵の時刻（frame_key の「|」の前）も残すので、残像のように別の時刻で描く分は別に数える。
+	var key := "%s/%s/%s/%d" % [scope, _frame_key, _object, _calls] if not _object.is_empty() else "/%d" % _spent.size()
+	var read_total := pixels * maxi(reads, 1)
+	var weight_total := pixels * maxi(weight, 1)
+	for other: String in _spent:
+		if other != key:
+			read_total += int(_spent[other][0])
+			weight_total += int(_spent[other][1])
+	if read_total > FRAME_READ_LIMIT or weight_total > FRAME_WEIGHT_LIMIT:
+		_refuse("1コマのシェーダーの量の上限を超えたので、残りは掛けません")
+		return false
+	_spent[key] = [pixels * maxi(reads, 1), pixels * maxi(weight, 1)]
+	return true
+
+
+# ---- 固まった後の自動停止 ----
+# 起動して最初に使う時：前の起動の「試し中」が残っていれば、固まった・落ちたとみなして止める一覧へ移す。
+static func _load_state() -> void:
+	if _loaded:
+		return
+	_loaded = true
+	_blocked = {}
+	var file := ConfigFile.new()
+	if file.load(state_path) != OK:
+		return
+	for item: Variant in file.get_value("shader", "blocked", []):
+		_blocked[str(item)] = true
+	var left: Variant = file.get_value("shader", "trial", [])
+	for item: Variant in left:
+		_blocked[str(item)] = true
+	if not (left as Array).is_empty():
+		_save_state()
+
+
+static func _save_state() -> void:
+	var file := ConfigFile.new()
+	file.set_value("shader", "blocked", _blocked.keys())
+	file.set_value("shader", "trial", _trials.keys())
+	file.save(state_path)
+
+
+static func _start_trial(hash_of: String) -> void:
+	if _tried.has(hash_of):
+		return
+	_tried[hash_of] = true
+	_trials[hash_of] = Engine.get_process_frames()
+	_save_state()
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and not tree.process_frame.is_connected(_tick):
+		tree.process_frame.connect(_tick)
+
+
+static func _end_trial(hash_of: String) -> void:
+	if _trials.erase(hash_of):
+		_save_state()
+
+
+# 画面の更新ごと：使い始めて TRIAL_FRAMES 回が過ぎた物を「試し中」から消す（描くのをやめても数える）。
+static func _tick() -> void:
+	var now := Engine.get_process_frames()
+	var changed := false
+	for hash_of: String in _trials.keys():
+		if now - int(_trials[hash_of]) >= TRIAL_FRAMES:
+			_trials.erase(hash_of)
+			changed = true
+	if changed:
+		_save_state()
+	if _trials.is_empty():
+		(Engine.get_main_loop() as SceneTree).process_frame.disconnect(_tick)
+
+
+# 止める一覧を空にする（設定を切→入にした時）。
+static func reset_blocked() -> void:
+	_load_state()
+	_blocked = {}
+	_save_state()
+
+
+# アプリが普通に終わる時（bridge.gd）：「試し中」を消し、GPU の物を手放す。
+static func on_exit() -> void:
+	if not _trials.is_empty():
+		_trials = {}
+		_save_state()
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.process_frame.is_connected(_tick):
+		tree.process_frame.disconnect(_tick)
+	_jobs = []
+	_shaders = {}
+	_random = null
+	_blank = null
+
+
+# 起動し直した形にする（試験用。ファイルは消さない）。
+static func restart() -> void:
+	_trials = {}
+	on_exit()
+	_tried = {}
+	_broken = {}
+	_blocked = {}
+	_loaded = false
+	_compiles = 0
+	_compile_frame = -1
+	_spent_frame = -1
+
+
+# 今の起動で翻訳した数と、止めている中身の数（試験用）。
+static func counts() -> Dictionary:
+	_load_state()
+	return {"compiles": _compiles, "blocked": _blocked.size(), "trials": _trials.size()}
+
+
+# ---- resource の絵 ----
+# "random"：256×256 の乱数の絵（r だけ。毎回同じ中身）。
+static func random_texture() -> Texture2D:
+	if _random == null:
+		var numbers := RandomNumberGenerator.new()
+		numbers.seed = 2673
+		var image := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+		for y in 256:
+			for x in 256:
+				image.set_pixel(x, y, Color8(numbers.randi_range(0, 255), 0, 0, 255))
+		_random = ImageTexture.create_from_image(image)
+	return _random
+
+
+# resource を渡していない src に入れる透明の絵（何も入れないと Godot は白にする）。
+static func blank_texture() -> Texture2D:
+	if _blank == null:
+		_blank = ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
+	return _blank
 
 
 # ---- 区切りを取り出す ----
@@ -379,6 +672,8 @@ class Reader extends RefCounted:
 				_expect(";")
 				_globals[name] = true
 				uniforms.append({"name": name, "type": type, "size": S.UNIFORM_TYPES[type]})
+				if uniforms.size() > S.UNIFORM_LIMIT:
+					_fail("uniform は %d 個までです" % S.UNIFORM_LIMIT)
 			else:
 				entry_done = _function(entry_name)
 		if _problem.is_empty() and not entry_done:

@@ -5,6 +5,7 @@ const Cuts := preload("cutscene_sample.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
+const ScriptShader := preload("cutscene_script_shader.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
@@ -57,6 +58,8 @@ var shot := {}
 var seconds := 0.0
 # 画素の関数（#2673 段階3c）：この canvas だけの読み戻しの店。Canvas と PreviewCanvas で共有しない。
 var _pixel_store := Pixels.Store.new()
+# この採時で何番目の場面の文を動かしているか（シェーダーの量を描き手ごとに数える）。
+var _sample_count := 0
 # 止まった場面の採時し直し（3.6）：同じ時刻での回数、その時刻、直近の seek の再生中か・時計。
 const PIXEL_RESAMPLE_LIMIT := 3
 var _pixel_resamples := 0
@@ -335,7 +338,14 @@ func _resample_pixels() -> void:
 
 # 今のコマに、読み戻しを待っている物が無ければ真。1コマだけ描いて使う道は、真になるまで同じ時刻で描き直してから使う。
 func pixels_settled() -> bool:
-	return _pixel_store.settled()
+	return _pixel_store.settled() and not (is_inside_tree() and get_tree().process_frame.is_connected(_resample_shaders))
+
+
+# シェーダーの翻訳を次のコマに回した時（#2673 段階6d）：止めたままでも、次のコマで同じ時刻を採時し直す。
+# 翻訳は1コマに2個・起動中 64 個までなので、繰り返しは必ず終わる。
+func _resample_shaders() -> void:
+	if not _last_playing and not shot.is_empty():
+		seek(seconds, false, _last_clock)
 
 
 # 試験用：この時刻での採時し直しの回数と、店。
@@ -413,20 +423,29 @@ func seek(time: float, playing := false, clock := {}) -> void:
 		document.tracks = shot.get("tracks", []).filter(func(track: Dictionary) -> bool:
 			return track.kind == Cuts.COMPOSITION or not _preview_hidden.has(track.id))
 	var sounds: Array = []
+	_sample_count = 0
+	ScriptShader.forget(get_instance_id())
+	var deferred := ScriptShader.deferred_count()
 	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock)
 	_dialogue_frames.clear()
 	if clock.has("scene"):
 		_collect_dialogue_frames(frame, _dialogue_frames)
 	_apply_frame(frame, _composition_resolution(frame.count))
 	_sync_audio(sounds, at, rewind)
+	if not playing and not _inside_composition and ScriptShader.deferred_count() != deferred and is_inside_tree() \
+			and not get_tree().process_frame.is_connected(_resample_shaders):
+		get_tree().process_frame.connect(_resample_shaders, CONNECT_ONE_SHOT)
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
 		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0, sound_branch := true) -> Dictionary:
 	Pixels.use(_pixel_store)
+	_sample_count += 1
+	ScriptShader.scope = "%d:%d" % [get_instance_id(), _sample_count]
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	Pixels.use(null)
+	ScriptShader.scope = ""
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
 		pose.erase("has_battle_particles")

@@ -19,6 +19,11 @@ const Filters := preload("cutscene_filter_objects.gd")
 const Assets := preload("cutscene_script_assets.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptEffects := preload("cutscene_script_effects.gd")
+const ScriptShader := preload("cutscene_script_shader.gd")
+# 作品のシェーダー（段階6d）の道具：そのままの写しと、結果を前の絵に重ねる。
+const CopyShader := preload("res://shaders/cutscene_script_user_copy.gdshader")
+const UserBlendShader := preload("res://shaders/cutscene_script_user_blend.gdshader")
+const USER_BLENDS := {"mask": 0, "draw": 1, "add": 2}
 
 # フィルタ効果の並びに入る段の名前（以前の「スクリプト制御(写し)」の置き換え）。
 const TITLE := "スクリプト制御(描画)"
@@ -348,6 +353,11 @@ static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, 
 		var size: Vector2i = source_pass.size
 		var centre := Vector2(size) * 0.5
 		var built := []
+		if source_pass.has("shader"):
+			# 作品のシェーダーの回（段階6d）：描く回いっぱいの四角1枚。
+			spec.passes.append({"id": int(source_pass.id), "size": size, "color": source_pass.color, "text": [],
+				"pieces": [{"source": "shader", "run": source_pass.shader}]})
+			continue
 		for entry: Variant in source_pass.items:
 			var ref: Dictionary = entry.ref
 			var kind := str(ref.get("kind", "none"))
@@ -439,6 +449,8 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 				_plan_readback(state, entry)
 			"effect":
 				_plan_effect(state, entry)
+			"shader":
+				_plan_shader(state, entry)
 	var final: Dictionary = state.refs.get(state.object_image, {"kind": "none"})
 	var roots: Array = state.frm_refs.duplicate()
 	if auto_final:
@@ -783,6 +795,145 @@ static func _plan_effect(state: Dictionary, entry: Dictionary) -> void:
 	state.object_image = img
 
 
+# 作品のシェーダー（段階6d）。入力と出力の今の絵を、ちょうどの大きさの絵にしてから、出力の大きさの回に掛ける。
+# blend が copy でなければ、もう1回使って前の絵に重ねる。回が開けなければ素通し。frm は物の出力の上に重ねる。
+static func _plan_shader(state: Dictionary, entry: Dictionary) -> void:
+	var buf := str(entry.get("buf"))
+	var img := int(entry.get("img", 0))
+	var size := _op_size(entry, Vector2.ZERO)
+	var run: Variant = entry.get("run")
+	var blend := str(entry.get("blend", "copy"))
+	var prev: Dictionary = {"kind": "none"}
+	if buf == "obj":
+		prev = state.refs.get(int(entry.get("prev", 0)), {"kind": "input"})
+		if str(prev.kind) == "none":
+			prev = {"kind": "input"}
+		# 失敗した時のために、先に素通しにしておく。
+		state.refs[img] = prev
+		state.object_image = img
+	elif buf != "frm":
+		if not state.buffers.has(buf):
+			return
+		prev = state.buffers[buf].ref
+	if not run is Dictionary or size.x < 1.0 or size.y < 1.0:
+		return
+	var sources := {}
+	for i in 4:
+		sources["src%d" % i] = {"kind": "texture", "texture": ScriptShader.blank_texture()}
+	var inputs: Array = entry.get("res", [])
+	for i in mini(inputs.size(), 4):
+		var input: Dictionary = inputs[i]
+		var name := str(input.get("buf"))
+		var ref: Dictionary = {"kind": "none"}
+		if name == "random":
+			ref = {"kind": "texture", "texture": ScriptShader.random_texture()}
+		elif name == "obj":
+			ref = state.refs.get(int(input.get("img", 0)), {"kind": "input"})
+			if str(ref.kind) == "none":
+				ref = {"kind": "input"}
+		elif name == "frm":
+			ref = _frame_ref(state, Rect2(Vector2.ZERO, FRAME_SIZE), true)
+		elif state.buffers.has(name):
+			ref = state.buffers[name].ref
+		if name != "random":
+			ref = _exact_ref(state, ref, _op_size(input, size))
+		if ref.is_empty():
+			return
+		sources["src%d" % i] = ref
+	var under := {}
+	if blend != "copy":
+		if buf == "frm":
+			prev = _frame_ref(state, Rect2(Vector2.ZERO, FRAME_SIZE), true)
+		under = _exact_ref(state, prev, size)
+		if under.is_empty():
+			return
+	var params: Dictionary = run.params.duplicate()
+	params["target_size"] = size
+	var made: Dictionary = _shader_pass(state, size, run.shader, params, sources)
+	if not made.is_empty() and blend != "copy":
+		made = _shader_pass(state, size, UserBlendShader, {"mode": USER_BLENDS.get(blend, 1)},
+			{"under_picture": under, "over_picture": made})
+	if made.is_empty():
+		return
+	if buf == "frm":
+		state.overlays.append({"kind": "copy", "ref": made})
+	elif buf == "obj":
+		state.refs[img] = made
+	else:
+		state.buffers[buf] = {"ref": made, "size": size}
+
+
+# ref の絵を、大きさ size の1枚の「色に不透明度を掛けていない」値の絵（切り出しなし）にする（仕様 3.4）。開けなければ {}。
+# 子画面に描いた絵は「色に不透明度を掛けた値」なので、写しながら割り戻す。シェーダーの出力と、ここで作った絵には
+# "straight" の印を付け、二重に割らない（割らずにそのまま写す）。
+static func _exact_ref(state: Dictionary, ref: Dictionary, size: Vector2) -> Dictionary:
+	if _is_pixels_pass(state, ref):
+		ref = _straight_pixels(state, ref)
+		if ref.is_empty():
+			return {}
+	var straight := bool(ref.get("straight", false))
+	if straight and str(ref.get("kind")) == "pass" and Vector2(ref.size) == size \
+			and not (ref.get("region", Rect2()) as Rect2).has_area():
+		return _read_ref(state, ref)
+	var made: Variant = _open_pass(state, size, {"kind": "none"})
+	if made == null:
+		return {}
+	made.closed = true
+	var kind := str(ref.get("kind"))
+	if kind == "solid":
+		made.color = ref.color
+	elif kind in ["pass", "input", "texture"]:
+		# "texture"（乱数・透明）は、もともと掛けていない値。
+		made.items.append({"ref": _read_ref(state, ref), "place": _still_place(),
+			"blend": "copy" if straight or kind == "texture" else "straight", "sampler": "clip"})
+	return {"kind": "pass", "pass": made.id, "size": size, "region": Rect2(), "src": size, "straight": true}
+
+
+# 画素の差分を最後に重ねた回か。下地（掛けた値）と差分（掛けていない値）が混ざっている。
+static func _is_pixels_pass(state: Dictionary, ref: Dictionary) -> bool:
+	if str(ref.get("kind")) != "pass" or bool(ref.get("straight", false)):
+		return false
+	var items: Array = state.passes[int(ref.pass)].items
+	return not items.is_empty() and str(items[items.size() - 1].ref.kind) == "pixels"
+
+
+# 画素の差分の回を、下地だけ割り戻して作り直す（差分は割らない）。切り出し（region）は残す。開けなければ {}。
+static func _straight_pixels(state: Dictionary, ref: Dictionary) -> Dictionary:
+	var source: Dictionary = state.passes[int(ref.pass)]
+	var items := []
+	for item: Dictionary in source.items:
+		var copy := item.duplicate()
+		if str(item.ref.kind) != "pixels":
+			var base: Dictionary = item.ref
+			if _is_pixels_pass(state, base):
+				base = _straight_pixels(state, base)
+				if base.is_empty():
+					return {}
+			copy.ref = base
+			copy.blend = "copy" if bool(base.get("straight", false)) or str(base.kind) == "texture" else "straight"
+		items.append(copy)
+	var made: Variant = _open_pass(state, Vector2(source.size), {"kind": "none"})
+	if made == null:
+		return {}
+	made.closed = true
+	made.color = source.color
+	made.items = items
+	var result := ref.duplicate()
+	result.pass = made.id
+	result.straight = true
+	return result
+
+
+# 作品のシェーダーを掛ける回を開く。sources は uniform の名前 → 絵の参照（pass か texture）。開けなければ {}。
+static func _shader_pass(state: Dictionary, size: Vector2, shader: Shader, params: Dictionary, sources: Dictionary) -> Dictionary:
+	var made: Variant = _open_pass(state, size, {"kind": "none"})
+	if made == null:
+		return {}
+	made.closed = true
+	made["shader"] = {"shader": shader, "params": params, "sources": sources}
+	return {"kind": "pass", "pass": made.id, "size": size, "region": Rect2(), "src": size, "straight": true}
+
+
 # 新しい描く回。前の絵 base を下に敷く。上限を超えたら null（描かない）。
 static func _open_pass(state: Dictionary, size: Vector2, base: Dictionary, weight := 1) -> Variant:
 	if size.x < 1.0 or size.y < 1.0:
@@ -825,6 +976,10 @@ static func _reachable(passes: Array, roots: Array) -> Array:
 		for item: Dictionary in passes[id].items:
 			if str(item.ref.kind) == "pass":
 				stack.append(int(item.ref.pass))
+		if passes[id].has("shader"):
+			for ref: Dictionary in passes[id].shader.sources.values():
+				if str(ref.kind) == "pass":
+					stack.append(int(ref.pass))
 	var result := []
 	for built: Dictionary in passes:
 		if needed.has(built.id):
@@ -832,6 +987,8 @@ static func _reachable(passes: Array, roots: Array) -> Array:
 				"text": built.get("text", [])}
 			if built.has("effect"):
 				kept["effect"] = built.effect
+			if built.has("shader"):
+				kept["shader"] = built.shader
 			result.append(kept)
 	return result
 
@@ -1418,6 +1575,9 @@ class BufferPass extends SubViewport:
 		var layer: BufferLayer = null
 		var last_key := ""
 		for piece: Dictionary in built.pieces:
+			if str(piece.source) == "shader":
+				_add_shader(piece.run)
+				continue
 			var texture := _texture_of(piece)
 			if texture == null and str(piece.source) != "solid":
 				continue
@@ -1441,6 +1601,22 @@ class BufferPass extends SubViewport:
 			layer.items.append(piece)
 			layer.queue_redraw()
 
+	# 作品のシェーダーの回（段階6d）：回いっぱいの四角を、そのシェーダーで描く。
+	func _add_shader(run: Dictionary) -> void:
+		var drawing := ShaderMaterial.new()
+		drawing.shader = run.shader
+		for key: String in run.params:
+			drawing.set_shader_parameter(key, run.params[key])
+		for key: String in run.sources:
+			var ref: Dictionary = run.sources[key]
+			var texture: Texture2D = _used.get(int(ref.pass)) if str(ref.kind) == "pass" else ref.texture
+			drawing.set_shader_parameter(key, texture)
+		var sheet := ShaderSheet.new()
+		sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sheet.size = Vector2(size)
+		sheet.material = drawing
+		add_child(sheet)
+
 	func _texture_of(piece: Dictionary) -> Texture2D:
 		if str(piece.source) == "pixels":
 			return _used.get("d%d" % int(piece.hash))
@@ -1461,6 +1637,12 @@ class BufferPass extends SubViewport:
 		return drawing
 
 	func _material_of(blend: String) -> Material:
+		if blend == "copy" or blend == "straight":
+			var exact := ShaderMaterial.new()
+			exact.shader = CopyShader
+			# "straight" は、不透明度を掛けた値を割り戻して書く（作品のシェーダーの入力）。
+			exact.set_shader_parameter("unpremultiply", blend == "straight")
+			return exact
 		var mode := BLEND_ORDER.find(blend)
 		if mode <= 0:
 			return null
@@ -1513,6 +1695,14 @@ class TextPainter extends Control:
 				if thickness > 0:
 					draw_string_outline(font, at, run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(run.size), thickness, edge)
 				draw_string(font, at, run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(run.size), run.ink)
+
+
+# 回いっぱいの四角（UV は 0〜1）。作品のシェーダーの回が使う。
+class ShaderSheet extends Control:
+	func _draw() -> void:
+		var points := PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)])
+		var uvs := PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
+		draw_polygon(points, PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE]), uvs)
 
 
 # 1つのまとまり（同じ絵・サンプラー・合成モード）の四角を描く。

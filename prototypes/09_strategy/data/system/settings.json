@@ -88,6 +88,12 @@
    "name": "しばらく新しい記録がないと、記録の板を薄くする",
    "type": "toggle",
    "default": true
+  },
+  {
+   "key": "work_shaders",
+   "name": "作品の特殊な描画（シェーダー）",
+   "type": "toggle",
+   "default": true
   }
  ]
 }

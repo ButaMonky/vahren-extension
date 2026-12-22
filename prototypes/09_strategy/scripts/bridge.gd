@@ -15,6 +15,7 @@ const GAME_CATALOG_PATH := "res://scripts/strategy/game_catalog.gd"
 const STRATEGY_DATA_PATH := "res://scripts/strategy/strategy_data.gd"
 const TERRAIN_LUA_PATH := "res://scripts/terrain_lua.gd"
 const SCRIPT_ROOT_PATH := "res://scripts/strategy/cutscene_script_root.gd"
+const SCRIPT_SHADER_PATH := "res://scripts/strategy/cutscene_script_shader.gd"
 
 var core = null:
 	set(value):
@@ -68,6 +69,9 @@ func setting(key: String, def = null):
 
 
 func set_setting(key: String, v) -> void:
+	# #2673 段階6d：「作品の特殊な描画」を切→入にしたら、止めた中身の一覧を空にする。
+	if key == "work_shaders" and not bool(settings.get(key, true)) and bool(v):
+		_part(SCRIPT_SHADER_PATH).reset_blocked()
 	settings[key] = v
 	apply_settings()
 	var au = get_node_or_null("/root/Audio")
@@ -77,6 +81,12 @@ func set_setting(key: String, v) -> void:
 	for k in settings:
 		cf.set_value("settings", k, settings[k])
 	cf.save(SETTINGS_PATH)
+
+
+# 普通に終わる時、作品のシェーダーの「試し中」を消す（#2673 段階6d。使っていなければ何もしない）。
+func _exit_tree() -> void:
+	if ResourceLoader.has_cached(SCRIPT_SHADER_PATH):
+		_part(SCRIPT_SHADER_PATH).on_exit()
 
 
 # 音の通り道（バス）：BGM と SE を作っておく。音を鳴らす側は bus = "BGM" / "SE" を指定する
