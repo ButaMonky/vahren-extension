@@ -7136,7 +7136,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if prop in dedicated:
 			continue
 		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER and track.kind not in [Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL] else "object"
-		if track.has("clear_audio_buffer"):
+		if track.has("clear_audio_buffer") or (prop in ["volume", "pan"] and Cuts.video_has_audio(track)):
 			group = "playback"
 		if not _inspector.groups.has(group):
 			var heading := "描画" if group == "drawing" else _object_kind_name(track)
@@ -7152,7 +7152,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			Custom.add_option(self, rows, track, prop)
 			continue
 		var title := Cuts.row_caption(track.kind, prop, _row_title(prop, track))
-		if track.has("clear_audio_buffer") and prop == "pan":
+		if _percent_audio(track) and prop == "pan":
 			title = "左右"
 		var row := HBoxContainer.new()
 		if track.kind == Cuts.GROUP_CONTROL and prop == "opacity":
@@ -7375,18 +7375,23 @@ func _position_value_for_listing(track: Dictionary, prop: String, stored: Varian
 	return stored
 
 
-# 音声バッファだけ音量を百分率で表示する。
+# 音量を百分率で、左右を -100〜100 で見せる音の物（オーディオバッファと、音声付きの動画ファイルの標準再生）。
+func _percent_audio(track: Dictionary) -> bool:
+	return track.has("clear_audio_buffer") or Cuts.video_has_audio(track)
+
+
+# 音声バッファと動画の音だけ音量を百分率で表示する。
 func _panel_value(track: Dictionary, prop: String, stored: float) -> float:
-	if track.has("clear_audio_buffer") and prop == "volume":
+	if _percent_audio(track) and prop == "volume":
 		return stored * 100.0
 	return Cuts.shown_value(track.kind, prop, stored) - _position_panel_origin(track, prop)
 
 
 # 音量の欄は百分率、既存の音声プロパティは倍率。
 func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[float]:
-	if track.has("clear_audio_buffer") and prop == "volume":
+	if _percent_audio(track) and prop == "volume":
 		return [0.0, 1000.0, 0.01]
-	if track.has("clear_audio_buffer") and prop == "pan":
+	if _percent_audio(track) and prop == "pan":
 		return [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.01]
 	var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
 	var origin := _position_panel_origin(track, prop)
@@ -7496,7 +7501,7 @@ func _sync_preview_section_pin() -> void:
 
 # 表示時に既存値まで広げた範囲を、新たな入力の上限には使わない。
 func _panel_input(track: Dictionary, prop: String, value: float) -> float:
-	if track.has("clear_audio_buffer") and prop == "volume":
+	if _percent_audio(track) and prop == "volume":
 		return clampf(value, 0.0, 1000.0) / 100.0
 	var stored := Cuts.stored_value(track.kind, prop, value) + _position_panel_origin(track, prop)
 	if track.kind == Cuts.GROUP_CONTROL and prop == "rotation":

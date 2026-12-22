@@ -13,7 +13,9 @@ const Fields := preload("cutscene_filter_fields.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
+const SceneValues := preload("cutscene_scene_values.gd")
 
+# シーンのフレームレートが分からないときの1秒のコマ数（AviUtl2 のコマで数える効果は、シーンのフレームレートで数える）。
 const FPS := 60.0
 # AviUtl2 の画面の大きさ（演出の舞台と同じ）。
 const SCREEN := Vector2(1920.0, 1080.0)
@@ -59,7 +61,8 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 					var span: Variant = item.get("span")
 					_one(kind, item, pose, float(at) if at is float or at is int else age,
 						float(span) if span is float or span is int else length,
-						int(item.get("seed", hash(str(track.get("split_group", track.get("id", "")))))), {"index": int(glyph.index)})
+						int(item.get("seed", hash(str(track.get("split_group", track.get("id", "")))))),
+						{"index": int(glyph.index), "fps": scene_fps(shot)})
 			return
 	if items.is_empty():
 		return
@@ -67,7 +70,7 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	var replaced := []
 	var nested := not bands.is_empty()
 	# スクリプト制御に渡す帯の情報（帯の開始秒・段の番号（1 から）・付いている効果の並び）。
-	var context := {"filters": items}
+	var context := {"filters": items, "fps": scene_fps(shot)}
 	# load("layer")・load("before") が段の並びを知るための作品（参照渡しで、コピーしない。#2673 2i）。
 	if not shot.is_empty():
 		context["shot"] = shot
@@ -181,9 +184,16 @@ static func _enabled(item: Variant) -> bool:
 		and item.enabled and item.get("filter_name") is String
 
 
+# 振動・弾むなどのコマを数える1秒のコマ数。シーンのフレームレート（未設定は 60）。
+static func scene_fps(shot: Dictionary) -> float:
+	return FPS if shot.is_empty() else SceneValues.rate(shot)
+
+
 # 一つの効果をかける。中で掛ける別のフィルタ（効果の帯と同じ形）を返す。
+# context.fps はシーンのフレームレート（AviUtl2 と同じく、コマで数える効果はシーンのコマで数える）。
 static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, length: float, seed: int, context: Dictionary = {}) -> Array:
-	var frame := floori(age * FPS + 1e-6)
+	var rate := float(context.get("fps", FPS))
+	var frame := floori(age * rate + 1e-6)
 	match String(item.filter_name):
 		"スクリプト制御":
 			return ScriptControl.apply(item, pose, age, length, seed, context)
@@ -201,7 +211,7 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 			_add(pose, "rotation", sin((age * number(item, "effect_71_01") + index * number(item, "effect_71_03") / 50.0) * PI)
 				* number(item, "effect_71_02"))
 		"弾む":
-			var step := floorf(10.0 / number(item, "effect_72_01") * FPS) / FPS
+			var step := floorf(10.0 / number(item, "effect_72_01") * rate) / rate
 			var phase := fposmod(age / step + float(context.get("index", 0)) * number(item, "effect_72_04") / 100.0, 1.0) \
 				if step > 0.0 else 0.0
 			var l := (phase - 0.5) * 2.0
@@ -249,7 +259,7 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 		"弾んで登場":
 			var time: float = number(item, "effect_63_01")
 			var count: float = number(item, "effect_63_03")
-			var unit := floorf(time * FPS / count) * count / FPS
+			var unit := floorf(time * rate / count) * count / rate
 			if unit != 0.0:
 				var t := (time - age + length) / unit if unit < 0.0 else (time - age) / unit
 				var side := -1.0 if unit < 0.0 else 1.0
@@ -267,7 +277,7 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 		"何処からともなく登場":
 			return _from_nowhere(item, pose, age, length, frame, seed)
 		"リール回転":
-			return reel(item, age, length)
+			return reel(item, age, length, rate)
 	return []
 
 
@@ -303,13 +313,13 @@ static func _from_nowhere(item: Dictionary, pose: Dictionary, age: float, length
 
 # リール回転（AviUtl2 に付いているスクリプトと同じ考え方）。物の長さの間に、だんだん速く回ってだんだん止まる。
 # 絵を縦（横回転なら横）に送って繰り返し、回る向きにぼかす。送る量とぼかしの範囲は物の大きさの割合。
-static func reel(item: Dictionary, age: float, length: float) -> Array:
+static func reel(item: Dictionary, age: float, length: float, rate := FPS) -> Array:
 	if length <= 0.0:
 		return []
 	var sideways := bool(option(item, "横回転"))
 	var t := -cos(PI * clampf(age / length, 0.0, 1.0))
 	var b := 1.0 - absf(t)
-	b = 2.0 * b * b * number(item, "filter_48_02") / 100.0 / maxf(length * FPS, 1.0)
+	b = 2.0 * b * b * number(item, "filter_48_02") / 100.0 / maxf(length * rate, 1.0)
 	t = (t + 1.0) * (t + 1.0) - 1.0 if t < 0.0 else 1.0 - (1.0 - t) * (1.0 - t)
 	var turns := number(item, "filter_48_01")
 	if turns == 0.0:

@@ -48,8 +48,16 @@ static func _items(track: Dictionary, visual: Array, snapshots := {}) -> Array:
 				tree.append(entry)
 	elif tree.is_empty():
 		tree = _branch(BAND_MENU, FILTER)
+	if _video_with_audio(track):
+		# 音声付きの動画ファイルは映像と音声の両方の物なので、音声フィルタ効果も付けられる（AviUtl2 と同じ）。
+		tree = tree + _branch(Order.BLANK_MENU, BRANCH).filter(func(item): return item is Array and item[0] == "音声効果")
 	var extended := Alias.extend(tree, snapshots)
 	return Order.object_tree(BRANCH, extended, snapshots)
+
+
+static func _video_with_audio(track: Dictionary) -> bool:
+	var video: Variant = track.get("video")
+	return video is Dictionary and video.get("audio") == true and not String(video.get("sound", "")).is_empty()
 
 
 # ユーザーが指定した階層名を「整列」などの編集コマンドとして解釈しない。
