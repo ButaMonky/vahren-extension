@@ -24,7 +24,13 @@ const LOG_SETTINGS := "ログの設定"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
 const ObjectSelection := preload("cutscene_object_selection.gd")
+const MediaMenu := preload("cutscene_media_menu.gd")
+const AppMenu := preload("cutscene_app_menu.gd")
+const FileMenu := preload("cutscene_file_menu.gd")
 const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
+const REFERENCED_SCENE := "オブジェクトが参照しているシーンに移動"
+const NEXT_VISIT := "次のシーンに進む(表示履歴)"
+const PREVIOUS_VISIT := "前のシーンに戻る(表示履歴)"
 const SET_START := "現在のフレームを選択開始フレームにする"
 const SET_END := "現在のフレームを選択終了フレームにする"
 const JUMP_START := "選択開始フレームに移動"
@@ -64,6 +70,9 @@ func setup(editor: Control) -> void:
 		"現在のシーンを複製": SceneHeading.from_main.bind(board,2),
 		"現在のシーン名を変更": SceneHeading.from_main.bind(board,5),
 		"現在のシーンを設定": SceneHeading.from_main.bind(board,6),
+		REFERENCED_SCENE: _enter_referenced_scene,
+		NEXT_VISIT: func(): board._navigation.step_visit(board, 1),
+		PREVIOUS_VISIT: func(): board._navigation.step_visit(board, -1),
 		LOG_SETTINGS: func(): board._edit_log.open_settings(),
 		"ショートカットキーの設定": preload("cutscene_shortcuts.gd").open_dialog.bind(board),
 		"共通操作の設定": preload("cutscene_common_ops.gd").open_dialog.bind(board),
@@ -89,7 +98,12 @@ func setup(editor: Control) -> void:
 		"現在のフレームをマーク": board._mark_current_frame, "指定時間に移動": board._focus_seek,
 		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
-		"音声波形の表示": _waveform, "プレビュー再生・停止": board._play_stop, "プレビュー再生・一時停止": board._toggle
+		"音声波形の表示": _waveform, "プレビュー再生・停止": board._play_stop, "プレビュー再生・一時停止": board._toggle,
+		# Ex は先読みの再生バッファを持たないので、ふつうの再生・停止と同じ動きにする。
+		"再生バッファの最大まで取得して再生": board._play_stop,
+		"キャッシュを破棄": _drop_cache,
+		"シーン再生・停止": _scene_play.bind(true), "シーン再生・一時停止": _scene_play.bind(false),
+		"再生バッファの最大まで取得してシーン再生": _scene_play.bind(true),
 	}
 	for key: String in MenuOrder.MENUS:
 		actions[MenuOrder.MENUS[key]] = MenuOrder.open.bind(board, key)
@@ -104,6 +118,12 @@ func setup(editor: Control) -> void:
 		actions[label] = Alignment.apply.bind(board, label)
 	for label: String in ObjectSelection.COMMANDS:
 		actions[label] = ObjectSelection.apply.bind(board, ObjectSelection.COMMANDS[label])
+	for label: String in MediaMenu.COMMANDS:
+		actions[label] = MediaMenu.apply.bind(board, label)
+	for label: String in AppMenu.commands():
+		actions[label] = AppMenu.apply.bind(board, label)
+	for label: String in FileMenu.labels():
+		actions[label] = FileMenu.apply.bind(board, label)
 	for label: String in HEIGHT_STEP:
 		actions[label] = _height.bind(HEIGHT_STEP[label])
 	for label: String in SWITCHES:
@@ -177,12 +197,57 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 	menu.index_pressed.connect(_activate.bind(menu))
 
 
+# 読み込んだ画像・骨組み・文字の配置などの覚えを捨てて、今の時刻を描き直す。
+# 作品の外で画像を描き替えたときに、開き直さずに反映するための操作。作品と再生位置は変えない。
+func _drop_cache() -> void:
+	if board._playing:
+		board.pause()
+	board._canvas.present(board._resolved_preview())
+	board._refresh_track_preview()
+	# シーン再生の窓は別の描画面なので、同じシーンでも出し直させる。
+	board._scene_player._document = {}
+	board._scene_player.sync_frame()
+	board._show_track_status("キャッシュを破棄しました。素材を読み込み直して描き直します。")
+
+
+# シーン再生の窓で再生する。閉じていれば開く。stop が真なら再生中は止めて頭へ戻す（停止）、偽なら一時停止。
+func _scene_play(stop: bool) -> void:
+	var layout: Variant = board._panel_layout
+	if layout._closed.has("player"):
+		layout._set_open("player", true)
+	if stop and board._playing:
+		board._stop_preview()
+	else:
+		board._scene_player._play()
+
+
+# 選択中のシーンの物（Alt＋ダブルクリックで中に入れる帯）。無ければ空。
+func _referenced_scene() -> Dictionary:
+	var track: Dictionary = board._current()
+	if track.get("kind", "") != board.Cuts.COMPOSITION or not track.get("shot") is Dictionary or track.get("locked", false):
+		return {}
+	return track
+
+
+# レイヤー編集の Alt＋ダブルクリックと同じく、シーンの物の中を開く。
+func _enter_referenced_scene() -> void:
+	var track := _referenced_scene()
+	if not track.is_empty():
+		board._navigation.enter(board, track)
+
+
 # 選択と履歴の状態を、開く直前と実行前に確認する。
 func _available(command: String) -> bool:
-	if command == AUX_BARS or command == LOG_SETTINGS:
+	if command == AUX_BARS or command == LOG_SETTINGS or AppMenu.commands().has(command):
 		return true
+	if FileMenu.labels().has(command):
+		return FileMenu.available(board, command)
 	if board.shot.is_empty() or not actions.has(command):
 		return false
+	if command == REFERENCED_SCENE:
+		return not _referenced_scene().is_empty()
+	if command == NEXT_VISIT or command == PREVIOUS_VISIT:
+		return board._navigation.can_step_visit(1 if command == NEXT_VISIT else -1)
 	if command == "現在のシーンを削除":
 		return not board._navigation.current_scene(board).is_empty()
 	if command == ANCHOR_LOCK:
@@ -199,6 +264,8 @@ func _available(command: String) -> bool:
 		return board._command_band_ids(false).size() > 1
 	if ObjectSelection.COMMANDS.has(command):
 		return ObjectSelection.available(board, ObjectSelection.COMMANDS[command])
+	if MediaMenu.COMMANDS.has(command):
+		return MediaMenu.available(board, command)
 	if HEIGHT_STEP.has(command):
 		return board._display == 0 and board._timeline._view_drag.can_step_height(board._timeline, HEIGHT_STEP[command])
 	match command:
