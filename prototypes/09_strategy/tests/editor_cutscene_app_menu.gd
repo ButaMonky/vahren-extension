@@ -2,6 +2,7 @@
 extends "res://tests/editor_issue_1641_main_menu.gd"
 
 const AppMenu := preload("res://scripts/strategy/cutscene_app_menu.gd")
+const ScriptRoot := preload("res://scripts/strategy/cutscene_script_root.gd")
 
 
 func _sub(parent: PopupMenu, label: String) -> PopupMenu:
@@ -28,6 +29,7 @@ func _run() -> void:
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": []})
 	await _settle()
+	var before: Dictionary = board.shot.duplicate(true)
 	var bar := board.find_child("StoryMainMenu", true, false) as HBoxContainer
 	var settings := (bar.get_child(3) as MenuButton).get_popup()
 	var other := (bar.get_child(4) as MenuButton).get_popup()
@@ -69,7 +71,34 @@ func _run() -> void:
 	_check(AppMenu.opened.size() == 2 and _body(board).contains("日本語だけ"), "無いフォルダは説明")
 	_choose(site, "AviUtlのお部屋")
 	_check(AppMenu.opened.back() == AppMenu.WEBSITE_URL, "ウェブサイト")
-	var before: Dictionary = board.shot.duplicate(true)
 	_check(board.shot == before and not board.can_undo_edit(), "作品も履歴も変えない")
+	# 制作中に作品のフォルダが変わったら、スクリプト情報はその作品の scripts を見る。
+	var work := "user://test_app_menu_work"
+	DirAccess.make_dir_recursive_absolute(work.path_join("scripts"))
+	var file := FileAccess.open(work.path_join("scripts/only_here.lua"), FileAccess.WRITE)
+	file.store_string("return 1")
+	file.close()
+	ScriptRoot.set_editor(func() -> String: return work)
+	_choose(other, "スクリプト情報")
+	await _settle()
+	_check(_body(board).contains("only_here.lua") and _body(board).contains("作品のスクリプト"), "作品のスクリプトの一覧")
+	AppMenu.opened.clear()
+	_choose(folders, "スクリプトフォルダ")
+	_check(AppMenu.opened.size() == 1 and AppMenu.opened[0] == ProjectSettings.globalize_path(work.path_join("scripts")), "作品の scripts を開く %s" % [AppMenu.opened])
+	ScriptRoot.set_editor(Callable())
+	DirAccess.remove_absolute(work.path_join("scripts/only_here.lua"))
+	# メディアエクスプローラーの右クリック「アプリケーションデータ」も同じ表で移動する。
+	var explorer: Control = board._panel_layout._panels["media1"]
+	var dirs := PopupMenu.new()
+	dirs.add_item("エイリアスファイルフォルダ")
+	dirs.add_item("図形ファイルフォルダ")
+	explorer._open_app_folder(0, dirs)
+	_check(explorer.cursor >= 0 and String(explorer.history[explorer.cursor]).ends_with("cutscene_aliases"), "エクスプローラーで移動")
+	if _dialog(board) != null:
+		_dialog(board).free()
+	explorer._open_app_folder(1, dirs)
+	await _settle()
+	_check(_body(board).contains("図形は組み込み"), "エクスプローラーでも無いフォルダは説明")
+	dirs.free()
 	print("その他・設定メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

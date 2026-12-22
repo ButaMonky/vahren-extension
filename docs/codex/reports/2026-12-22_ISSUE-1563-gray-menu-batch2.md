@@ -20,7 +20,7 @@
 - 第1弾の再レビューの小さい指摘：表示履歴の途中を消して今と同じシーンが隣に来たとき、最初の「戻る」が空振りしないようにした。
 
 ## 試験（Linux Godot 4.7.2、xvfb）
-- 新規 editor_cutscene_app_menu 42/42。
+- 新規 editor_cutscene_app_menu 46/46（作品フォルダを切り替えた後のスクリプト一覧、エクスプローラーの右クリック移動も）、editor_cutscene_scene_visits 15/15（履歴の空振り）。
 - 関係する既存の試験8本：7本成功。editor_issue_1638_media_browser の8件失敗（行の間隔）は変更前の本線でも同じ。
 
 ## 残り

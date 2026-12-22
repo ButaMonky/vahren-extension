@@ -4,6 +4,7 @@
 extends RefCounted
 
 const ScriptAssets := preload("cutscene_script_assets.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 const Alias := preload("cutscene_alias.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 
@@ -16,7 +17,8 @@ static func folder_for(label: String) -> Dictionary:
 			# 編集画面の設定・初期値の .cfg は、データフォルダ（user://）の直下に置いている。
 			return _real("user://")
 		"スクリプト":
-			# require などが読む、いま開いている作品の scripts フォルダ。
+			# require などが読む、いま開いている作品の scripts フォルダ。制作中は作品の切り替えに合わせて読み直す。
+			ScriptRoot.sync()
 			return _real(ScriptAssets.root.path_join("scripts"))
 		"プラグイン":
 			return _real("res://addons", "Ex の拡張（GDExtension）は、ゲーム本体と一緒に入っています。改造用の部品は Lua のスクリプトで足します。")

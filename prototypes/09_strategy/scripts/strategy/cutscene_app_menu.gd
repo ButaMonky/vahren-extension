@@ -8,6 +8,8 @@ const Folders := preload("cutscene_app_folders.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const MediaImport := preload("cutscene_media_import.gd")
+const PsdImport := preload("cutscene_psd_import.gd")
+const ScriptRoot := preload("cutscene_script_root.gd")
 const WEBSITE := "AviUtlのお部屋"
 const WEBSITE_URL := "https://spring-fragrance.mints.ne.jp/aviutl/"
 const DIALOG_NAME := &"StoryAppInfo"
@@ -91,6 +93,7 @@ static func info_text(label: String) -> String:
 			lines.append("AviUtl2 のプラグイン（.aui・.auo など）は使えません。足したい動きは Lua のスクリプトで作ります。")
 			return "\n".join(lines)
 		"スクリプト情報":
+			ScriptRoot.sync()
 			var lines := PackedStringArray()
 			var own := ScriptAssets.root.path_join("scripts")
 			for folder: String in _unique([own, ScriptAssets.BUNDLED_ROOT.path_join("scripts")]):
@@ -114,14 +117,14 @@ static func info_text(label: String) -> String:
 			return "%s%s\nカットエディター（AviUtl ExEdit2 2.1.21a の操作を手本にしています）\nGodot %s" % [
 				app, ("　版 " + version) if not version.is_empty() else "", String(info.string)]
 		"入力プラグインの設定":
-			return "Ex は次の形式を読み込みます（設定する項目はありません）。\n\n画像：%s\n音声：%s\n動画：%s\n\n動画は読み込むときに、Ex で再生できる形に変換して取り込みます。" % [
-				", ".join(ScriptAssets.IMAGE_EXTENSIONS), ", ".join(Canvas.AUDIO_EXTENSIONS), ", ".join(MediaImport.INPUT_FORMATS.keys())]
+			return "Ex は次の形式を読み込みます（設定する項目はありません）。\n\n画像：%s\nPhotoshop：%s\n音声：%s\n動画：%s\n\n動画は、そのまま再生できればそのまま使います。透過つきなど再生できない形は、読み込むときに再生できる形に変換します。" % [
+				", ".join(ScriptAssets.IMAGE_EXTENSIONS), ", ".join(PsdImport.EXTENSIONS), ", ".join(Canvas.AUDIO_EXTENSIONS), ", ".join(MediaImport.INPUT_FORMATS.keys())]
 		"バックアップ履歴の設定":
 			return "Ex は自動のバックアップを作らないので、設定する項目はありません。\n作品のフォルダを丸ごと写しておくのが確実です。"
 		"キャッシュサイズの設定":
 			return "Ex は描いた絵や読み込んだ素材の覚え（キャッシュ）を自動で管理するので、大きさの設定はありません。\n素材を外で描き替えたときは「編集＞キャッシュを破棄」で読み込み直せます。"
 		"画面の設定":
-			return "画面の大きさや文字の大きさは、ゲーム全体の設定に従います。\nキーの割り当ては「ショートカットキーの設定」、マウスの操作は「共通操作の設定」で変えられます。"
+			return "編集画面の大きさは、窓の大きさに合わせて自動で決まります（設定する項目はありません）。\nキーの割り当ては「ショートカットキーの設定」、マウスの操作は「共通操作の設定」で変えられます。"
 		"プラグイン設定":
 			return "Ex には AviUtl2 のプラグインが無いので、設定する項目はありません。\n足したい動きは Lua のスクリプト（スクリプト制御）で作ります。"
 	return ""
