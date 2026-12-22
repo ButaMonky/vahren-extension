@@ -12,6 +12,7 @@ const AviWriter := preload("cutscene_avi_writer.gd")
 const AppMenu := preload("cutscene_app_menu.gd")
 const SceneValues := preload("cutscene_scene_values.gd")
 const Cuts := preload("cutscene_sample.gd")
+const Composition := preload("cutscene_composition.gd")
 const SETTINGS_PATH := "user://cutscene_export.cfg"
 const AVI := "AVIファイル出力"
 const PNG := "PNGファイル出力"
@@ -142,8 +143,9 @@ static func _choose(board: Control, caption: String, filters: Array, folder: boo
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR if folder else FileDialog.FILE_MODE_SAVE_FILE
 	dialog.filters = PackedStringArray(filters)
 	dialog.use_native_dialog = true
-	dialog.file_selected.connect(func(path: String) -> void: done.call(path))
-	dialog.dir_selected.connect(func(path: String) -> void: done.call(path))
+	# ファイル窓が閉じ終わってから始める（書き出し中の窓と、閉じる前の窓が重ならないように）。
+	dialog.file_selected.connect(func(path: String) -> void: done.call_deferred(path))
+	dialog.dir_selected.connect(func(path: String) -> void: done.call_deferred(path))
 	dialog.file_selected.connect(func(_path: String) -> void: dialog.queue_free())
 	dialog.dir_selected.connect(func(_path: String) -> void: dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
@@ -200,7 +202,7 @@ static func _begin(board: Control, caption: String) -> AcceptDialog:
 
 
 # まだ続けてよいか。
-static func _alive(board: Control, dialog: AcceptDialog) -> bool:
+static func _alive(board: Variant, dialog: AcceptDialog) -> bool:
 	return is_instance_valid(board) and is_instance_valid(dialog) and not dialog.has_meta(&"cancel") \
 		and is_same(board.shot, dialog.get_meta(&"shot"))
 
@@ -211,14 +213,32 @@ static func _progress(dialog: AcceptDialog, done: int, total: int) -> void:
 
 
 # 書き出しを終える。2枚目の描画面がスクリプトの共用の表を空にしたので、下見も出し直して揃える。
-static func _end(board: Control, dialog: AcceptDialog) -> bool:
+static func _end(board: Variant, dialog: AcceptDialog) -> bool:
 	var canceled := not _alive(board, dialog)
 	if is_instance_valid(dialog):
 		dialog.queue_free()
 	if is_instance_valid(board):
 		board.remove_meta(&"story_exporting")
-		board._canvas.present(board._canvas.shot)
+		_restore_preview(board)
 	return canceled
+
+
+# 書き出し用の描画面がスクリプトの共用の表を空にしたので、下見を出し直して今の時刻へ戻す。
+static func _restore_preview(board: Control) -> void:
+	board._canvas.present(board._canvas.shot)
+	board._render_time()
+
+
+# 下見と同じように、場面参照（合成）の帯を解いた作品にする。問題があれば、その帯を外して描く。
+static func resolved(board: Control, shot: Dictionary) -> Dictionary:
+	if not shot.get("tracks", []).any(func(track: Dictionary) -> bool: return track.get("kind") == Cuts.COMPOSITION):
+		return shot
+	var compiled: Dictionary = Composition.resolve(shot, board._project, board._origin)
+	if String(compiled.get("problem", "")).is_empty():
+		return Cuts.upgrade_layer_order(compiled.shot)
+	var preview := shot.duplicate()
+	preview.tracks = shot.tracks.filter(func(track: Dictionary) -> bool: return track.get("kind") != Cuts.COMPOSITION)
+	return preview
 
 
 # ---- 書き出しの本体 ----
@@ -228,7 +248,7 @@ static func _write_still(path: String, board: Control, format: String) -> void:
 	var image: Image = await Render.render(board, board.time, format == "png" and values.transparent)
 	if not is_instance_valid(board):
 		return
-	board._canvas.present(board._canvas.shot)
+	_restore_preview(board)
 	var result: Error = FAILED
 	if image != null:
 		result = image.save_png(path) if format == "png" else image.save_jpg(path, values.jpeg_quality / 100.0)
@@ -312,7 +332,8 @@ static func _write_batch(folder: String, board: Control) -> void:
 		while used.has(name.to_lower()):
 			name += "_"
 		used[name.to_lower()] = true
-		var document: Dictionary = {} if is_same(target.shot, board.shot) else target.shot
+		# Root も全体を書く（フレーム範囲選択は使わない）。Root は下見で解いた作品、ほかは同じ解き方を通す。
+		var document: Dictionary = board._canvas.shot if is_same(target.shot, board.shot) else resolved(board, target.shot)
 		if await write_avi(board, folder.path_join(name + ".avi"), dialog, document) > 0:
 			written += 1
 	if _end(board, dialog):
@@ -320,7 +341,7 @@ static func _write_batch(folder: String, board: Control) -> void:
 	_report(board, written == targets.size(), folder, "%d / %d シーン" % [written, targets.size()])
 
 
-static func _stopped(board: Control) -> void:
+static func _stopped(board: Variant) -> void:
 	if is_instance_valid(board):
 		board._show_track_status("書き出しを中止しました（途中までのファイルは使えないことがあります）。")
 
@@ -332,7 +353,7 @@ static func _safe_name(text: String) -> String:
 	return name if not name.is_empty() else "scene"
 
 
-static func _report(board: Control, ok: bool, path: String, detail := "") -> void:
+static func _report(board: Variant, ok: bool, path: String, detail := "") -> void:
 	if not is_instance_valid(board):
 		return
 	if ok:
@@ -348,7 +369,7 @@ static func copy_to_clipboard(board: Control, transparent: bool) -> void:
 	var image: Image = await Render.render(board, board.time, transparent)
 	if not is_instance_valid(board):
 		return
-	board._canvas.present(board._canvas.shot)
+	_restore_preview(board)
 	var path := ProjectSettings.globalize_path("user://cutscene_clipboard.png")
 	if image == null or image.save_png(path) != OK:
 		board._show_track_status("画像を作れませんでした。")

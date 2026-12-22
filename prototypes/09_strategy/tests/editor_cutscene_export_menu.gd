@@ -73,6 +73,7 @@ func _run() -> void:
 	await _wait_done()
 	var png := Image.load_from_file(Export.test_path)
 	_check(png != null and png.get_size() == Vector2i(1920, 1080) and png.get_pixel(4, 4).a == 0.0, "PNG（背景透過）")
+	_check(is_equal_approx(board._canvas.seconds, 0.25), "書き出し後も下見は今の時刻 %s" % board._canvas.seconds)
 	Export.test_path = folder.path_join("still.jpg")
 	_choose(output, "JPEGファイル出力")
 	await _wait_done()
@@ -119,12 +120,17 @@ func _run() -> void:
 	_check(board._track_status.text.contains("中止"), "中止の知らせ")
 	# バッチ：Root と一覧のシーンを1本ずつ。シーンを切り替えないので、表示履歴も変わらない。
 	var visits: Array = board._navigation.visits.duplicate(true)
+	selection.anchor = 6
+	selection.current = 11
 	Export.test_path = folder.path_join("batch")
 	_choose(file, "バッチ出力")
 	await _wait_done()
 	var movies := DirAccess.get_files_at(Export.test_path)
 	_check(movies.size() == 2 and movies.has("二つ目.avi"), "シーンごとの AVI %s" % [movies])
 	var second := FileAccess.get_file_as_bytes(Export.test_path.path_join("二つ目.avi"))
+	var root_movie := FileAccess.get_file_as_bytes(Export.test_path.path_join(movies[0] if movies[0] != "二つ目.avi" else movies[1]))
+	_check(_u32(root_movie, frames_at) == 30, "バッチの Root は範囲選択にかかわらず全体 %d" % _u32(root_movie, frames_at))
+	selection.clear()
 	_check(second.size() > 100 and _u32(second, frames_at) == 15, "二つ目は 0.25 秒で 15 コマ")
 	_check(board._navigation.current_path() == [] and board._navigation.visits == visits, "シーンと表示履歴はそのまま")
 	# 子のシーンの中では、バッチ出力は Root へ戻るよう知らせて何もしない。
