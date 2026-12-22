@@ -166,6 +166,13 @@ func _resolve_values() -> void:
 	var copy: Dictionary = Header.stored_of(saved, "震える")
 	copy["track0"] = 0.0
 	_check(saved["@震える"]["track0"] == 30.0, "stored_of は写し")
+	var huge := {"ok": 2.0, "big": [], "long": "あ".repeat(30000), "deep": [[]]}
+	huge["big"].resize(300)
+	huge["deep"][0].resize(5000)
+	for i in 400:
+		huge["k%d" % i] = i
+	var cut: Dictionary = Header.stored_of(huge, "")
+	_check(cut.size() == 256 and cut.has("ok") and not cut.has("big") and not cut.has("long") and not cut.has("deep"), "stored_of：読む側の上限（鍵256・配列256・入れ子・文字64KiB）")
 
 
 func _broken() -> void:

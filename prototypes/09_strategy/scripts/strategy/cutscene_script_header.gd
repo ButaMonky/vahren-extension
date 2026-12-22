@@ -78,13 +78,41 @@ static func stored_of(script_values: Variant, block: String) -> Dictionary:
 		place = script_values.get("@" + block)
 	if not place is Dictionary:
 		return out
+	# 読む側の上限：手で作った巨大な値でも毎コマの写しが重くならないよう、
+	# 鍵は 256 個まで、値は _small の範囲だけを使う（越えた値は既定値になる）。
 	for key: Variant in place:
+		if out.size() >= 256:
+			break
 		var name := str(key)
 		var value: Variant = place[key]
 		if name.begins_with("@") or value is Dictionary:
 			continue
+		if not _small(value, [4096]):
+			continue
 		out[name] = value.duplicate(true) if value is Array else value
 	return out
+
+
+# 値が小さいか。配列は 256 個まで、入れ子を合わせて要素 4096 個まで、文字は 64 KiB（UTF-8）まで。
+static func _small(value: Variant, budget: Array) -> bool:
+	budget[0] -= 1
+	if budget[0] < 0:
+		return false
+	if value is String:
+		return value.length() <= 65536 and value.to_utf8_buffer().size() <= 65536
+	if value is Array:
+		if value.size() > 256:
+			return false
+		for part: Variant in value:
+			if not _small(part, budget):
+				return false
+	elif value is Dictionary:
+		if value.size() > 256:
+			return false
+		for part: Variant in value.values():
+			if not _small(part, budget):
+				return false
+	return true
 
 
 # 読み結果と保存した値（stored_of の結果）から、Lua に渡す表を毎回新しく作る。
