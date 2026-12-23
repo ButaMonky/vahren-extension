@@ -8574,6 +8574,7 @@ func _text_settings(track: Dictionary) -> void:
 		var hint := _label("静止PNGの絵は「表情」欄では変わりません。立ち絵の帯を「分割」し、変える区間を選びます。「素材と時間」を開いて「素材を選ぶ…」で差分PNGを選びます。")
 		hint.name = &"TextStillPngExpressionHint"
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	preload("cutscene_line_motion.gd").add_settings(self, track)
 	var align := _pick("台詞の揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
 	align.name = &"TextAlign"
 	for child: Control in _fields.get_children().slice(extra):
