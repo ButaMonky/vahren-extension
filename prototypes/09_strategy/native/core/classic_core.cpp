@@ -1220,10 +1220,11 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 						!attached_ring(part) && part.range > 0.0f && std::floor(shot.travel) >= part.range;
 		const bool by_time = limit >= 0 && elapsed > limit;
 		// #2316 原作 0x54C728–768：止まっている弾の周期は、更新前の経過が time 以下なら、足した後の経過を周期で割って
-		// 余り0のときに出す（初回は経過1。終わる更新でも出す）。動く弾・落ちる型は従来どおり（更新前の番号）。
-		const bool still_period = part.next_interval > 0 && part.speed == 0.0f &&
+		// 余り0のときに出す（初回は経過1。終わる更新でも出す）。追尾・onehit などで step_chain を通らない
+		// 止まった弾も同じにする（step_chain は既に同じ数え方）。time の無い弾・動く弾・落ちる型は従来どおり。
+		const bool still_period = part.next_interval > 0 && part.time >= 0 && part.speed == 0.0f &&
 				part.movetype == CLASSIC_MOVE_STRAIGHT && !landing && !rising_untimed;
-		if (still_period && (limit < 0 || f <= limit) && shot.frame % part.next_interval == 0)
+		if (still_period && f <= limit && shot.frame % part.next_interval == 0)
 			spawn_next(book, shot, shot.pos, world);
 		if (by_time || by_range) {
 			finish(book, shot, world, by_range && !by_time);
