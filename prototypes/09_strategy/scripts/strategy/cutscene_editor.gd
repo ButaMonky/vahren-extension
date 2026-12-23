@@ -165,6 +165,7 @@ var _curve_panel := DetailPanel.new()
 var _color_panel := DetailPanel.new()
 const MonitorPanel := preload("res://scripts/strategy/cutscene_monitor_panel.gd")
 var _histogram := MonitorPanel.new()
+var _histogram_pending_mask := {}
 var _edit_log := MonitorPanel.new()
 var _scene_player := preload("res://scripts/strategy/cutscene_player_panel.gd").new()
 var _layer_panel := preload("res://scripts/strategy/cutscene_layer_panel.gd").new()
@@ -12026,7 +12027,9 @@ func _mask_settings(track: Dictionary) -> void:
 		saved.enabled = active
 		track.mask = saved
 		_rebuild()
-		_changed("マスクの有効状態を変更", before))
+		_changed("マスクの有効状態を変更", before)
+		if active:
+			_apply_histogram_pending_mask(track))
 	_fields.add_child(enabled)
 	if not track.has("mask"):
 		return
@@ -12121,7 +12124,7 @@ func _choose_mask_png(track: Dictionary) -> void:
 			_rebuild()
 			_changed("マスクの画像を変更", {}, true)
 			if previous == String(track.mask.source):
-				_refresh_histogram_reloaded_mask(previous, previous_preview)
+				_refresh_histogram_reloaded_mask(track, previous, previous_preview)
 		else:
 			_rebuild()
 			_mask_file_problem = "PNG画像を開けませんでした。別の画像を選んでください。"
@@ -12136,19 +12139,44 @@ func _choose_mask_png(track: Dictionary) -> void:
 
 # 同じ外部PNGを読み直した場合だけ、集計用マスクが持つ画像の中身を更新する。
 # 同じ画像オブジェクトを保つため、既に参照しているシェーダーや他の素材は作り直さない。
-func _refresh_histogram_reloaded_mask(source: String, previous_preview: Texture2D) -> void:
+func _refresh_histogram_reloaded_mask(track: Dictionary, source: String, previous_preview: Texture2D) -> void:
+	_histogram_pending_mask.clear()
 	if not source.is_absolute_path() or not _histogram.is_visible_in_tree() or not is_same(_histogram._source, shot) \
 			or not is_instance_valid(_histogram._surface):
 		return
 	var old_mask := _histogram._surface._textures.get(source) as ImageTexture
 	var new_mask := _canvas._textures.get(source) as ImageTexture
-	if old_mask == null or new_mask == null or old_mask == new_mask or old_mask == previous_preview \
-			or old_mask == _scene_player.surface._textures.get(source):
+	if old_mask == null or new_mask == null or old_mask == new_mask:
+		return
+	if old_mask == previous_preview:
+		# 立ち絵と共有中の画像は書き換えない。無効のマスクは、有効にしたときに専用の画像へ切り替える。
+		if not bool(track.mask.get("enabled", true)):
+			_histogram_pending_mask = {"shot": shot, "track": track, "source": source, "old": old_mask, "new": new_mask}
+		return
+	if old_mask == _scene_player.surface._textures.get(source):
 		return
 	var pixels := new_mask.get_image()
 	if pixels == null or pixels.is_empty():
 		return
 	old_mask.set_image(pixels)
+	_histogram._elapsed = 1.0
+
+
+# 同じ作品・帯でマスクを有効にした場合だけ、読み直し済みの画像を集計面の専用の参照にする。
+func _apply_histogram_pending_mask(track: Dictionary) -> void:
+	var pending := _histogram_pending_mask
+	if pending.is_empty() or not is_same(pending.track, track) or not is_same(pending.shot, shot):
+		return
+	_histogram_pending_mask = {}
+	var source: String = pending.source
+	if String(track.mask.get("source", "")) != source or not _histogram.is_visible_in_tree() \
+			or not is_instance_valid(_histogram._surface) or not is_same(_histogram._surface._textures.get(source), pending.old):
+		return
+	var pixels := (pending.new as ImageTexture).get_image()
+	if pixels == null or pixels.is_empty():
+		return
+	_histogram._surface._textures[source] = ImageTexture.create_from_image(pixels)
+	_histogram._surface.queue_redraw()
 	_histogram._elapsed = 1.0
 
 
