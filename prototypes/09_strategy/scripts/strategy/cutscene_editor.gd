@@ -3721,7 +3721,14 @@ func seek(seconds: float) -> void:
 			_preview_markers.append(marker)
 			_preview_stops.append(float(marker.time))
 			_preview_waits.append(_preview_wait_of(marker))
-	_preview_clock = Clock.preview_at(_preview_stops, _preview_waits, duration, time)
+	# #1613：通し再生では選択画面の「選んだ見た目」の時間も経過する。途中下見の経過時間にも足す。
+	var elapsed_waits := _preview_waits.duplicate()
+	for i in _preview_markers.size():
+		var track := _choice_track(String(_preview_markers[i].choice)) if _preview_markers[i].has("choice") else {}
+		if not track.is_empty():
+			var pick := clampi(int(Choice.filled_properties(track.get("properties", {})).preview_pick), 0, track.items.size() - 1)
+			elapsed_waits[i] += ChoicePlay.selected_seconds(track, pick)
+	_preview_clock = Clock.preview_at(_preview_stops, elapsed_waits, duration, time)
 	_render_time()
 
 
