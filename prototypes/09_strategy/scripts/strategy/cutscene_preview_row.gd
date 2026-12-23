@@ -19,6 +19,7 @@ var range_start: Button
 var range_end: Button
 var volume := preload("cutscene_preview_volume.gd").new()
 var lens := preload("cutscene_preview_lens.gd").new()
+var mouse: Control
 
 
 # 時刻とシークの右に、実機の順でボタンを配置する。
@@ -66,6 +67,8 @@ func setup(editor: Control) -> void:
 	placement.toggled.connect(func(active: bool) -> void:
 		board._preview_stage.set_placement_guide_visible(active))
 	add_child(placement)
+	mouse = preload("cutscene_preview_mouse.gd").new()
+	mouse.setup(editor, self)
 	back.disabled = true
 	forward.disabled = true
 	range_start.disabled = true
