@@ -31,6 +31,7 @@ const MediaPosition := preload("cutscene_media_position.gd")
 const SharedEdge := preload("cutscene_shared_edge.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
+const ChoiceCondition := preload("cutscene_choice_condition.gd")
 const BandSplit := preload("cutscene_band_split.gd")
 const ChoicePresets := preload("cutscene_choice_presets.gd")
 const Canvas := preload("cutscene_canvas.gd")
@@ -8719,7 +8720,8 @@ func _choice_settings(track: Dictionary) -> void:
 	var item: Dictionary = items[_choice_item]
 	var index := _choice_item
 	_text("文字", String(item.get("label", "")), _set_choice_item.bind(track, index, ["label"], "項目の文字")).name = &"ChoiceItemLabel"
-	_text("値（結果として残る文字）", String(item.get("value", "")), _set_choice_item.bind(track, index, ["value"], "項目の値")).name = &"ChoiceItemValue"
+	var value_field := _text("値（結果として残る文字）", String(item.get("value", "")), _set_choice_item.bind(track, index, ["value"], "項目の値"))
+	value_field.name = &"ChoiceItemValue"
 	var targets := {"": "（止まった所から続ける）"}
 	for name_text: String in Choice.label_names(shot.get("markers", [])):
 		targets[name_text] = name_text
@@ -8735,7 +8737,9 @@ func _choice_settings(track: Dictionary) -> void:
 	_choice_looks_tab(track, index, item)
 	_text("説明（説明の窓に出す文）", String(item.get("description", "")), _set_choice_item.bind(track, index, ["description"], "項目の説明")).name = &"ChoiceItemDescription"
 	_number("最初のカーソル（0から）", float(properties.get("default_index", 0)), 0.0, float(items.size() - 1), _set_choice_property.bind(track, ["default_index"], "最初のカーソル"), 1.0).name = &"ChoiceDefaultIndex"
-	_text("結果の名前（空なら帯のID）", String(properties.get("result_name", "")), _set_choice_property.bind(track, ["result_name"], "結果の名前")).name = &"ChoiceResultName"
+	var name_field := _text("結果の名前（空なら帯のID）", String(properties.get("result_name", "")), _set_choice_property.bind(track, ["result_name"], "結果の名前"))
+	name_field.name = &"ChoiceResultName"
+	ChoiceCondition.add_copy_button(value_field, name_field, _show_track_status)
 
 
 var _choice_look_name := "normal"
