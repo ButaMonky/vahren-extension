@@ -50,6 +50,8 @@ func _fight_and_return(game: Node, attack: Dictionary, stage: Dictionary, siege 
 		return null
 	_send_key(KEY_F5)
 	await process_frame
+	# 試遊（作者画面からの通し）では保存先が試遊用に分かれるので、F5 の時点の枠を読み直す。
+	_slot = bridge.save_path(0)
 	var saved: Dictionary = Loader.load_json(_slot)
 	var active: Dictionary = saved.get("active_battle", {})
 	if not _check(int(active.get("tick", -1)) == tick and active.get("attack", {}).get("to") == "tide_keep"
