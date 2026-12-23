@@ -42,6 +42,7 @@ func _run() -> void:
 	row.value_changed.emit(123.0)
 	await _settle()
 	var stored := _x(board, first)
+	_check(is_equal_approx(stored, board._panel_input(board.shot.tracks[first], "x", 123.0)), "今の帯は入れた値 %s" % stored)
 	_check(others.all(func(i: int) -> bool: return is_equal_approx(_x(board, i), stored)), "選んだテキストは同じ値 %s" % [[_x(board, 0), _x(board, 1), _x(board, 2)]])
 	_check(is_equal_approx(_x(board, 3), 1200.0), "選んでいない帯は変わらない")
 	_check(board.shot.tracks[background] == bg_before, "別の種類の帯は変わらない")
@@ -71,6 +72,7 @@ func _run() -> void:
 	var target: Dictionary = board.shot.tracks[others[0]]
 	_check(target.keys.x.size() == 2 and is_equal_approx(float(target.keys.x[0][1]), _x(board, first)) and float(target.keys.x[1][1]) == 20.0, "再生位置のキーだけ書き換える %s" % [target.keys.x])
 	_check(board.shot.tracks[others[1]].keys.x == [[2.0, 30.0, "linear"]], "自動キーが切ならキーの無い時刻には書かない")
+	_check(board._track_status.text.contains("1 本は"), "書かなかった帯を知らせる")
 	board.undo_edit()
 	_check(board.shot == snapshot, "キーのある帯もまとめて戻る")
 	board._object_auto_key = true
@@ -80,6 +82,28 @@ func _run() -> void:
 	_check(board.shot.tracks[others[1]].keys.x.size() == 2, "自動キーが入なら再生位置にキーを足す")
 	board.undo_edit()
 	await _settle()
+	# 拡大率も、帯ごとの保存の値に直して書く。
+	board._select_band(background, false)
+	board._select_band(0, true)
+	board._select_band(1, true)
+	await _settle()
+	if board._property_rows.has("scale"):
+		board._property_rows.scale.input.value_changed.emit(250.0)
+		await _settle()
+		var a: Dictionary = board.shot.tracks[0].properties
+		var b: Dictionary = board.shot.tracks[1].properties
+		_check(is_equal_approx(float(a.get("scale", -1)), float(b.get("scale", -2))) and float(a.get("scale", 0)) > 1.0, "拡大率も同じ値 %s %s" % [a.get("scale"), b.get("scale")])
+		board.undo_edit()
+		await _settle()
+	# 音声バッファと普通の音声は混ぜない（音量の単位が違う）。
+	board.add_track("audio")
+	var sound: Dictionary = board._current()
+	board.add_track("audio")
+	var buffer: Dictionary = board._current()
+	buffer["clear_audio_buffer"] = true
+	_check(board._selected_number_targets(buffer, "volume").is_empty(), "選んでいないなら相手なし")
+	board._band_selection = {sound.id: true, buffer.id: true}
+	_check(board._selected_number_targets(buffer, "volume").is_empty() and board._selected_number_targets(sound, "volume").is_empty(), "音声バッファと普通の音声は互いに書かない")
 	# 1本だけ選んでいるときは今までどおり今の帯だけ。
 	board._select_band(0, false)
 	await _settle()

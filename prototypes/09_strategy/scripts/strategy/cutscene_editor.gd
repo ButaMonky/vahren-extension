@@ -7883,6 +7883,9 @@ func _selected_number_targets(current: Dictionary, prop: String) -> Array[Dictio
 		if track.id == current.id or not _band_selection.has(track.id) or track.kind != current.kind \
 				or not _can_edit_target(track):
 			continue
+		# 音声バッファと普通の音声は種類が同じでも音量の単位が違う（百分率と倍率）ので、混ぜない。
+		if track.has("clear_audio_buffer") != current.has("clear_audio_buffer"):
+			continue
 		if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
 			continue
 		if Cuts.MASK_CHANNELS.has(prop) and not track.get("mask") is Dictionary:
@@ -7895,11 +7898,13 @@ func _selected_number_targets(current: Dictionary, prop: String) -> Array[Dictio
 # キーがあって再生位置にキーが無い帯は、今の帯と同じ決まり（自動キーが入なら足す、切なら書かない）に従う。
 func _write_selected_numbers(current: Dictionary, prop: String, shown: float) -> int:
 	var written := 0
+	var skipped := 0
 	for track: Dictionary in _selected_number_targets(current, prop):
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var at := _key_time(track)
 		var index := _camera_key_at(keys, at)
 		if not _can_write_number(track, keys, index):
+			skipped += 1
 			continue
 		var schema: Dictionary = Cuts.settings_for(track)
 		var sampled: float = _property_at(track, prop, schema[prop], _property_sample_time(track))
@@ -7913,6 +7918,8 @@ func _write_selected_numbers(current: Dictionary, prop: String, shown: float) ->
 		else:
 			_write_playhead_number(track, prop, value, at, keys, index)
 		written += 1
+	if skipped > 0:
+		_show_track_status("選んだ帯のうち %d 本は、再生位置が帯の外か、再生位置にキーが無いため変えていません。" % skipped)
 	return written
 
 
