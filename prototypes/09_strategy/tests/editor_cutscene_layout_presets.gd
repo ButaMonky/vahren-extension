@@ -59,6 +59,75 @@ func _run() -> void:
 	_check(after.areas == before.areas and after.closed == before.closed, "元の並びに戻る")
 	_check(not layout._closed.has("preview") and layout._area_of("inspector") == 1 and layout._closed.has("scenes"), "プレビューが開き、設定は右、シーンリストは閉じる")
 	_check(board.find_child("StoryPanelPreview", true, false).is_visible_in_tree(), "プレビューが見える")
+	# タブ・境界・別窓も戻す。同じ並びを2回選んでも別窓の名前が崩れない。
+	layout._set_open("markers", true)
+	layout._set_open("scenes", true)
+	layout._set_open("player", true)
+	await _settle()
+	var area: int = layout._area_of("markers")
+	var partner := ""
+	for id: String in layout._areas[area]:
+		if id != "markers" and not layout._closed.has(id):
+			partner = id
+			break
+	if not partner.is_empty():
+		layout._join(partner, {})
+		layout._join("markers", layout._group_of(partner))
+	layout._detach("player")
+	await _settle()
+	var split := layout._frame as SplitContainer
+	if split != null:
+		split.split_offset = 37
+	Presets.test_name = "別窓あり"
+	_choose(menu, "レイアウトを作成")
+	Presets.test_name = ""
+	var saved := Presets.load_layout("別窓あり")
+	_check(saved.detached.has("player") and not saved.groups.is_empty(), "別窓とタブを保存")
+	_choose(menu, "いつもの")
+	await _settle()
+	_check(layout._windows.is_empty() and layout._groups.is_empty(), "いつものに戻すと別窓とタブは無い")
+	for round in 2:
+		menu.about_to_popup.emit()
+		_choose(menu, "別窓あり")
+		await _settle()
+		var window: Window = layout._windows.get("player")
+		_check(window != null and window.name == "StoryWindow_player", "別窓を戻す（%d 回目）%s" % [round + 1, window.name if window else "なし"])
+	_check(not partner.is_empty() and layout._group_of("markers").get("tabs", []).has(partner), "タブのまとまりを戻す")
+	_check(layout._offsets.get((layout._frame as SplitContainer).get_meta("layout_key")) == 37 if layout._frame is SplitContainer else true, "境界の位置を戻す")
+	# 閉じた別窓は、別窓のまま隠れて戻る。
+	layout._set_open("player", false)
+	Presets.test_name = "閉じた別窓"
+	_choose(menu, "レイアウトを作成")
+	Presets.test_name = ""
+	menu.about_to_popup.emit()
+	_choose(menu, "いつもの")
+	await _settle()
+	menu.about_to_popup.emit()
+	_choose(menu, "閉じた別窓")
+	await _settle()
+	_check(layout._windows.has("player") and layout._closed.has("player") and not layout._windows.player.visible, "閉じた別窓は隠れた別窓のまま")
+	menu.about_to_popup.emit()
+	_choose(menu, "いつもの")
+	await _settle()
+	# 型の違う保存は使わず、今の並びも変えない。
+	var odd := before.duplicate(true)
+	odd.closed = true
+	var now := Presets.snapshot(layout)
+	_check(not Presets.apply(layout, odd) and Presets.snapshot(layout).areas == now.areas, "型の違う保存は使わない")
+	odd = before.duplicate(true)
+	odd.groups = [{"tabs": ["timeline", "timeline", "inspector"], "active": 3}]
+	odd.offsets = {"x": [1], "y": "a"}
+	odd.detached = {"color": {"maximized": "yes"}}
+	_check(Presets.apply(layout, odd) and layout._groups.size() == 1 and layout._groups[0].tabs == ["timeline"] and not layout._offsets.has("x"), "おかしな所は捨てて使う")
+	layout._integrate("color")
+	await _settle()
+	# 壊れた設定ファイルには上書きしない。
+	var keep := FileAccess.get_file_as_string(Presets.PATH)
+	FileAccess.open(Presets.PATH, FileAccess.WRITE).store_string("[layouts\n壊れた")
+	_check(not Presets.save_layout("新しい", {}), "壊れた設定には書かない")
+	FileAccess.open(Presets.PATH, FileAccess.WRITE).store_string(keep)
+	for extra: String in ["別窓あり", "閉じた別窓"]:
+		Presets.delete_layout(extra)
 	# 合わない保存（パネルが欠けている）は使わない。
 	var broken := before.duplicate(true)
 	broken.areas[0].erase("scenes")

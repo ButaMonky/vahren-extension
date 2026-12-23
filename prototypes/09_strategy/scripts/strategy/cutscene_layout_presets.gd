@@ -33,7 +33,9 @@ static func load_layout(layout_name: String) -> Dictionary:
 
 static func save_layout(layout_name: String, data: Dictionary) -> bool:
 	var file := ConfigFile.new()
-	file.load(PATH)
+	# 読めない（壊れた）設定に上書きすると、ほかの保存が消えるので書かない。ファイルが無いだけなら新しく作る。
+	if FileAccess.file_exists(PATH) and file.load(PATH) != OK:
+		return false
 	file.set_value(SECTION, layout_name, data)
 	return file.save(PATH) == OK
 
@@ -80,51 +82,95 @@ static func valid(layout: Control, data: Dictionary) -> bool:
 	return seen.size() == layout._panels.size()
 
 
-# 並びを戻す。合わない保存なら何もしないで false。
-static func apply(layout: Control, data: Dictionary) -> bool:
+# 保存から、戻す並びを組み立てる。合わない・型の違う所があれば空を返す（今の並びには触れない）。
+static func plan(layout: Control, data: Dictionary) -> Dictionary:
 	if not valid(layout, data):
-		return false
-	for id: String in layout._windows.keys():
-		layout._integrate(id)
-	var was_open: bool = not layout._closed.has("player")
-	layout._areas = (data.areas as Array).duplicate(true)
+		return {}
+	var areas: Array = (data.areas as Array).duplicate(true)
 	var closed := {}
-	for id: Variant in data.get("closed", []):
+	var saved_closed: Variant = data.get("closed", [])
+	if not saved_closed is Array:
+		return {}
+	for id: Variant in saved_closed:
 		if id is String and layout._panels.has(id):
 			closed[id] = true
-	layout._closed = closed
+	var area_of := {}
+	for i in areas.size():
+		for id: String in areas[i]:
+			area_of[id] = i
+	# タブのまとまり：同じエリアの開いたパネルだけ、重ねて数えない。
 	var groups: Array[Dictionary] = []
-	for group: Variant in data.get("groups", []):
+	var grouped := {}
+	var saved_groups: Variant = data.get("groups", [])
+	if not saved_groups is Array:
+		return {}
+	for group: Variant in saved_groups:
 		if not group is Dictionary or not group.get("tabs") is Array:
 			continue
-		var tabs: Array = (group.tabs as Array).filter(func(id: Variant) -> bool: return id is String and layout._panels.has(id))
+		var tabs: Array = []
+		for id: Variant in group.tabs:
+			if id is String and layout._panels.has(id) and not closed.has(id) and not grouped.has(id) \
+					and (tabs.is_empty() or area_of[id] == area_of[tabs[0]]):
+				tabs.append(id)
+				grouped[id] = true
 		if tabs.is_empty():
 			continue
-		var active: String = String(group.get("active", tabs[0]))
-		groups.append({"tabs": tabs, "active": active if tabs.has(active) else String(tabs[0])})
-	layout._groups = groups
+		var active: Variant = group.get("active")
+		groups.append({"tabs": tabs, "active": active if active is String and tabs.has(active) else String(tabs[0])})
+	var offsets := {}
+	var saved_offsets: Variant = data.get("offsets", {})
+	if saved_offsets is Dictionary:
+		for key: Variant in saved_offsets:
+			var value: Variant = saved_offsets[key]
+			if (key is String or key is StringName) and (value is int or value is float):
+				offsets[key] = int(value)
+	var detached := {}
+	var saved_detached: Variant = data.get("detached", {})
+	if saved_detached is Dictionary:
+		for id: Variant in saved_detached:
+			if not id is String or not layout._panels.has(id) or grouped.has(id):
+				continue
+			var item: Variant = saved_detached[id]
+			var entry := {"maximized": false}
+			if item is Dictionary:
+				if item.get("rect") is Rect2i:
+					entry.rect = item.rect
+				entry.maximized = item.get("maximized") is bool and item.maximized
+			detached[id] = entry
+	return {"areas": areas, "closed": closed, "groups": groups, "offsets": offsets, "detached": detached}
+
+
+# 並びを戻す。合わない保存なら何もしないで false。
+static func apply(layout: Control, data: Dictionary) -> bool:
+	var target := plan(layout, data)
+	if target.is_empty():
+		return false
+	# 今の別窓は全部エリアへ戻す。消える途中の窓と、新しく作る同じ名前の窓がぶつからないよう、古い窓は改名しておく。
+	for id: String in layout._windows.keys():
+		var window: Window = layout._windows[id]
+		layout._integrate(id)
+		window.name = "StoryWindowClosing_" + id
+	var was_open: bool = not layout._closed.has("player")
+	layout._areas = target.areas
+	layout._closed = target.closed
+	layout._groups = target.groups
 	# _arrange は今の境界の位置を先に覚え直すので、今の枠の境界にも保存した位置を入れておく。
-	var offsets: Variant = data.get("offsets", {})
-	if offsets is Dictionary:
-		layout._offsets.merge(offsets, true)
-		if layout._frame != null:
-			_set_offsets(layout._frame, offsets)
+	layout._offsets.merge(target.offsets, true)
+	if layout._frame != null:
+		_set_offsets(layout._frame, target.offsets)
 	layout._arrange()
 	if was_open and layout._closed.has("player"):
 		layout.player_closed.emit(layout._panels.get("player"))
-	var detached: Variant = data.get("detached", {})
-	if detached is Dictionary:
-		for id: Variant in detached:
-			if not id is String or not layout._panels.has(id) or layout._closed.has(id):
-				continue
-			var item: Variant = detached[id]
-			if item is Dictionary and item.get("rect") is Rect2i:
-				layout._last_rect[id] = item.rect
-			if item is Dictionary and item.get("maximized", false) == true:
-				layout._maximized[id] = true
-			else:
-				layout._maximized.erase(id)
-			layout._detach(id)
+	# 別窓は閉じたものも別窓のまま戻す（閉じていれば窓は隠れたまま。次に開くと同じ場所に出る）。
+	for id: String in target.detached:
+		var entry: Dictionary = target.detached[id]
+		if entry.has("rect"):
+			layout._last_rect[id] = entry.rect
+		if entry.maximized:
+			layout._maximized[id] = true
+		else:
+			layout._maximized.erase(id)
+		layout._detach(id)
 	return true
 
 
@@ -165,9 +211,8 @@ static func _rebuild(menu: PopupMenu) -> void:
 
 
 static func _pressed(index: int, menu: PopupMenu, board: Control, reserved: Dictionary) -> void:
-	var text := menu.get_item_text(index)
-	if text == CREATE:
-		ask_name(board, reserved)
+	# 「レイアウトを作成」は上のメニューの共通の操作（actions）が受けるので、ここでは扱わない。
+	if menu.get_item_text(index) == CREATE:
 		return
 	var layout_name: Variant = menu.get_item_metadata(index)
 	if not layout_name is String:
