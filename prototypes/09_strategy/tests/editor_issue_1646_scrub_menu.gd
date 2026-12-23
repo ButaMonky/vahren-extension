@@ -63,10 +63,10 @@ func _exercise_bar(board: Board) -> void:
 	_check(menu.is_item_disabled(7) and menu.is_item_checked(8), "範囲なし")
 	_check(menu.is_item_disabled(3) and menu.is_item_disabled(4) and menu.is_item_disabled(8), "未接続項目を無効化")
 	var speed := menu.get_item_submenu_node(5)
-	_check(speed.item_count == 7, "倍率の候補")
-	var labels := ["×1.0","×1.2","×1.5","×2.0","×3.0","×5.0","×8.0"]
+	_check(speed.item_count == 9, "倍率の候補")
+	var labels := ["×0.25","×0.5","×1.0","×1.2","×1.5","×2.0","×3.0","×5.0","×8.0"]
 	for i in speed.item_count:
-		_check(speed.is_item_disabled(i) and speed.get_item_text(i) == labels[i] and speed.is_item_checked(i) == (i == 0), "速度 " + str(i))
+		_check(not speed.is_item_disabled(i) and speed.get_item_text(i) == labels[i] and speed.is_item_checked(i) == (i == 2), "速度 " + str(i))
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not path.is_empty() and root.size.x == 1920 and win != root:
 		menu.get_texture().get_image().save_png(path)
