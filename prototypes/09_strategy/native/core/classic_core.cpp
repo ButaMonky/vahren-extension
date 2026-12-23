@@ -284,6 +284,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		// 狙う点のばらつき（#1902、原作 0x5483A5）：1発ごと。狙う点が range より遠ければ range の所へ寄せてから
 		// （range 0 は寄せない、仮）、半径 random_space_min〜random_space・向きは乱数の所へずらす。
 		aim = aim0;
+		Vec2 scatter(0, 0);   // このたびの散布の変位（射程へ寄せた分は含めない）
 		// 投げる弾はばらつきがなくても着地点までの距離を range で制限する
 		// （通常 0x548718〜7C8、0x54917A、0x549588）。発動距離 check とは別。
 		// 近い目標と射程省略は従来通り。next_last もこの着地点を起点に使う。
@@ -304,7 +305,8 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			const float turn = world.rand01() * 360.0f;
 			const float lo = std::min(part.random_space_min, part.random_space);
 			const float radius = std::floor(world.rand01() * (part.random_space - lo) + lo);
-			aim = aim + unit_at(turn) * radius;
+			scatter = unit_at(turn) * radius;
+			aim = aim + scatter;
 		}
 		Vec2 base = aim - origin;
 		base = base.length_sq() > 1e-6f ? base.normalized() : Vec2(1, 0);
@@ -369,6 +371,10 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		const bool scatter_here = classic_moves_as_missile(part.func) && part.movetype == CLASSIC_MOVE_STRAIGHT && part.range == 0;
 		s.pos = (part.joint_skill || scatter_here) && part.speed == 0 && part.random_space > 0 ?
 				origin + (aim - aim0) : origin;
+		// origin を持つ静止弾は、射程があっても散布の変位を置く位置にも足す（原作 0x580280、#2717）。
+		if (part.origin && !part.joint_skill && !scatter_here && classic_moves_as_missile(part.func) &&
+				part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 && part.random_space > 0)
+			s.pos = origin + scatter;
 		// 0x58053A。対象を渡された静止中継は対象の中心で次を選ぶ。
 		// 検出後の再照準に限定し、術者に付く部品や散布位置は動かさない。
 		if (classic_moves_as_missile(part.func) && part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 &&
