@@ -325,6 +325,29 @@ func _section_moves() -> void:
 	_check(_shot == before, "枠のドラッグも元に戻せる")
 	_guide.section_pin = {}
 	_guide.queue_redraw()
+	# AviUtl2 の解析（PR #2539）：Ctrl を押して枠をつかむと、その物の本体をつかんで軌跡ごと動かす。
+	track = _shot.tracks[_index(ACTOR)]
+	count = _history()
+	var snapping: bool = _guide.get("snap_enabled")
+	_guide.set("snap_enabled", false)
+	_drag(middle, middle + _delta(Vector2(-60, 25)), false, false, true)
+	_guide.set("snap_enabled", snapping)
+	_check(absf(float(track.keys.x[0][1]) - 540.0) < 0.5 and absf(float(track.keys.x[1][1]) - 840.0) < 0.5
+		and absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[0][1]) - 825.0) < 0.5
+		and absf(float(track.keys.y[1][1]) - 725.0) < 0.5 and track.keys.x.size() == 3 and _history() == count + 1,
+		"Ctrl を押して枠をつかむと、本体と同じく全部の中間点に同じ量を足す")
+	_work.undo_edit()
+	_check(_shot == before, "Ctrl＋枠のドラッグも元に戻せる")
+	_guide.section_pin = {}
+	# 重なった本体どうしは、中心が押した所に近い（_pick_score の小さい）物を先につかむ。同じなら選んでいる物。
+	var near_body := {"id": "near", "score": 10.0, "layer": 1}
+	var far_body := {"id": "far", "score": 500.0, "layer": 0}
+	var chosen := {"id": ACTOR, "score": 10.0, "layer": 2}
+	_check(bool(_guide.call("_body_pick_before", near_body, far_body))
+		and not bool(_guide.call("_body_pick_before", far_body, near_body))
+		and bool(_guide.call("_body_pick_before", chosen, near_body)),
+		"重なった本体は中心の近い物を先につかみ、同じ近さなら選んでいる物、次に手前の物")
+	_guide.queue_redraw()
 	await _same_value_boxes()
 	# 枠のドラッグで足したキーは分けた区間の移動方法を受け継ぎ、元の位置へ戻すと消える。
 	track = _shot.tracks[_index(ACTOR)]
