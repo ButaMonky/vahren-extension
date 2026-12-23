@@ -105,7 +105,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	if (p.slow_time == 0) p.slow_time = 1;
 	// 吹き飛ばし・当たる相手（#1892）。knock_speed は px/コマ（GDScript が原作の数 × 0.01 にしてから渡す。0 は既定）。
 	p.knock = whole("knock", 0, -100000, 100000);
-	p.knock_speed = num("knock_speed", 0, 0, 100000);
+	p.knock_speed = num("knock_speed", 0, -100000, 100000);   // 負は「1区間を1コマ」（#2315）
 	p.knock_power = whole("knock_power", 0, -1, 100000000);
 	p.attack_us = whole("attack_us", 0, 0, 7);
 	p.wait_time2 = whole("wait_time2", 0, -100000, 100000);       // 弾の出し方（#1902）

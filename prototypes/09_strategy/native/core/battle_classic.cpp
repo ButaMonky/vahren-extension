@@ -266,7 +266,8 @@ struct Battle::ClassicBridge : ClassicWorld {
 		ClassicKnock &k = o.classic_knock;
 		k.dir = part.knock < 0 ? dir * -1.0f : dir;
 		k.left = (float)std::abs((int64_t)part.knock);
-		k.speed = part.knock_speed > 0.0f ? part.knock_speed : CLASSIC_KNOCK_SPEED;
+		// 0 だけ既定の速さ（原作 0x5784F5–51A）。負の速さはそのまま持ち、動きで「1区間を1コマ」にする（#2315）。
+		k.speed = part.knock_speed != 0.0f ? part.knock_speed : CLASSIC_KNOCK_SPEED;
 		b.has_classic_knocks = true;
 	}
 	float rand01() override { return b.rng.randf(); }
@@ -1210,7 +1211,7 @@ void Battle::advance_classic_slides() {
 	has_classic_slides = any;
 }
 
-// 吹き飛ばされている兵を動かす（#1892、原作 0x57ABB2〜0x57AD36）。1コマに speed px、進めない所では動かずに残りを減らす。
+// 吹き飛ばされている兵を動かす（#1892、原作 0x57ABB2〜0x57AD36）。1コマに speed px（負は1コマに1区間）、進めない所では動かずに残りを減らす。
 // 原作は一度に動く長さ（4 px 以上）を決めて道を調べ、塞がっていたらその長さを半分にして残りから引く。ここでは刻みの分を引く（仮）。
 void Battle::advance_classic_knocks() {
 	const float frames = classic_frames_per_tick();   // 1 刻みに進む原作のコマ（#2129）
@@ -1224,10 +1225,23 @@ void Battle::advance_classic_knocks() {
 		}
 		// 吹き飛ばされている間は歩数（原作 +0x1868C）を減らす（原作は1コマに1、0x5458FE〜0x545963・0x57AA00。Ex は1刻みに1）。
 		if (u.classic_charge > 0 && classic_counts_steps(types[u.type])) u.classic_charge--;
-		const float want = std::min(k.left, k.speed * frames);
-		const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
-		if (lunge_path_open(u, goal)) u.pos = goal;
-		k.left -= want;
+		if (k.speed > 0.0f) {
+			const float want = std::min(k.left, k.speed * frames);
+			const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
+			if (lunge_path_open(u, goal)) u.pos = goal;
+			k.left -= want;
+		} else {
+			// 負の速さ（#2315、原作 0x57ABB2・0x579150）：区間のコマ数 max(1, trunc(距離/速さ+0.5)) が1になるので、
+			// 長さ L＝max(4, min(残り, 半径)) の区間を1コマに1つ進む。区間ごとに道を調べ、塞がったらその区間を引いて止まる。
+			for (float budget = frames; budget > 1e-4f && k.left > 1e-4f; budget -= 1.0f) {
+				const float seg = std::max(4.0f, std::min(k.left, u.radius * CLASSIC_PX));
+				const float want = std::min(k.left, seg * std::min(1.0f, budget));
+				const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
+				k.left -= want;
+				if (!lunge_path_open(u, goal)) break;
+				u.pos = goal;
+			}
+		}
 		if (k.left <= 1e-4f) k = ClassicKnock{};
 		else any = true;
 	}

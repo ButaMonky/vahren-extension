@@ -95,7 +95,7 @@ struct ClassicPart {
 	float slow_per = 75;
 	int slow_time = 1;
 	// 吹き飛ばし（#1892、原作 +0x1E8・+0x1F0・+0x1F8）。当たって倒れなかった相手を knock px 動かす（負は引き寄せる）。
-	// knock_speed：1コマに進む px（原作の数×0.01。0 以下は既定 CLASSIC_KNOCK_SPEED）。knock_power：相手の no_knock との乱数の勝負。
+	// knock_speed：1コマに進む px（原作の数×0.01。0 は既定 CLASSIC_KNOCK_SPEED、負は1コマに1区間＝体の半径・4px 以上、#2315）。knock_power：相手の no_knock との乱数の勝負。
 	int knock = 0;
 	float knock_speed = 0;
 	int knock_power = 0;
