@@ -295,6 +295,8 @@ func _fight(game: Node, army: Array, target: String, weak: bool) -> void:
 	_battles.append("%s %d部隊 %s" % [target, army.size(), how])
 	print("　戦闘 ", target, "　", army.size(), "部隊　", how)
 	_check(won != weak, "%s の戦闘が狙いどおり%s" % [target, "負け" if weak else "勝ち"])
+	# 時間切れで止まったのを負けと取り違えない（時間切れの結末は別の試験で確かめる）。
+	_check(not facts.get("battle_timed_out", false), "%s の戦闘が時間切れでなく決着した" % target)
 
 
 # この道で届くはずの結末（章のID/場面のID）。
@@ -311,7 +313,7 @@ func _expected_ends(id: String, faction: String) -> Array:
 	if _plan == "win":
 		return ["w_end_open/ending" if west else "e_end_three/ending"]
 	var chapter := prefix + ("_field" if _plan == "lose" else "_siege")
-	return [chapter + "/" + chapter + "_loss_end", chapter + "/" + chapter + "_timeout_end"]
+	return [chapter + "/" + chapter + "_loss_end"]
 
 
 # 止まった場所（章・場面・種類）を1行にする。
