@@ -96,6 +96,9 @@ var _script_players := {}  # id → {player, name, volume, age}
 var _script_sound_streams := {}
 var _script_sound_requests: Array = []
 var _script_sound_keys := {}  # 前の回に呼ばれた鍵
+# 見えない入れ子の場面を飛ばした回も覚えを残す：子の道順 → その子が最後に呼んだ鍵。
+var _script_sound_children := {}
+var _script_sound_held: Array = []
 var _script_sound_serial := 0
 var _script_sound_time := -1.0
 var _script_sound_dialogue_paused := false
@@ -296,7 +299,7 @@ func present(document: Dictionary) -> void:
 	ScriptControl.clear_global()
 	# 下見の編集の描き直しでは「呼び始め」の覚えを残す。
 	if not editor_backdrop:
-		_script_sound_keys.clear()
+		_forget_script_sounds()
 	if not script_sound:
 		stop_script_sounds()
 	_script_sound_streams.clear()
@@ -432,6 +435,10 @@ func _sync_child_particle_map(child, output: Control, surface: SubViewport) -> v
 
 # 編集画面にだけ、保存する場面を変更せず一時表示と試聴を指定する。
 func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> void:
+	# 下見で新しく消音・単独試聴にしたら、鳴りかけの台本の音も止める（覚えは残す）。
+	if (not solo.is_empty() and solo != _preview_solo) \
+			or muted.keys().any(func(id: String) -> bool: return not _preview_muted.has(id)):
+		stop_script_sounds()
 	_preview_hidden = hidden.duplicate()
 	_preview_muted = muted.duplicate()
 	_preview_solo = solo
@@ -461,8 +468,9 @@ func seek(time: float, playing := false, clock := {}) -> void:
 		ScriptControl.clear_global()
 		follow_store.clear()
 		if not _script_sound_presenting:
-			_script_sound_keys.clear()
+			_forget_script_sounds()
 	_script_sound_requests = []
+	_script_sound_held = []
 	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
 	var document := shot
 	if not _preview_hidden.is_empty():
@@ -486,7 +494,8 @@ func seek(time: float, playing := false, clock := {}) -> void:
 		_collect_dialogue_frames(frame, _dialogue_frames)
 	_apply_frame(frame, _composition_resolution(frame.count))
 	_sync_audio(sounds if is_equal_approx(preview_speed, 1.0) else [], at, rewind)
-	_sync_script_sounds(at, playing)
+	# クリック待ち・選択画面の待ちは playing が偽だが、下見の再生は続いている。
+	_sync_script_sounds(at, playing or bool(clock.get("play_loops", false)))
 	if not playing and not _inside_composition and ScriptShader.deferred_count() != deferred and is_inside_tree() \
 			and not get_tree().process_frame.is_connected(_resample_shaders):
 		get_tree().process_frame.connect(_resample_shaders, CONNECT_ONE_SHOT)
@@ -579,7 +588,12 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var child_audio_clock := float(clock.e) if independent and not clock.is_empty() else audio_clock
 		var play_during_wait: bool = independent and clock.get("play_loops", false)
 		var play_child := (playing or play_during_wait) and (not preview or _preview_solo.is_empty())
+		# 台本の音の覚えは子ごとに持つ（直前オブジェクトなどは音の道順が親と同じなので、道順とは別の名前にする）。
+		var sound_child := str(follow_path + [fragment.get("playback_id", fragment.id)])
+		var gathers := script_sound and _script_sound_quiet == 0 and not _script_sound_presenting
 		if not play_child and not show_child:
+			if gathers:
+				_script_sound_held.append_array(_script_sound_children.get(sound_child, []))
 			continue
 		# フィルタオブジェクトの子画面は同じ場面の上の段なので、音の鍵は親のまま（鳴り直さない）。
 		var child_path := path if fragment.get("filter_object", false) else path + [fragment.get("playback_id", fragment.id)]
@@ -599,9 +613,21 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		# 音を重ねない子（直前オブジェクト・下見で消音した場面）では台本の音も集めない。
 		var quiet := 0 if child_sound else 1
 		_script_sound_quiet += quiet
+		var first_request := _script_sound_requests.size()
+		var first_held := _script_sound_held.size()
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
 			false, allow_trails, child_clock, child_audio_clock, child_sound, child_follow, follow)
 		_script_sound_quiet -= quiet
+		if gathers:
+			if child_sound:
+				var keys := _script_sound_held.slice(first_held)
+				for request: Dictionary in _script_sound_requests.slice(first_request):
+					if request["op"] == "play":
+						keys.append(request["key"])
+				_script_sound_children[sound_child] = keys
+			else:
+				# 下見で消音した場面は、外した時に鳴り直さないよう覚えだけ残す。
+				_script_sound_held.append_array(_script_sound_children.get(sound_child, []))
 		if fragment.has("layer_audio"):
 			_apply_layer_audio(sounds, first_sound, fragment.layer_audio)
 		if show_child:
@@ -4523,6 +4549,17 @@ func stop_script_sounds(name := "") -> void:
 			_release_script_sound(id)
 
 
+# 別の場面を開く時：鳴りかけを止めて、覚えも消す。
+func reset_script_sounds() -> void:
+	stop_script_sounds()
+	_forget_script_sounds()
+
+
+func _forget_script_sounds() -> void:
+	_script_sound_keys.clear()
+	_script_sound_children.clear()
+
+
 # 鳴っている（一時停止中を含む）数。
 func script_sound_count() -> int:
 	_prune_script_sounds()
@@ -4582,6 +4619,9 @@ func _sync_script_sounds(at: float, playing: bool) -> void:
 	if not script_sound:
 		if moved:
 			stop_script_sounds()
+			# 下見で止めて時刻を動かした後の再生では、条件が成り立つ所で改めて鳴らす。
+			if editor_backdrop:
+				_forget_script_sounds()
 		return
 	_apply_script_sound_pause()
 	if _script_sound_dialogue_paused:
@@ -4607,6 +4647,9 @@ func _sync_script_sounds(at: float, playing: bool) -> void:
 			seen[request["key"]] = true
 			if not scrubbed and not _script_sound_keys.has(request["key"]):
 				_start_script_sound(request)
+	for key: String in _script_sound_held:
+		if _script_sound_keys.has(key):
+			seen[key] = true
 	_script_sound_keys = seen
 
 
