@@ -258,7 +258,8 @@ static func _save_named(text: String, board: Control, reserved: Dictionary) -> b
 		board._show_track_status("その名前は使えません。別の名前にしてください。")
 		return false
 	if not save_layout(layout_name, snapshot(board._panel_layout)):
-		board._show_track_status("レイアウトを保存できませんでした。")
+		board._show_track_status("レイアウトを保存できませんでした。設定ファイルが読めない場合は、消すか名前を変えてください：" \
+			+ ProjectSettings.globalize_path(PATH))
 		return false
 	board._show_track_status("今のパネルの並びをレイアウト「%s」として保存しました。" % layout_name)
 	return true
