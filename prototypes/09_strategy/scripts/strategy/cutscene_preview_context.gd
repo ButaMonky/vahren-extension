@@ -127,16 +127,15 @@ static func _open_transport(board: Control) -> void:
 	preload("cutscene_popup_style.gd").shortcut_hint(menu, menu.item_count - 1, "プレビュー再生・一時停止")
 	_action(menu, "一時停止", board._playing, board.pause)
 	_action(menu, "停止", board._play_start >= 0.0, board._stop_preview)
-	_disabled(menu, "繰り返し")
+	_switch(menu, "繰り返し", board.preview_repeat, func(): board.preview_repeat = not board.preview_repeat)
 	_disabled(menu, "再生バッファの最大まで取得して再生")
 	_speeds(menu, board)
 	# 編集時刻を動かすまま、入力窓は再生操作列を置いた窓に出す。
 	var seek := preload("cutscene_seek_dialog.gd").open.bind(board, null, board._preview_row)
 	_action(menu, "指定時間に移動", not board.shot.is_empty(), seek)
 	_action(menu, "フレーム範囲選択を解除", line.frame_range.anchor >= 0, preload("cutscene_ruler_menu.gd")._clear.bind(line))
-	menu.add_check_item("フレーム範囲選択を再生範囲にする")
-	menu.set_item_checked(menu.item_count - 1, true)
-	menu.set_item_disabled(menu.item_count - 1, true)
+	_switch(menu, "フレーム範囲選択を再生範囲にする", board.preview_in_range,
+		func(): board.preview_in_range = not board.preview_in_range)
 	preload("cutscene_popup_style.gd").apply(menu)
 	_show_preview_menu(board, menu)
 

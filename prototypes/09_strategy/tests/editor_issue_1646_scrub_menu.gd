@@ -61,7 +61,7 @@ func _exercise_bar(board: Board) -> void:
 	_check(board.time == 4.0 and not board._playing, "右クリックでシークしない")
 	_check(not menu.is_item_disabled(0) and menu.is_item_disabled(1) and menu.is_item_disabled(2), "再生前")
 	_check(menu.is_item_disabled(7) and menu.is_item_checked(8), "範囲なし")
-	_check(menu.is_item_disabled(3) and menu.is_item_disabled(4) and menu.is_item_disabled(8), "未接続項目を無効化")
+	_check(not menu.is_item_disabled(3) and menu.is_item_disabled(4) and not menu.is_item_disabled(8), "未接続項目だけ無効")
 	var speed := menu.get_item_submenu_node(5)
 	_check(speed.item_count == 9, "倍率の候補")
 	var labels := ["×0.25","×0.5","×1.0","×1.2","×1.5","×2.0","×3.0","×5.0","×8.0"]
