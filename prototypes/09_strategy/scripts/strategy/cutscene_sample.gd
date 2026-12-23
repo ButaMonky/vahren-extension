@@ -16,6 +16,7 @@ const Shake := preload("cutscene_camera_shake.gd")
 const Moves := preload("cutscene_object_motion_effects.gd")
 const Markup := preload("cutscene_text_markup.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
+const ScriptSound := preload("cutscene_script_sound.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -2640,7 +2641,7 @@ static func _glyph_moves(track: Dictionary, pose: Dictionary, body: String, rate
 
 # テキストの物の本文の <?…?> を動かす。obj の値はそのテキストの物の値（時刻・コマ・段など）。
 static func _expand_script_text(track: Dictionary, pose: Dictionary, body: String, key_time: float, shot: Dictionary = {}) -> String:
-	var context := {"options": {"text_object": true}}
+	var context := {"options": {"text_object": true, "sound_object": str(track.get("id", ""))}}
 	# obj.frame などをシーンのフレームレートで数える。
 	if not shot.is_empty():
 		context.shot = shot
@@ -2799,7 +2800,10 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 		var fade := float(options.opacity) * float(count - index + 1) / float(count)
 		var local := when - key_origin(source)
 		var pose := _track_pose(source, local)
+		# 過去の時刻の採時では効果音を集めない（#2673 段階7e）。
+		var heard: Variant = ScriptSound.hold()
 		Moves.apply(track.kind, source, pose, local, _key_horizon(source), [], shot)
+		ScriptSound.restore(heard)
 		# 残像も同じ時刻の標準描画で描く（グループ制御は今まで通り残像には掛けない）。
 		var extra := standard_extra(track.kind, pose)
 		if extra != Transform2D.IDENTITY:
@@ -2850,7 +2854,9 @@ static func _attach_motion_blur(shot: Dictionary, track: Dictionary, at: float, 
 			continue
 		var local := when - key_origin(source)
 		var pose := _track_pose(source, local)
+		var heard: Variant = ScriptSound.hold()
 		Moves.apply(track.kind, source, pose, local, _key_horizon(source), bands, shot)
+		ScriptSound.restore(heard)
 		var extra := standard_extra(track.kind, pose)
 		if extra != Transform2D.IDENTITY:
 			pose.draw_transform = extra

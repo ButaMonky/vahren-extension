@@ -26,6 +26,7 @@ const ScriptRoot := preload("cutscene_script_root.gd")
 const ScriptAudio := preload("cutscene_script_audio.gd")
 const ScriptShader := preload("cutscene_script_shader.gd")
 const ScriptInput := preload("cutscene_script_input.gd")
+const ScriptSound := preload("cutscene_script_sound.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -436,6 +437,31 @@ local function make_input(snapshot)
             local s = (side == "left" or side == "right") and snapshot.sticks and snapshot.sticks[side]
             if not s then return 0, 0 end
             return s.x, s.y
+        end,
+    })
+end
+
+-- sound（#2673 段階7e）：効果音はここでは鳴らさず、呼び出しを sounds に積む（鳴らすのは描画面）。1回の文で 16 件まで。
+local function make_sound(sounds)
+    local function value_of(options, key, fallback, low, high)
+        local v = options and options[key]
+        if type(v) ~= "number" or v ~= v then return fallback end
+        if v < low then return low end
+        if v > high then return high end
+        return v
+    end
+    local function usable_name(name) return type(name) == "string" and name ~= "" and #name <= 512 end
+    return read_only({
+        play = function(name, options)
+            if not usable_name(name) or #sounds >= 16 then return end
+            if type(options) ~= "table" then options = nil end
+            sounds[#sounds + 1] = {op = "play", name = name, volume = value_of(options, "volume", 100, 0, 200),
+                pan = value_of(options, "pan", 0, -100, 100), speed = value_of(options, "speed", 100, 25, 400)}
+        end,
+        stop = function(name)
+            if name == nil then name = "" elseif not usable_name(name) then return end
+            if #sounds >= 16 then return end
+            sounds[#sounds + 1] = {op = "stop", name = name}
         end,
     })
 end
@@ -1645,8 +1671,9 @@ function run_script_control(id, values)
         o.getpixeldata = function() return nil, 0, 0 end
     end
 
+    local sounds = {}
     local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk,
-        input = input_api},
+        input = input_api, sound = make_sound(sounds)},
         {__index = library, __metatable = false})
     -- ---- require("名前")（#2673 段階6a）：作品のフォルダの scripts/名前.lua を、この文と同じ囲いで動かす ----
     -- 1回の文の中で同じ名前は1回だけ動かす。部品は 32 個・合計 256 KiB・入れ子 8 段まで。命令数は本体と合計。
@@ -1708,7 +1735,7 @@ function run_script_control(id, values)
     local anchor_flags = {inout = true, xyz = true, screen = true, small = true, snap = true, target = true}
     local anchor_lines = {line = true, loop = true, star = true, arm = true}
     local anchor_reserved = {obj = true, rand = true, rand1 = true, mes = true, __chunk = true, require = true,
-        input = true}
+        input = true, sound = true}
 
     local function finite(v)
         return type(v) == "number" and v == v and v ~= huge and v ~= -huge
@@ -1877,7 +1904,7 @@ function run_script_control(id, values)
     if pany and popen[1] and popen[1] > 0 and pixel_pending(1) == 1 then px_emit(1, true) end
     local result = {problem = "", mes_text = mes_text, chunk_at = chunk_at, effects = effects, list = list, logs = logs, obj_changed = obj_changed,
         effect_all = effect_all, reads_frame = reads_frame, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm,
-        anchors = anchors, anchor_over = anchor_over}
+        anchors = anchors, anchor_over = anchor_over, sounds = sounds}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz", "sx", "sy"}) do
         local value = tonumber(o[name])
         if value == nil or value ~= value or value == huge or value == -huge then
@@ -2518,9 +2545,12 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 	var shown: Variant = given.get("option_values", {})
 	var frame_key := ""
 	var object_key := ""
+	var sound_object := ""
 	if shown is Dictionary:
 		frame_key = str(shown.get("frame_key", ""))
 		object_key = str(shown.get("object_key", ""))
+		# 効果音の「1回だけ」を見分ける物の id（本文の <?…?> は frame_key を持たないので sound_object）。
+		sound_object = str(shown.get("sound_object", frame_key.substr(frame_key.find("|") + 1)))
 	Pixels.begin(object_key, null, frame_key.substr(0, maxi(frame_key.find("|"), 0)))
 	ScriptShader.begin(body, object_key, frame_key)
 	_compute_body = body
@@ -2535,6 +2565,7 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		if line is Dictionary:
 			_print_line(str(line.get("level", "@info")), str(line.get("text", "")))
 	if str(result.get("problem", "")).is_empty():
+		ScriptSound.collect(_list(result.get("sounds", [])), sound_object)
 		_finish_list(result)
 		result["anchors"] = _anchor_records(result.get("anchors", []), str(parsed.block))
 		if bool(result.get("anchor_over", false)):
