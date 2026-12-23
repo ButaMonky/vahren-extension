@@ -40,7 +40,7 @@ func _run() -> void:
 	await _not_delivered()
 	await _scene_change()
 	await _leaving()
-	await _pad_does_not_advance()
+	await _pad_advances()
 	print("ゲームの演出画面のキー　成功 %d 失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -303,11 +303,12 @@ func _leaving() -> void:
 	player.free()
 
 
-func _pad_does_not_advance() -> void:
+func _pad_advances() -> void:
 	var player: Control = await _open(_doc())
 	_pad(JOY_BUTTON_A)
 	await _frame()
-	_check(player._stop_state.waiting, "パッドの下ボタンでは進まない（7d-3 の前）")
+	# 7d-3 からパッドの下ボタンで話が進む（仕様 7章の項目9）。同じ場面の続きなら Space と同じく1と数える。
+	_check(not player._stop_state.waiting, "パッドの下ボタンで進む")
 	_check(_presses(player, "ok") == 1, "ok は数える")
 	_pad(JOY_BUTTON_A, false)
 	player.free()
