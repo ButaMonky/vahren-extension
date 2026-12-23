@@ -3,6 +3,7 @@ extends Control
 
 const Cuts := preload("cutscene_sample.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
+const ScriptSound := preload("cutscene_script_sound.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptShader := preload("cutscene_script_shader.gd")
@@ -81,6 +82,25 @@ var _sounds := {}
 # 編集窓だけが変更する試聴用の倍率。作品のミックスと出力バスは共有しない。
 var monitor_gain := 1.0
 var _playing := {}
+# 台本の効果音（#2673 段階7e）。音の帯の _playing とは別に持つ（_sync_audio が帯に無い id を止めるため）。
+const SCRIPT_SOUND_NAME_LIMIT := 5
+const SCRIPT_SOUND_LIMIT := 32
+const SCRIPT_SOUND_SECONDS := 30.0
+const SCRIPT_SOUND_LOG_LIMIT := 256
+# ファイルの長さの記憶：鍵 [場所, 変更時刻] → 秒。ログは同じ名前で1回だけ。
+static var _script_sound_lengths := {}
+static var _script_sound_warned := {}
+var script_sound := false  # 台本の音を鳴らす画面だけ真
+var script_sound_log: Array[Dictionary] = []  # 試験用。256 件まで
+var _script_players := {}  # id → {player, name, volume, age}
+var _script_sound_streams := {}
+var _script_sound_requests: Array = []
+var _script_sound_keys := {}  # 前の回に呼ばれた鍵
+var _script_sound_serial := 0
+var _script_sound_time := -1.0
+var _script_sound_dialogue_paused := false
+var _script_sound_presenting := false
+var _script_sound_quiet := 0
 # 動画ファイルの物の再生器（帯ごと）。
 var _videos: RefCounted
 var _audio_origins := {}
@@ -264,6 +284,7 @@ func _exit_tree() -> void:
 	for id in _playing.keys():
 		_stop_audio(id)
 	_audio_origins.clear()
+	stop_script_sounds()
 
 
 func present(document: Dictionary) -> void:
@@ -273,6 +294,12 @@ func present(document: Dictionary) -> void:
 	_pixel_resample_time = -1.0
 	# スクリプト制御の global（全部のスクリプトで共用の表）は、作品を出し直したときに空へ戻す。
 	ScriptControl.clear_global()
+	# 下見の編集の描き直しでは「呼び始め」の覚えを残す。
+	if not editor_backdrop:
+		_script_sound_keys.clear()
+	if not script_sound:
+		stop_script_sounds()
+	_script_sound_streams.clear()
 	ScriptAssets.clear()
 	_drop_frame_buffer()
 	_drop_below_pictures()
@@ -302,7 +329,10 @@ func present(document: Dictionary) -> void:
 	_particle_map_views.clear()
 	_pose = {}
 	_frame_buffer_draw_pose = {}
+	# この中の採時では台本の音を集めない（覚えも鳴っている音も変えない）。
+	_script_sound_presenting = true
 	seek(0.0)
+	_script_sound_presenting = false
 
 
 # 戦場に取り込まれたときだけ、表示先の地図とカメラを受け取る。
@@ -321,6 +351,7 @@ func _init() -> void:
 
 # 再生位置を止めたまま、両方の地図の移動と拡大を反映する。
 func _process(delta: float) -> void:
+	_advance_script_sounds(delta)
 	_resample_pixels()
 	if _choice_motion != null:
 		advance_choice(delta)
@@ -429,6 +460,9 @@ func seek(time: float, playing := false, clock := {}) -> void:
 	if rewind and at <= 0.0:
 		ScriptControl.clear_global()
 		follow_store.clear()
+		if not _script_sound_presenting:
+			_script_sound_keys.clear()
+	_script_sound_requests = []
 	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
 	var document := shot
 	if not _preview_hidden.is_empty():
@@ -452,6 +486,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 		_collect_dialogue_frames(frame, _dialogue_frames)
 	_apply_frame(frame, _composition_resolution(frame.count))
 	_sync_audio(sounds if is_equal_approx(preview_speed, 1.0) else [], at, rewind)
+	_sync_script_sounds(at, playing)
 	if not playing and not _inside_composition and ScriptShader.deferred_count() != deferred and is_inside_tree() \
 			and not get_tree().process_frame.is_connected(_resample_shaders):
 		get_tree().process_frame.connect(_resample_shaders, CONNECT_ONE_SHOT)
@@ -465,7 +500,10 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	_sample_count += 1
 	ScriptShader.scope = "%d:%d" % [get_instance_id(), _sample_count]
 	ScriptInput.use(input_snapshot, follow, str(follow_path))
+	if script_sound and _script_sound_quiet == 0 and not _script_sound_presenting:
+		ScriptSound.use(_script_sound_requests, document, shot, str(follow_path))
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
+	ScriptSound.use(null)
 	Pixels.use(null)
 	ScriptInput.use({})
 	ScriptShader.scope = ""
@@ -530,8 +568,10 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 					continue
 				# 残像の音と、残像の中にある残像は重複させない。
 				# 残像は覚えの写しを使い、本体の覚えを過去の位置へ進めない。
+				_script_sound_quiet += 1
 				var past := _sample_frame(ghost.shot, ghost.time, [], sounds, false, true, false, false, {}, -1.0, true,
 					child_follow, follow.duplicate(true) if follow is Dictionary else null)
+				_script_sound_quiet -= 1
 				children.append(_composition_frame(ghost, past))
 				count += past.count + 1 + int(not ghost.get("outline", {}).is_empty())
 		var show_child := visible_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
@@ -556,8 +596,12 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var child_sound: bool = sound_branch and not fragment.get("silent", false) and (not preview or fragment.get("filter_object", false)
 			or not _preview_muted.has(fragment.id))
 		var first_sound := sounds.size()
+		# 音を重ねない子（直前オブジェクト・下見で消音した場面）では台本の音も集めない。
+		var quiet := 0 if child_sound else 1
+		_script_sound_quiet += quiet
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
 			false, allow_trails, child_clock, child_audio_clock, child_sound, child_follow, follow)
+		_script_sound_quiet -= quiet
 		if fragment.has("layer_audio"):
 			_apply_layer_audio(sounds, first_sound, fragment.layer_audio)
 		if show_child:
@@ -3780,6 +3824,8 @@ func stop_message_voice(track: String, row: String, path: Array = []) -> void:
 func pause_dialogue_audio(paused: bool) -> void:
 	for player: AudioStreamPlayer in _playing.values():
 		player.stream_paused = paused
+	_script_sound_dialogue_paused = paused
+	_apply_script_sound_pause()
 
 
 # 編集した窓の色・角丸または画像を、テキストと同じ座標で描く。
@@ -4450,7 +4496,11 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 
 # 保持していたプレーヤーと、そのプレーヤーだけの定位バスを解放する。
 func _stop_audio(id: Variant) -> void:
-	var player: AudioStreamPlayer = _playing[id]
+	_release_player(id, _playing[id])
+	_playing.erase(id)
+
+
+func _release_player(id: Variant, player: AudioStreamPlayer) -> void:
 	player.stop()
 	_audio_monos.erase(id)
 	if _audio_panners.erase(id):
@@ -4458,7 +4508,187 @@ func _stop_audio(id: Variant) -> void:
 		if index > 0:
 			AudioServer.remove_bus(index)
 	player.queue_free()
-	_playing.erase(id)
+
+
+# ---- 台本の効果音（#2673 段階7e） ----
+# 偽にした時は鳴っている音を一時停止する。
+func set_script_sound(enabled: bool) -> void:
+	script_sound = enabled
+	_apply_script_sound_pause()
+
+
+func stop_script_sounds(name := "") -> void:
+	for id: String in _script_players.keys():
+		if name.is_empty() or _script_players[id]["name"] == name:
+			_release_script_sound(id)
+
+
+# 鳴っている（一時停止中を含む）数。
+func script_sound_count() -> int:
+	_prune_script_sounds()
+	return _script_players.size()
+
+
+func script_sound_paused_count() -> int:
+	_prune_script_sounds()
+	return _script_players.values().filter(func(entry: Dictionary) -> bool: return entry["player"].stream_paused).size()
+
+
+func script_sound_gains() -> Array[float]:
+	var result: Array[float] = []
+	for entry: Dictionary in _script_players.values():
+		result.append(entry["player"].volume_linear)
+	return result
+
+
+func _script_sound_paused() -> bool:
+	return _script_sound_dialogue_paused or not script_sound
+
+
+func _apply_script_sound_pause() -> void:
+	for entry: Dictionary in _script_players.values():
+		entry["player"].stream_paused = _script_sound_paused()
+
+
+func _release_script_sound(id: String) -> void:
+	_release_player(id, _script_players[id]["player"])
+	_script_players.erase(id)
+
+
+# 鳴り終わった物と、30 秒鳴った物を片づける。一時停止中は「鳴り終わった」と数えない。
+func _prune_script_sounds() -> void:
+	if _script_sound_paused():
+		return
+	for id: String in _script_players.keys():
+		var entry: Dictionary = _script_players[id]
+		if entry["age"] >= SCRIPT_SOUND_SECONDS or not entry["player"].playing:
+			_release_script_sound(id)
+
+
+func _advance_script_sounds(delta: float) -> void:
+	if _script_players.is_empty() or _script_sound_paused():
+		return
+	for entry: Dictionary in _script_players.values():
+		entry["age"] += delta
+	_prune_script_sounds()
+
+
+# 採時で集めた呼び出しを順に実行する。play は前の回に呼ばれていない鍵だけ。
+func _sync_script_sounds(at: float, playing: bool) -> void:
+	if _script_sound_presenting:
+		return
+	var moved := not is_equal_approx(at, _script_sound_time)
+	_script_sound_time = at
+	if not script_sound:
+		if moved:
+			stop_script_sounds()
+		return
+	_apply_script_sound_pause()
+	if _script_sound_dialogue_paused:
+		return
+	if not is_equal_approx(preview_speed, 1.0) or not _preview_solo.is_empty():
+		stop_script_sounds()
+		return
+	_prune_script_sounds()
+	for entry: Dictionary in _script_players.values():
+		entry["player"].volume_linear = _script_sound_gain(entry["volume"])
+	# 下見で止めたまま時刻を動かした回は、鳴りかけを止めて、呼び出しは覚えるだけにする。
+	var scrubbed := editor_backdrop and moved and not playing
+	if scrubbed:
+		stop_script_sounds()
+	var seen := {}
+	for request: Dictionary in _script_sound_requests:
+		if request["op"] == "stop":
+			var before := _script_players.size()
+			stop_script_sounds(request["name"])
+			if _script_players.size() < before:
+				_log_script_sound({"op": "stop", "name": request["name"]})
+		elif not seen.has(request["key"]):
+			seen[request["key"]] = true
+			if not scrubbed and not _script_sound_keys.has(request["key"]):
+				_start_script_sound(request)
+	_script_sound_keys = seen
+
+
+func _start_script_sound(request: Dictionary) -> void:
+	var name: String = request["name"]
+	var path := ScriptSound.resolve(name, request["shot"], request["outer"])
+	var record := {"op": "skip", "name": name, "path": path, "volume": request["volume"], "pan": request["pan"],
+		"speed": request["speed"], "reason": ""}
+	var same := _script_players.values().filter(func(entry: Dictionary) -> bool: return entry["name"] == name).size()
+	var stream: AudioStream = null
+	if not path.is_empty():
+		var length := _script_sound_length(path)
+		if length > SCRIPT_SOUND_SECONDS:
+			record["reason"] = "long"
+		elif length >= 0.0:
+			stream = _script_sound_stream(path)
+	if stream == null and record["reason"] == "":
+		record["reason"] = "missing"
+	elif stream != null and (same >= SCRIPT_SOUND_NAME_LIMIT or _script_players.size() >= SCRIPT_SOUND_LIMIT):
+		record["reason"] = "limit"
+	if record["reason"] != "":
+		if record["reason"] != "limit" and not _script_sound_warned.has(name) and _script_sound_warned.size() < 256:
+			_script_sound_warned[name] = true
+			push_warning("[スクリプト制御] 効果音を鳴らせません（%s）：%s" % [record["reason"], name.left(128)])
+		_log_script_sound(record)
+		return
+	var player := AudioStreamPlayer.new()
+	add_child(player)
+	player.stream = stream
+	player.pitch_scale = float(request["speed"]) / 100.0
+	_script_sound_serial += 1
+	var id := "script_sound:%d" % _script_sound_serial
+	_sync_audio_pan({"id": id, "pose": {"pan": request["pan"]}, "track": {}}, player)
+	player.volume_linear = _script_sound_gain(request["volume"])
+	player.play()
+	_script_players[id] = {"player": player, "name": name, "volume": request["volume"], "age": 0.0}
+	record["op"] = "play"
+	record["gain"] = player.volume_linear
+	_log_script_sound(record)
+
+
+# 呼び出しの大きさ × 場面の「効果音」× 下見の音量 ×（ゲームでは）プレイヤー設定の「効果音」。
+func _script_sound_gain(volume: float) -> float:
+	var mix: Dictionary = shot.get("audio_mix", {})
+	var player_gain := 1.0
+	var bridge := get_node_or_null("/root/Bridge") if apply_player_audio_settings else null
+	if bridge != null:
+		player_gain = clampf(float(bridge.setting(PLAYER_AUDIO_SETTINGS["sfx"], 100)), 0.0, 100.0) / 100.0
+	return maxf(0.0001, volume / 100.0 * (float(mix.get("sfx", 100.0)) / 100.0)) * monitor_gain * player_gain
+
+
+func _script_sound_length(path: String) -> float:
+	var key := [path, FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0]
+	if not _script_sound_lengths.has(key):
+		var size := 0
+		if FileAccess.file_exists(path):
+			var file := FileAccess.open(path, FileAccess.READ)
+			size = file.get_length() if file != null else 0
+		var readable := size <= ScriptAssets.FILE_LIMIT and (FileAccess.file_exists(path) or ResourceLoader.exists(path))
+		_script_sound_lengths[key] = probe_audio_length(path) if readable else -1.0
+	return _script_sound_lengths[key]
+
+
+# 繰り返しの指定があるファイルは、写しを作って切る。
+func _script_sound_stream(path: String) -> AudioStream:
+	if _script_sound_streams.has(path):
+		return _script_sound_streams[path]
+	var stream := load_audio(path)
+	if stream is AudioStreamWAV and stream.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+		stream = stream.duplicate()
+		stream.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	elif (stream is AudioStreamOggVorbis or stream is AudioStreamMP3) and stream.loop:
+		stream = stream.duplicate()
+		stream.loop = false
+	_script_sound_streams[path] = stream
+	return stream
+
+
+func _log_script_sound(record: Dictionary) -> void:
+	if script_sound_log.size() >= SCRIPT_SOUND_LOG_LIMIT:
+		script_sound_log.pop_front()
+	script_sound_log.append(record)
 
 
 # 下見の音と同じ読み込み結果から帯の終点を調べる。

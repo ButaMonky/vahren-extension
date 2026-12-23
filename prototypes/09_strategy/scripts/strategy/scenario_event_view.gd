@@ -94,6 +94,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_canvas = Canvas.new()
 	_canvas.apply_player_audio_settings = apply_player_audio_settings
+	_canvas.script_sound = true  # 台本の効果音（#2673 段階7e）はゲームの演出画面で鳴らす。
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
 	_dialogue_voice = AudioStreamPlayer.new()
