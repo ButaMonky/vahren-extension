@@ -656,6 +656,7 @@ func _set_copy(sim, unit: int, person: String) -> void:
 		return
 	var personal: Variant = squad.get("leader_growth", {})
 	sim._set_unit_growth(unit, def, sim.person_level(person), personal if personal is Dictionary else {}, sim._growth_rules_all, {})
+	sim._refresh_learned(unit)
 
 
 # 保存の写しの表 [[unit, 人材ID], ...]（番号順）。
@@ -688,3 +689,4 @@ func _set_level(sim, unit: int, id: String, level: int) -> void:
 	level = mini(level, Growth.level_cap(def, rules))
 	if level > 1:
 		sim._set_unit_growth(unit, def, level, {}, rules, {})
+	sim._refresh_learned(unit)

@@ -310,6 +310,7 @@ func _change(sim, unit: int, base: String, attack: String, keep_passive := true)
 	if kind < 0:
 		warn_once("type:" + base + "/" + attack, "兵種「%s」と技「%s」の型を作れないため、技を替えられません。" % [base, attack])
 		return false
+	kind = sim._learned_kind(kind, sim._learn_level(unit))   # 覚えた技を持ったまま替える（#2672）
 	if kind == sim.utype[unit]:
 		return true
 	var old: int = sim.utype[unit]
