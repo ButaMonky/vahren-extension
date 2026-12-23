@@ -121,7 +121,7 @@ func _load_moved_saves() -> void:
 		_check(snapshot == _saved_state(saved) and int(game.core.rng.state) == int(saved.rng_state)
 				and game.core.round_no == int(saved.round),
 				label + "の領有・残兵・経験値・ターン・乱数を維持")
-		# 古いセーブは新しい版の台本で続ける（#1130）ので、追加した拠点も入り、F5 は今の版を記録する。
+		# 古いセーブは新しい版の台本で続ける（#1130）ので、台本の拠点には追加分も入り、F5 は今の版を記録する。
 		_check(_asset_paths(game.core.scenario) == relocated and game.map_picture.texture != null
 				and game.core.portable_work.path == path and game.core.portable_work.id == current.id
 				and game.core.scenario.bases.size() == saved.scenario.bases.size() + 1 and not DirAccess.dir_exists_absolute(_folder.path_join("received")),
