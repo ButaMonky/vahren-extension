@@ -6350,6 +6350,8 @@ func _sync_key_controls() -> void:
 			_band_selection.erase(id)
 	if _inspector != null and _current().is_empty():
 		_inspector.refresh()
+	for note: Label in _fields.find_children("StoryMotionMultiNote", "Label", true, false) if _fields != null else []:
+		_sync_motion_multi_note(note)
 	_key_count.text = "キー %d 件・帯 %d 本" % [_key_selection.size(), _band_selection.size()]
 	_action_state(_key_band_stretch, "先に伸縮する帯を選んでください。" if _band_selection.is_empty() else "",
 		"最初の帯を支点に、開始・終了とキーを伸縮します。音源は等速です。")
@@ -8058,7 +8060,9 @@ func _write_playhead_number(track: Dictionary, prop: String, value: float, at: f
 
 
 # #660：移動方法と曲線を、選んでいるほかのキーにも写す。設定できないキーは飛ばして件数を知らせる。
-func _copy_method_to_selection(key: Array) -> void:
+func _copy_method_to_selection(key: Array, source: Array) -> void:
+	if _key_selection.size() < 2 or not _key_selection.has(source):
+		return
 	var method := String(key[2])
 	var skipped := 0
 	for ref: Array in _key_selection:
@@ -8080,8 +8084,14 @@ func _copy_method_to_selection(key: Array) -> void:
 		other.resize(key.size())
 		other[2] = method
 		if key.size() > 3:
-			other[3] = key[3].duplicate(true)
-	_show_track_status("" if skipped == 0 else "選んだキーのうち %d 件は、この移動方法を使えないため変えていません。" % skipped)
+			other[3] = key[3].duplicate(true) if key[3] != null else null
+	_show_track_status("" if skipped == 0 else "選んだキーのうち %d 件は、この移動方法を使えないか、施錠されているため変えていません。" % skipped)
+
+
+func _sync_motion_multi_note(note: Label) -> void:
+	var multiple: bool = _key_selection.size() > 1 and _key_selection.has(note.get_meta(&"ref"))
+	note.visible = multiple
+	note.text = "選んでいるキー %d 件に、同じ移動方法を設定します。" % _key_selection.size()
 
 
 func _motion_fields(key: Array, last: bool, color: bool) -> void:
@@ -8100,16 +8110,18 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 		picker.set_item_tooltip(index, "最後の中間点では、続いて動く移動方法だけ選べます。" if last and id not in Motion.ENDLESS else Terms.other_text(term))
 	picker.select(Motion.METHODS.find(method))
 	var ref := [_current().get("id", ""), channel, float(key[0])]
-	var multiple := _key_selection.size() > 1 and _key_selection.has(ref)
-	if multiple:
-		picker.tooltip_text = "選んでいるキー %d 件に、同じ移動方法を設定します。" % _key_selection.size()
-		_label(picker.tooltip_text)
+	# 範囲選択は設定欄を作り直さないので、案内は別に更新し、写す相手は操作した時点で調べる。
+	var note := Label.new()
+	note.name = &"StoryMotionMultiNote"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.set_meta(&"ref", ref)
+	_fields.add_child(note)
+	_sync_motion_multi_note(note)
 	picker.item_selected.connect(func(index: int):
 		var next: String = Motion.METHODS[index]
 		var before := _edit_view()
 		MovementMenu.set_method(key, next)
-		if multiple:
-			_copy_method_to_selection(key)
+		_copy_method_to_selection(key, ref)
 		_rebuild()
 		_changed("移動方法を変更", before))
 	if method in Motion.ENDLESS:
@@ -8130,8 +8142,7 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 			if kind == "curve":
 				key[3] = handles
 			picker.select(Motion.METHODS.find(kind))
-			if multiple:
-				_copy_method_to_selection(key)
+			_copy_method_to_selection(key, ref)
 			_changed("キーの曲線を変更"))
 		_curve_panel.bind_source(ease, _row_title(channel, _current()))
 	if not last and method in Motion.TIMED:

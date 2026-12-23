@@ -35,6 +35,30 @@ func _run() -> void:
 		board.undo_edit()
 		await _settle()
 		_check(board.shot == original, "Undo 一回で戻る")
+	# 1件だけ選んで欄を作り、その後の範囲選択でも写る。範囲から外れれば写らない。
+	board._select_key_ref(["t1", "x", 0.0], false)
+	await _settle()
+	board._select_key_range(0.0, 4.0, false)
+	await _settle()
+	var note := board.find_child("StoryMotionMultiNote", true, false) as Label
+	_check(note != null and note.visible and note.text.contains("3 件"), "範囲選択で件数を更新")
+	picker = board.find_child("StoryMotionMethod", true, false) as OptionButton
+	var fixed := Motion.METHODS.find("step")
+	picker.item_selected.emit(fixed)
+	await _settle()
+	var after: Array = board.shot.tracks[0].keys.x
+	_check(after[1][2] == "step" and after[2][2] == "step", "範囲選択でも適用")
+	board.undo_edit()
+	await _settle()
+	board._select_key_ref(["t1", "x", 0.0], false)
+	await _settle()
+	board._select_key_range(2.0, 4.0, false)
+	await _settle()
+	picker = board.find_child("StoryMotionMethod", true, false) as OptionButton
+	picker.item_selected.emit(fixed)
+	await _settle()
+	after = board.shot.tracks[0].keys.x
+	_check(after[1][2] == "linear" and after[2][2] == "in", "選択から外れたキーの欄は、ほかに写さない")
 	board.free()
 	print("複数キーの移動方法 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
