@@ -5,9 +5,12 @@ const Cuts := preload("cutscene_sample.gd")
 const Layers := preload("cutscene_layers.gd")
 const Keys := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
+const Clock := preload("cutscene_clock.gd")
 const EXTRACT := "オブジェクトを切り出し"
 const COMMANDS := {"選択範囲を切り取り": false, "選択範囲を切り取りして詰める": true}
 const EPS := 0.0000001
+const LOCKED_LAYER := "ロックした段の帯は動かしていません。"
+const LOCKED_LAYER_LENGTH := "場面の長さは、残した帯の終わりより短くしていません。"
 
 
 static func available(board: Control) -> bool:
@@ -96,8 +99,10 @@ static func apply(board: Control, command: String) -> void:
 		if item.has("bone_emitter"):
 			linked[item.bone_emitter.portrait] = true
 	var serial := 0
+	var skipped_locked := false
 	for source: Dictionary in draft.tracks:
 		if locked.has(source.layer) or Layers.reserved(draft, source.layer) or source.end <= first + EPS:
+			skipped_locked = skipped_locked or source.end > first + EPS
 			remaining.append(source)
 			continue
 		var part := source
@@ -134,9 +139,41 @@ static func apply(board: Control, command: String) -> void:
 			if part.has("keys") and part.end - Cuts.key_origin(part) < horizon:
 				part.key_duration = maxf(horizon, part.get("key_duration", 0.0))
 		remaining.append(part)
-	if remaining == draft.tracks:
-		return
+	var tracks_changed: bool = remaining != draft.tracks
 	draft.tracks = remaining
+	var notice := ""
+	var markers_changed := false
+	var length_changed := false
+	if ripple:
+		var moved := _ripple_markers(draft.get("markers", []), first, end)
+		if not moved.problem.is_empty():
+			board._show_track_status(moved.problem)
+			return
+		markers_changed = moved.changed
+		if markers_changed:
+			draft.markers = moved.markers
+		# 場面も切った長さだけ縮める。動かさなかった帯がはみ出す所までは縮めない。
+		var shortened: float = Keys.frame_boundary(draft.duration - (minf(end, draft.duration) - first), line.FPS)
+		var length := maxf(shortened, 1.0 / line.FPS)
+		for item: Dictionary in remaining:
+			length = maxf(length, item.end)
+		length = minf(length, draft.duration)
+		length_changed = draft.duration - length > EPS
+		if length_changed:
+			draft.duration = length
+		# 終端の目印が小数の誤差で長さをはみ出すと、全体が拒否されるので長さにそろえる。
+		if markers_changed:
+			for marker: Dictionary in draft.markers:
+				if marker.get("kind") != "memo" and absf(marker.time - draft.duration) < EPS:
+					marker.time = draft.duration
+		if skipped_locked:
+			notice = LOCKED_LAYER
+			if length - shortened > EPS:
+				notice += LOCKED_LAYER_LENGTH
+	if not tracks_changed and not markers_changed and not length_changed:
+		if not notice.is_empty():
+			board._show_track_status(notice)
+		return
 	var problem := Cuts.validate(draft)
 	if problem.is_empty():
 		problem = Composition.replacement_problem(draft, board._project, board._origin)
@@ -149,6 +186,12 @@ static func apply(board: Control, command: String) -> void:
 		board._store_bands(clipboard)
 	var layer: int = board._paste_layer()
 	board.shot.tracks = remaining
+	if length_changed:
+		board.shot.duration = draft.duration
+	if markers_changed:
+		board.shot.markers = draft.markers
+		board._marker_index = -1
+		board._refresh_markers()
 	board._band_selection = {}
 	board._update_kind_choice()
 	board.select_track(-1)
@@ -158,3 +201,27 @@ static func apply(board: Control, command: String) -> void:
 		selection.clear()
 		board.seek(first)
 	board._changed(command, before, true)
+	if not notice.is_empty():
+		board._show_track_status(notice)
+
+
+# 切った範囲より後ろの目印とクリック待ちを、帯と同じだけ前へ移す。
+# 範囲の中の目印は消さず、ロックした目印も動かさないので、その場合は理由を返して全体をやめる。
+static func _ripple_markers(source: Array, first: float, end: float) -> Dictionary:
+	var result := {"markers": [], "changed": false, "problem": ""}
+	for marker: Dictionary in source:
+		if marker.time < first - EPS:
+			result.markers.append(marker)
+			continue
+		var label := "クリック待ち" if marker.get("kind") == Clock.KIND_STOP else "目印"
+		if marker.time < end - EPS:
+			result.problem = "切り取る範囲に%s「%s」があるため詰められません。先に移すか消してください。" % [label, marker.name]
+			return result
+		if marker.get("locked", false):
+			result.problem = "%s「%s」がロックされているため詰められません。" % [label, marker.name]
+			return result
+		var moved := marker.duplicate()
+		moved.time = first + maxf(0.0, marker.time - end)
+		result.markers.append(moved)
+		result.changed = true
+	return result
