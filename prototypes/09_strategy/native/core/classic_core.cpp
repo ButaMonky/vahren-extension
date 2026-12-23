@@ -267,6 +267,15 @@ static bool sound_at_wait_end(const ClassicPart &part) {
 			part.wait_time > 0 && part.wait_time2 == 0 && part.rush <= 1;
 }
 
+// #2534 原作 0x582006（生成）・0x54BA38（通常の更新）：生成時の音は wait_time==0 なら鳴り、
+// 待ちのある弾は待ちが終わった更新でもう一度鳴る。wait_time=0 でも wait_time2 の抽選で待ちが出た弾は
+// 「生成」と「待ち終わり」の2回になる（抽選で待ち0なら生成の1回だけ）。簡易の更新（0x5520B7）には
+// 待ち終わりの音が無いので plain の弾は除く。連射・召喚の光への一般化は未確認なので含めない。
+static bool sound_again_at_wait_end(const ClassicPart &part, bool plain) {
+	return !plain && part.sound >= 0 && part.wait_time == 0 && part.wait_time2 != 0 && part.rush <= 1 &&
+			part.func != CLASSIC_SUMMON;
+}
+
 int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill, int owner, int team, int cast_id,
 		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain, bool contact_heal,
 		bool death_line) {
@@ -1052,7 +1061,8 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		if (shot.wait > 0) {
 			if (--shot.wait == 0) {
 				const ClassicPart &waiting = book.parts[shot.part];
-				if (sound_at_wait_end(waiting)) world.sound(waiting.sound, shot.owner);
+				if (sound_at_wait_end(waiting) || sound_again_at_wait_end(waiting, shot.plain))
+					world.sound(waiting.sound, shot.owner);
 			}
 			continue;
 		}
