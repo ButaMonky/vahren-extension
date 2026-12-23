@@ -53,7 +53,7 @@ const FIELDS := [
 	["onehit", "1回だけ当たる", "bool", 2, "当たったら消える"],
 	["knock", "吹き飛ばし（px）", "num", 2, "当たって倒れなかった相手を、この px だけ動かす（負は引き寄せる）。動く間は行動しない"],
 	["knock_power", "吹き飛ばしの強さ", "num", 2, "0〜この数の乱数が相手の no_knock（兵種の欄）以上なら吹き飛ぶ"],
-	["knock_speed", "吹き飛ばす速さ", "num", 2, "1秒に動く px（100 なら 1コマに 1px）。0 は既定の 400"],
+	["knock_speed", "吹き飛ばす速さ", "num", 2, "1秒に動く px（100 なら 1コマに 1px）。0 は既定の 400。負の数は1コマに大きく（体の半径ずつ）動く"],
 	["slow_per", "使った後の歩く速さ（%）", "mixed", 2, "撃ち手がしばらくこの割合で歩く（既定 75。off＝遅くしない、on＝止まる）"],
 	["slow_time", "遅くなる回数（行動の回）", "mixed", 2, "技を使った後、この回数の行動のあいだ遅くなる（既定 1）"],
 	["attack_us", "当たる相手", "num", 2, "1＝敵でなく味方、2＝反対の側にも、4＝自分にも（足して書く）。7 は自分だけ"],
@@ -772,7 +772,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		_native_status(part, attr_index, out)
 	# 吹き飛ばす速さ（#1892）：原作の数 × 0.01 が 1コマに進む px。
 	var knock_speed: Variant = part.get("knock_speed")
-	if (knock_speed is int or knock_speed is float) and is_finite(float(knock_speed)) and float(knock_speed) > 0.0:
+	# 0 だけ既定（原作 0x5784F5–51A）。負の数も渡す（戦闘側で1区間を1コマで進む、#2315）。
+	if (knock_speed is int or knock_speed is float) and is_finite(float(knock_speed)) and float(knock_speed) != 0.0:
 		out["knock_speed"] = float(knock_speed) * 0.01
 	# 滑る速さ（#2049、原作 0x59ABCE・0x545032）：原作は数 × 0.01 で持つ。sword・status は既定の速さに掛ける倍率、
 	# それ以外は 1コマに進む px。0・書いていないは C++ の既定（4px/コマ）。

@@ -53,6 +53,7 @@ func _values() -> void:
 	_check(p.get("knock") == -40 and p.get("knock_power") == 99 and p.get("attack_us") == 5, "欄をそのまま渡す（%s）" % p)
 	_check(is_equal_approx(float(p.get("knock_speed", 0)), 5.0), "knock_speed は × 0.01 で 1コマの px（%s）" % p.get("knock_speed"))
 	_check(not _part(shot({"knock_speed": 0})).has("knock_speed"), "knock_speed 0 は既定に任せる")
+	_check(is_equal_approx(float(_part(shot({"knock_speed": -2})).get("knock_speed", 0)), -0.02), "負の knock_speed は消さずに渡す（#2315）")
 	_check(UnitStats.no_knock("on") == 1000000 and UnitStats.no_knock(50) == 50 and UnitStats.no_knock(null) == 0,
 		"no_knock：on は 1000000、数はそのまま、無ければ 0")
 
@@ -101,6 +102,12 @@ func _push() -> void:
 	var pull := _make(shot({"knock": -64, "knock_power": 99, "knock_speed": 400}))
 	_run(pull, 90)
 	_check(pull.pos[2].x < start.x - 1.0, "負の knock で引き寄せる（%.2f → %.2f）" % [start.x, pull.pos[2].x])
+	# #2315 負の knock_speed は既定（4px/コマ）ではなく、1コマに1区間（体の半径、4px 以上）進む。
+	var normal := _make(shot({"knock": 2000, "knock_power": 99}))
+	_run(normal, 40)
+	var fast := _make(shot({"knock": 2000, "knock_power": 99, "knock_speed": -2}))
+	_run(fast, 40)
+	_check(fast.pos[2].x > normal.pos[2].x + 0.5, "負の knock_speed は既定より速く飛ぶ（既定 %.2f・負 %.2f）" % [normal.pos[2].x, fast.pos[2].x])
 	var guard := _make(shot({"knock": 64, "knock_power": 99}), {"no_knock": "on"})
 	_run(guard, 90)
 	_check(guard.pos[2].distance_to(start) < 0.01, "no_knock on の的は動かない")

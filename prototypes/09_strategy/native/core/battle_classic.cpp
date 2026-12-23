@@ -266,7 +266,8 @@ struct Battle::ClassicBridge : ClassicWorld {
 		ClassicKnock &k = o.classic_knock;
 		k.dir = part.knock < 0 ? dir * -1.0f : dir;
 		k.left = (float)std::abs((int64_t)part.knock);
-		k.speed = part.knock_speed > 0.0f ? part.knock_speed : CLASSIC_KNOCK_SPEED;
+		// 0 だけ既定の速さ（原作 0x5784F5–51A）。負の速さはそのまま持ち、動きで「1区間を1コマ」にする（#2315）。
+		k.speed = part.knock_speed != 0.0f ? part.knock_speed : CLASSIC_KNOCK_SPEED;
 		b.has_classic_knocks = true;
 	}
 	float rand01() override { return b.rng.randf(); }
@@ -1224,7 +1225,10 @@ void Battle::advance_classic_knocks() {
 		}
 		// 吹き飛ばされている間は歩数（原作 +0x1868C）を減らす（原作は1コマに1、0x5458FE〜0x545963・0x57AA00。Ex は1刻みに1）。
 		if (u.classic_charge > 0 && classic_counts_steps(types[u.type])) u.classic_charge--;
-		const float want = std::min(k.left, k.speed * frames);
+		// 負の速さ（#2315、原作 0x57ABB2・0x579150）：区間の長さ L＝max(4, min(残り, 半径)) を1コマで進む
+		// （区間のコマ数 max(1, trunc(距離/速さ+0.5)) が負の速さでは1になる）。正の速さは px／コマ。
+		const float per_frame = k.speed > 0.0f ? k.speed : std::max(4.0f, std::min(k.left, u.radius * CLASSIC_PX));
+		const float want = std::min(k.left, per_frame * frames);
 		const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
 		if (lunge_path_open(u, goal)) u.pos = goal;
 		k.left -= want;
