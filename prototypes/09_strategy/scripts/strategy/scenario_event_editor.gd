@@ -184,6 +184,7 @@ func _ready() -> void:
 	_nodes.item_selected.connect(select_node)
 	nav.add_child(_nodes)
 	_button(nav, "場面を検索…", _open_scene_finder).name = &"StoryFindSceneOpen"
+	_button(nav, "台詞を見直す…", _open_event_text_review).name = &"StoryReviewEventTextOpen"
 	var create := HBoxContainer.new()
 	nav.add_child(create)
 	_new_kind = OptionButton.new()
@@ -530,6 +531,205 @@ func _scene_finder_indices(target: Dictionary) -> Vector2i:
 				return Vector2i(ei, ni)
 		break
 	return Vector2i(-1, -1)
+
+
+# #1194：現在のイベントだけを読み返し、選んで開くまでは編集画面を切り替えない。
+func _open_event_text_review() -> void:
+	var event := _event()
+	if event.is_empty() or is_instance_valid(_preview) or get_node_or_null(^"StoryReviewEventTextDialog") != null:
+		return
+	var source := scenario
+	var groups := _event_text_review_groups(event)
+	var dialog := ConfirmationDialog.new()
+	dialog.name = &"StoryReviewEventTextDialog"
+	dialog.title = "イベントの台詞と字幕を見直す"
+	dialog.ok_button_text = "この本文の場所を開く"
+	dialog.cancel_button_text = "キャンセル"
+	dialog.dialog_hide_on_ok = false
+	var body := VBoxContainer.new()
+	dialog.add_child(body)
+	var scope := _label(body, "このイベントの場面別です（再生順ではありません）。参照先・埋め込みの子場面・Luaによる生成文は一覧に出ません。", 14)
+	scope.name = &"StoryReviewEventTextScope"
+	scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var query := LineEdit.new()
+	query.name = &"StoryReviewEventTextQuery"
+	query.placeholder_text = "本文・話し手・場面の名前や ID で絞り込む"
+	body.add_child(query)
+	var results := ItemList.new()
+	results.name = &"StoryReviewEventTextRows"
+	results.custom_minimum_size = Vector2(640, 260)
+	results.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(results)
+	var sample := TextEdit.new()
+	sample.name = &"StoryReviewEventTextBody"
+	sample.editable = false
+	sample.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	sample.custom_minimum_size.y = 92
+	body.add_child(sample)
+	var hint := _label(body, "", 14)
+	hint.name = &"StoryReviewEventTextHint"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var selected_row := func() -> Dictionary:
+		var selection := results.get_selected_items()
+		if selection.is_empty():
+			return {}
+		var entry: Variant = results.get_item_metadata(selection[0])
+		return entry if entry is Dictionary else {}
+	var resolve := func(row: Dictionary) -> Dictionary:
+		if not is_same(source, scenario) or not is_same(event, _event()):
+			return {"reason": "対象のイベントが変わりました。閉じて開き直してください。"}
+		return _event_text_review_target(event, row)
+	var show_row := func() -> void:
+		var row: Dictionary = selected_row.call()
+		sample.text = str(row.get("text", ""))
+		var target: Dictionary = resolve.call(row)
+		hint.text = target.reason
+		dialog.get_ok_button().disabled = not hint.text.is_empty()
+	var fill := func(_changed_text: String) -> void:
+		var term := query.text.strip_edges().to_lower()
+		results.clear()
+		var first := -1
+		for group: Dictionary in groups:
+			var heading := -1
+			for row: Dictionary in group.rows:
+				if not term.is_empty() and not String(row.searchable).contains(term):
+					continue
+				if heading < 0:
+					heading = results.item_count
+					results.add_item(group.label)
+					results.set_item_selectable(heading, false)
+					results.set_item_metadata(heading, {"kind": "group", "scene": group.scene})
+				var index := results.item_count
+				results.add_item(row.label)
+				results.set_item_metadata(index, row)
+				results.set_item_tooltip(index, row.label)
+				if first < 0:
+					first = index
+		if first >= 0:
+			results.select(first)
+		show_row.call()
+	var open_selected := func() -> void:
+		if not dialog.visible or dialog.is_queued_for_deletion():
+			return
+		var row: Dictionary = selected_row.call()
+		var target: Dictionary = resolve.call(row)
+		if not String(target.reason).is_empty():
+			dialog.get_ok_button().disabled = true
+			hint.text = target.reason
+			return
+		dialog.hide()
+		dialog.queue_free()
+		if node_index != int(target.node):
+			select_node(int(target.node))
+		if row.kind == "dialogue":
+			focus_dialogue_line(int(target.line))
+		else:
+			focus_shot_issue({"track_path": [row.track], "time": target.time})
+	query.text_changed.connect(fill)
+	query.text_submitted.connect(func(_text: String) -> void: open_selected.call())
+	query.gui_input.connect(func(event_input: InputEvent) -> void:
+		if event_input.is_action_pressed("ui_down") and not results.get_selected_items().is_empty():
+			query.accept_event()
+			results.grab_focus())
+	results.item_selected.connect(func(_index: int) -> void: show_row.call())
+	results.item_activated.connect(func(_index: int) -> void: open_selected.call())
+	dialog.confirmed.connect(open_selected)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	fill.call("")
+	dialog.popup_centered(Vector2i(718, 506))
+	query.grab_focus.call_deferred()
+
+
+func _event_text_review_groups(event: Dictionary) -> Array[Dictionary]:
+	var groups: Array[Dictionary] = []
+	var reachable := reachable_ids(event)
+	for node: Dictionary in event.get("nodes", []):
+		var group_rows: Array[Dictionary] = []
+		var scene := String(node.id)
+		var title := String(node.get("title", scene))
+		var kind := String(node.get("kind", ""))
+		var locator := {"scene": scene, "node_identity": Composition.UseIdentity.new(node)}
+		if kind == "dialogue":
+			var lines := Flow.dialogue_lines(node)
+			var stored: Variant = node.get("lines")
+			for i in lines.size():
+				var line: Dictionary = lines[i]
+				var words := String(line.get("text", ""))
+				if Flow.is_blank_label(words):
+					continue
+				var person := Flow.dialogue_person(line, scenario)
+				var speaker := String(person.get("name", line.get("speaker", "")))
+				var identity: Composition.UseIdentity = Composition.UseIdentity.new(line) if stored is Array and not stored.is_empty() else null
+				var display := "会話 %d行　%s" % [i + 1, speaker]
+				group_rows.append(_event_text_review_row(locator.merged({"kind": "dialogue", "line": i, "line_identity": identity}), title, display, words))
+		elif kind == "shot":
+			var model: Dictionary = node.get("shot", {})
+			for band: Dictionary in model.get("tracks", []):
+				if band.get("kind") != "text":
+					continue
+				var words := String(band.get("properties", {}).get("text", ""))
+				if Flow.is_blank_label(words):
+					continue
+				var id := String(band.id)
+				var message := Cuts.Message.is_dialogue(band)
+				var role := "メッセージ" if message else "字幕"
+				var speaker := String(band.get("speaker", ""))
+				var display := "%s　%.3f秒　[%s]　%s" % [role, float(band.get("start", 0.0)), id, speaker]
+				group_rows.append(_event_text_review_row(locator.merged({"kind": "message" if message else "caption",
+					"track": id, "track_identity": Composition.UseIdentity.new(band)}), title, display, words))
+		if not group_rows.is_empty():
+			var mark := "" if reachable.has(scene) else "　（未接続）"
+			groups.append({"label": "%s [%s]%s" % [title, scene, mark], "scene": scene, "rows": group_rows})
+	return groups
+
+
+func _event_text_review_row(locator: Dictionary, title: String, display: String, words: String) -> Dictionary:
+	var summary := words.get_slice("\n", 0).left(86)
+	return locator.merged({"text": words, "label": "%s：%s" % [display, summary],
+		"searchable": ("%s %s %s %s" % [title, locator.scene, display, words]).to_lower()})
+
+
+# 同じIDの作り直し／並べ替えも判定し、今のデータで変わらず開ける場所だけを返す。
+func _event_text_review_target(event: Dictionary, row: Dictionary) -> Dictionary:
+	if row.is_empty():
+		return {"reason": "該当する台詞や字幕はありません。"}
+	var missing := {"reason": "この本文の場所が見つかりません。閉じて開き直してください。"}
+	var nodes: Array = event.get("nodes", [])
+	var node_identity := row.get("node_identity") as Composition.UseIdentity
+	for i in nodes.size():
+		var node: Dictionary = nodes[i]
+		if node.id != row.get("scene") or node_identity == null or not node_identity.matches(node):
+			continue
+		if row.get("kind") == "dialogue" and node.get("kind") == "dialogue":
+			var line := Authoring.Assets.dialogue_line_index(node, {"dialogue_line": row.line, "line_identity": row.line_identity})
+			var current := Flow.dialogue_lines(node)
+			if line >= 0 and line < current.size() and current[line].get("text") == row.text:
+				return {"reason": "", "node": i, "line": line}
+		elif row.get("kind") in ["caption", "message"] and node.get("kind") == "shot":
+			var model: Dictionary = node.get("shot", {})
+			var changed := _event_text_review_shot_block(model)
+			if not changed.is_empty():
+				return {"reason": changed}
+			var band_identity := row.get("track_identity") as Composition.UseIdentity
+			for band: Dictionary in model.get("tracks", []):
+				if band.id == row.get("track") and band_identity != null and band_identity.matches(band) \
+						and band.get("kind") == "text" and band.get("properties", {}).get("text") == row.text:
+					if bool(band.get("locked", false)):
+						return {"reason": "この帯には鍵がかかっています。一覧では本文の閲覧だけできます。"}
+					return {"reason": "", "node": i, "time": float(band.start)}
+		break
+	return missing
+
+
+# 既存の演出を開く際の補完が必要なら、この一覧からは呼ばない。
+func _event_text_review_shot_block(model: Dictionary) -> String:
+	if not Cuts.validate(model).is_empty():
+		return "この演出は一覧から開けません。本文の閲覧だけできます。"
+	var needs_upgrade := not is_same(Cuts.upgrade_layer_order(model), model)
+	if not needs_upgrade and Cuts.Layers.layered(model):
+		needs_upgrade = Cuts.Layers.normalize(model.duplicate(true))
+	return "旧形式の演出です。ここでは本文の閲覧だけできます。" if needs_upgrade else ""
 
 
 # #1167：最初の場面からたどれない場面の説明。前の場面からのつながりがあるか、演出の部品として使われているかで言い分ける。
