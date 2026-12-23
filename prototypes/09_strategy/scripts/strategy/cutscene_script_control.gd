@@ -397,12 +397,18 @@ local function find_effect(list, name, label)
     return nil
 end
 
--- input（#2673 段階7）：このコマのマウスの写し snapshot を読む入れ物。知らないボタン名は「押していない」・0。
+-- input（#2673 段階7）：このコマのマウス・キーの写し snapshot を読む入れ物。知らない名前は「押していない」・0。
 local function make_input(snapshot)
     local function button_of(name)
         if name == nil then name = "left" end
         if type(name) ~= "string" then return nil end
         return snapshot.buttons[name]
+    end
+    -- 鍵の無い写しでも誤りにしない。
+    local function key_of(name)
+        if name == nil then name = "ok" end
+        if type(name) ~= "string" or not snapshot.keys then return nil end
+        return snapshot.keys[string.lower(name)]
     end
     return read_only({
         mouse = function() return snapshot.x, snapshot.y, snapshot.inside end,
@@ -415,6 +421,21 @@ local function make_input(snapshot)
             local b = button_of(name)
             if not b then return 0, 0, 0 end
             return b.count, b.x, b.y
+        end,
+        key = function(name)
+            local k = key_of(name)
+            if not k then return false, false, false end
+            return k.down, k.pressed, k.released
+        end,
+        presses = function(name)
+            local k = key_of(name)
+            return k and k.count or 0
+        end,
+        stick = function(side)
+            if side == nil then side = "left" end
+            local s = (side == "left" or side == "right") and snapshot.sticks and snapshot.sticks[side]
+            if not s then return 0, 0 end
+            return s.x, s.y
         end,
     })
 end

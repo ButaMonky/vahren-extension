@@ -40,7 +40,9 @@ var _shot_notice: Control  # #1281 #1313：再開のしかたを知らせる上�
 var _document := {}
 var apply_player_audio_settings := false
 var _canvas: Control
-var _mouse := ScriptInput.Collector.new()  # #2673 段階7：スクリプトの input に渡すマウス
+var _mouse := ScriptInput.Collector.new()  # #2673 段階7：スクリプトの input に渡すマウス・キー
+var _behind := false  # 窓が後ろに回っている間はコントローラーを読まない
+var _scene_serial := 0  # 場面・台詞を出し直した回数
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
 const CHOICE_ROW_HEIGHT := 36.0
 const CHOICE_LONG_LABEL := 24  # これより長い文は折り返すので、一覧の窓に入れる
@@ -397,20 +399,52 @@ func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or is_instance_valid(_history):
 		return
 	_track_mouse(event)
+	var downs := _track_keys(event)
+	if downs.is_empty():
+		_handle_input(event)
+		return
+	# 台本は見るだけ。ゲームの部品が使った押下は、押していることだけ覚える。
+	var hidden := _curtain
+	var serial := _scene_serial
+	var used := _handle_input(event)
+	for change: Dictionary in downs:
+		if hidden or used or serial != _scene_serial:
+			_mouse.key_swallow(change.source, change.names)
+		else:
+			_mouse.key_press(change.source, change.names)
+
+
+# 離した合図とスティックの値はここで反映し、押した合図を返す。出来事は消費しない。
+func _track_keys(event: InputEvent) -> Array:
+	var downs: Array = []
+	if _behind and (event is InputEventJoypadButton or event is InputEventJoypadMotion):
+		return downs
+	if event is InputEventJoypadMotion:
+		_mouse.axis(event.device, event.axis, event.axis_value)
+	for change: Dictionary in ScriptInput.key_change(event):
+		if change.down:
+			downs.append(change)
+		else:
+			_mouse.key_release(change.source)
+	return downs
+
+
+# ゲームの操作。選択画面か会話の操作の枠がキーを使ったら true。
+func _handle_input(event: InputEvent) -> bool:
 	if _choice != null and _choice_input(event):
 		get_viewport().set_input_as_handled()
-		return
+		return true
 	if event is InputEventKey and event.keycode == KEY_CTRL:
 		_ctrl_skip = event.pressed
 	if _conversation_bar.visible and event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			get_viewport().set_input_as_handled()
 			_hide_window.button_pressed = not _curtain
-			return
+			return false
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and not _lines_read.is_empty():
 			get_viewport().set_input_as_handled()
 			_open_dialogue_history()
-			return
+			return false
 	var focus := get_viewport().gui_get_focus_owner()
 	var focused_control := focus != null and _conversation_bar.is_ancestor_of(focus)
 	if not focused_control and not event.is_echo() and event.is_action_pressed("ui_accept") and _accept_dialogue_action():
@@ -418,6 +452,7 @@ func _input(event: InputEvent) -> void:
 	elif _conversation_bar.visible and event is InputEventKey and event.pressed and not event.is_echo() and event.keycode == KEY_DELETE:
 		get_viewport().set_input_as_handled()
 		_hide_window.button_pressed = not _curtain
+	return focused_control and event.is_action("ui_accept")
 
 
 # スクリプトの input に渡す位置と「離した」。出来事は消費しない。
@@ -436,11 +471,18 @@ func _drop_mouse_buttons() -> void:
 
 func _notification(what: int) -> void:
 	match what:
-		NOTIFICATION_WM_MOUSE_EXIT, NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT:
+		NOTIFICATION_WM_MOUSE_EXIT:
 			_mouse.leave()
+		NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_behind = true
+			_mouse.leave()
+			_mouse.release_keys()
+		NOTIFICATION_WM_WINDOW_FOCUS_IN, NOTIFICATION_APPLICATION_FOCUS_IN:
+			_behind = false
 		NOTIFICATION_VISIBILITY_CHANGED:
 			if not is_visible_in_tree():
 				_mouse.leave()
+				_mouse.release_keys()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -637,6 +679,7 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 	if was_playing:
 		_canvas.seek(_clock)
 	# 次の場面の最初のコマが、前の場面の回数を読まないようにする。
+	_scene_serial += 1
 	_mouse.reset()
 	_canvas.input_snapshot = _mouse.peek()
 	for child in _footer.get_children():
@@ -930,6 +973,9 @@ func _show_conversation_bar() -> void:
 
 func _set_dialogue_hidden(hidden: bool) -> void:
 	_curtain = hidden
+	# 場面の出し直し（hidden=false）では離さない。押したままのキーは reset() が数えない扱いにする。
+	if hidden:
+		_mouse.release_keys()
 	_drop_mouse_buttons()
 	_canvas.set_dialogue_hidden(hidden)
 	_footer_margin.visible = not hidden
@@ -1094,6 +1140,7 @@ func _open_dialogue_history() -> void:
 	list.ensure_current_is_visible()
 	_select_history_line(last, body, replay)
 	_pause_conversation_audio()
+	_mouse.release_keys()
 	_drop_mouse_buttons()
 	_history.popup_centered(Vector2i(760, 470))
 
