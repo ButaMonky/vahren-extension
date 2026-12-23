@@ -8,6 +8,7 @@
 #   移動の見た目と操作は 2.1.21a の画面に合わせる：区間の開始（緑）・終了（赤）・ほかの中間点（灰）の
 #   破線の枠、頂点の中空の丸、太さ2pxの軌跡と点。枠のドラッグでその中間点の X・Y を動かす。
 #   本体のドラッグはすべての中間点の X・Y に同じ量を足す（実機で確認、PR #2537 のコメント）。
+#   Ctrl を押して枠をつかむと本体をつかむ。重なった本体どうしは中心が近い物を先につかむ（解析、PR #2539）。
 extends Control
 
 const CommonOps := preload("cutscene_common_ops.gd")
@@ -267,7 +268,7 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_CLICK
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	tooltip_text = "ドラッグで移動（軌跡ごと平行に動かす）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
+	tooltip_text = "ドラッグで移動（軌跡ごと平行に動かす）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。Ctrl＋枠のドラッグで軌跡ごと移動。頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
 		+ "Ctrl＋Alt＋ドラッグで中心座標。中央の回転アンカーで縦横の軸回転（Altで奥行きの軸）、" \
 		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。" \
 		+ "\n" + OVERLAP_PICK_HINT
@@ -334,9 +335,13 @@ func _press(event: InputEventMouseButton) -> void:
 		else:
 			_drag = {"mode": "turn" if event.alt_pressed else "tilt", "anchor": anchor}
 	else:
-		var hits := hit_test(event.position)
+		var hits := _bodies_by_pick(event.position)
 		var box := _box_at(event.position, hits)
-		if not box.is_empty():
+		if not box.is_empty() and event.ctrl_pressed and not event.alt_pressed:
+			# AviUtl2 の解析（PR #2539）：Ctrl を押して区間の枠をつかむと、その物の本体をつかんだ扱いになる。
+			_drag = {"mode": "move", "click_id": box.id, "box": box}
+			target = _item(box.id)
+		elif not box.is_empty():
 			# 区間の枠（AviUtl2 の緑・赤・白の破線）をつかむと、その中間点の X・Y を動かす。
 			_drag = {"mode": "section", "box": box}
 			target = _item(box.id)
@@ -355,12 +360,11 @@ func _press(event: InputEventMouseButton) -> void:
 				return
 			# 同じ所の短い再クリックで奥の物を選ぶ。Alt は AviUtl2 の拡大・中心の操作に使うので順送りしない。
 			var cycle := not event.alt_pressed and _last_click.distance_to(event.position) <= 4.0 / _pixel_scale()
-			var click_id := hits[(hits.find(_primary) + 1) % hits.size()] if cycle else closest
+			# 順送りは選択に左右されない順にする（選択中を優先すると、同じ位置の3枚目に届かない）。
+			var ring := _bodies_by_pick(event.position, false)
+			var click_id := ring[(ring.find(_primary) + 1) % ring.size()] if cycle else closest
+			# AviUtl2 と同じく、つかむ順の先頭（中心が押した所に近い物）をつかむ。選んでいれば選んだ物がいっしょに動く。
 			var grabbed := closest
-			for id in hits:
-				if selected.has(id):
-					grabbed = id
-					break
 			if not selected.has(grabbed):
 				selection_changed.emit(PackedStringArray([closest]), closest)
 			var mode := "move"
@@ -583,10 +587,10 @@ func _release(point: Vector2) -> void:
 			if box.has_area() and box.encloses(_bounds(item.quad)) and not ids.has(item.id):
 				ids.append(item.id)
 		selection_changed.emit(ids, ids[-1] if not ids.is_empty() else "")
-	elif _drag.mode == "move" and not _drag.editing:
+	elif _drag.mode == "move" and not _drag.editing and not _drag.has("box"):
 		var id: String = _drag.click_id
 		selection_changed.emit(PackedStringArray([id]), id)
-	elif _drag.mode == "section":
+	elif _drag.mode == "section" or (_drag.has("box") and not _drag.editing):
 		# 枠を押して離すと、その中間点から始まる区間に切り替える（再生位置は変えない）。
 		var box: Dictionary = _drag.box
 		section_pin = {"id": box.id, "time": float(box.time), "playhead": preview_time}
@@ -847,7 +851,7 @@ func section_boxes(id: String) -> Array[Dictionary]:
 
 # マウスを乗せた印（区間の枠か物の本体）。選ぶ順番は押すときと同じ（_box_at）。
 func _outline_hover(point: Vector2) -> Dictionary:
-	var hits := hit_test(point)
+	var hits := _bodies_by_pick(point)
 	var box := _box_at(point, hits)
 	if not box.is_empty():
 		return {"id": box.id, "part": "section", "index": box.index}
@@ -891,6 +895,31 @@ func _pick_score(point: Vector2, quad: PackedVector2Array) -> float:
 	for corner in quad:
 		reach = maxf(reach, corner.distance_to(center) * scale)
 	return (point - center).length_squared() * scale * scale + reach * 2.0
+
+
+# 押した所にある物の本体を、つかむ順に並べる（AviUtl2 2.1.21a の解析）。区間の枠と同じ _pick_score が
+# 小さい物を先にし、同じ値なら選んでいる物、それでも同じなら手前に描いた物を先にする。
+func _bodies_by_pick(point: Vector2, prefer_selected := true) -> PackedStringArray:
+	var hits := hit_test(point)
+	var order: Array[Dictionary] = []
+	for i in hits.size():
+		var quad: PackedVector2Array = _item(hits[i]).get("quad", PackedVector2Array())
+		var score := _pick_score(point, quad) if quad.size() == 4 else INF
+		order.append({"id": hits[i], "score": score, "layer": i})
+	order.sort_custom(_body_pick_before.bind(prefer_selected))
+	var sorted := PackedStringArray()
+	for entry: Dictionary in order:
+		sorted.append(entry.id)
+	return sorted
+
+
+# _bodies_by_pick の並べ方。a を b より先につかむなら true。
+func _body_pick_before(a: Dictionary, b: Dictionary, prefer_selected := true) -> bool:
+	if absf(float(a.score) - float(b.score)) > PICK_TIE:
+		return float(a.score) < float(b.score)
+	if prefer_selected and selected.has(a.id) != selected.has(b.id):
+		return selected.has(a.id)
+	return int(a.layer) < int(b.layer)
 
 
 # 押した所にある区間の枠（カーソルの形だけに使う）。

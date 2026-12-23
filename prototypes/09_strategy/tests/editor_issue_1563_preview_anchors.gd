@@ -325,6 +325,58 @@ func _section_moves() -> void:
 	_check(_shot == before, "枠のドラッグも元に戻せる")
 	_guide.section_pin = {}
 	_guide.queue_redraw()
+	# AviUtl2 の解析（PR #2539）：Ctrl を押して枠をつかむと、その物の本体をつかんで軌跡ごと動かす。
+	track = _shot.tracks[_index(ACTOR)]
+	count = _history()
+	var snapping: bool = _guide.get("snap_enabled")
+	_guide.set("snap_enabled", false)
+	_drag(middle, middle + _delta(Vector2(-60, 25)), false, false, true)
+	_guide.set("snap_enabled", snapping)
+	_check(absf(float(track.keys.x[0][1]) - 540.0) < 0.5 and absf(float(track.keys.x[1][1]) - 840.0) < 0.5
+		and absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[0][1]) - (825.0 - LIFT)) < 0.5
+		and absf(float(track.keys.y[1][1]) - (725.0 - LIFT)) < 0.5 and track.keys.x.size() == 3 and _history() == count + 1,
+		"Ctrl を押して枠をつかむと、本体と同じく全部の中間点に同じ量を足す")
+	_work.undo_edit()
+	_check(_shot == before, "Ctrl＋枠のドラッグも元に戻せる")
+	_guide.section_pin = {}
+	# 重なった本体どうしは、中心が押した所に近い（_pick_score の小さい）物を先につかむ。同じなら選んでいる物。
+	var near_body := {"id": "near", "score": 10.0, "layer": 1}
+	var far_body := {"id": "far", "score": 500.0, "layer": 0}
+	var chosen := {"id": ACTOR, "score": 10.0, "layer": 2}
+	_check(bool(_guide.call("_body_pick_before", near_body, far_body))
+		and not bool(_guide.call("_body_pick_before", far_body, near_body))
+		and bool(_guide.call("_body_pick_before", chosen, near_body)),
+		"重なった本体は中心の近い物を先につかみ、同じ近さなら選んでいる物、次に手前の物")
+	# 次に手前の物を先にする。順送りの並びは選択に左右されず、同じ位置の3枚を全部回れる。
+	_check(bool(_guide.call("_body_pick_before", {"id": "a", "score": 1.0, "layer": 0}, {"id": "b", "score": 1.0, "layer": 1})),
+		"同じ近さで選んでいなければ手前の物が先")
+	var kept = _guide.items
+	var kept_selected: PackedStringArray = _guide.selected
+	var point: Vector2 = _guide.get("_stage").get_center()
+	var square := PackedVector2Array([point + Vector2(-50, -50), point + Vector2(50, -50), point + Vector2(50, 50), point + Vector2(-50, 50)])
+	var stacked: Array[Dictionary] = [{"id": "p", "quad": square}, {"id": "q", "quad": square}, {"id": "r", "quad": square}]
+	_guide.items = stacked
+	_guide.selected = PackedStringArray(["r"])
+	var ring: PackedStringArray = _guide.call("_bodies_by_pick", point, false)
+	var grab: PackedStringArray = _guide.call("_bodies_by_pick", point)
+	_guide.selected = PackedStringArray(["p"])
+	_check(ring == _guide.call("_bodies_by_pick", point, false) and ring.size() == 3 and grab[0] == "r",
+		"順送りの並びは選択で変わらず、つかむ物は選んでいる物")
+	_guide.items = kept
+	_guide.selected = kept_selected
+	# Ctrl を押して枠を押すだけなら、選択は変えずに区間を切り替える。
+	var picked: PackedStringArray = _guide.selected.duplicate()
+	for down: bool in [true, false]:
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = down
+		press.ctrl_pressed = true
+		press.position = _screen(middle) - _guide.get_global_rect().position
+		_guide.call("_gui_input", press)
+	_check(_guide.selected == picked and float(_guide.section_pin.get("time", -1.0)) == 4.0 and _shot == before,
+		"Ctrl＋枠のクリックは選択を変えない")
+	_guide.section_pin = {}
+	_guide.queue_redraw()
 	await _same_value_boxes()
 	# 枠のドラッグで足したキーは分けた区間の移動方法を受け継ぎ、元の位置へ戻すと消える。
 	track = _shot.tracks[_index(ACTOR)]
