@@ -104,6 +104,34 @@ func _run() -> void:
 	_check(board._selected_number_targets(buffer, "volume").is_empty(), "選んでいないなら相手なし")
 	board._band_selection = {sound.id: true, buffer.id: true}
 	_check(board._selected_number_targets(buffer, "volume").is_empty() and board._selected_number_targets(sound, "volume").is_empty(), "音声バッファと普通の音声は互いに書かない")
+	# 区間の端（始まり・終わり）も、区間のある選んだ帯にまとめて書く。
+	board._select_band(background, false)
+	board._select_band(2, true)
+	board._select_band(0, true)
+	board._select_band(1, true)
+	for i in 3:
+		var t: Dictionary = board.shot.tracks[i]
+		t["keys"] = {"x": [[0.0, 10.0 * i, "linear"], [float(t.end) - float(t.start), 100.0 + i, "linear"]]}
+	board.shot.tracks[2].keys.x = [[0.0, 5.0, "linear"]]
+	board._changed("試験の準備：区間を置く")
+	board.seek(0.4)
+	board._rebuild()
+	await _settle()
+	var now: int = board.shot.tracks.find(board._current())
+	var mate := 1 if now == 0 else 0
+	if now == 2:
+		_check(false, "区間のある帯が今の帯になる準備")
+	var ready: Dictionary = board.shot.duplicate(true)
+	var end_field: Control = board._property_rows.x.input.pair.get_child(1)
+	end_field.value_changed.emit(555.0)
+	await _settle()
+	var mine: float = float(board.shot.tracks[now].keys.x[1][1])
+	_check(is_equal_approx(float(board.shot.tracks[mate].keys.x[1][1]), mine) and float(board.shot.tracks[mate].keys.x[0][1]) == 10.0 * mate,
+		"終わりの値だけがそろう %s" % [board.shot.tracks[mate].keys.x])
+	_check(board.shot.tracks[2].keys.x == [[0.0, 5.0, "linear"]] and board._track_status.text.contains("区間が無い"), "区間の無い帯は変えずに知らせる")
+	board.undo_edit()
+	_check(board.shot == ready, "区間の一括も一度で戻る")
+	await _settle()
 	# 1本だけ選んでいるときは今までどおり今の帯だけ。
 	board._select_band(0, false)
 	await _settle()

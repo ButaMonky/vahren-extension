@@ -7636,12 +7636,14 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 	if keys.size() < 2 or index < 0 or not _time_in_track(track, time):
 		_sync_property_rows()
 		return
+	var shown := value
 	value = _panel_input(track, prop, value)
-	if float(keys[index][1]) == value:
+	if float(keys[index][1]) == value and _selected_number_targets(track, prop).is_empty():
 		return
 	var before := _edit_view() if _group_view.is_empty() else _group_view
 	keys[index][1] = value
-	_changed("区間の値を調整", before)
+	var others := _write_selected_endpoints(track, prop, field.get_index(), shown)
+	_changed("選んだ帯の区間の値をまとめて調整" if others > 0 else "区間の値を調整", before)
 	if prop == channel:
 		if prop == "x" and track.kind == Cuts.FRAME_CLIP and track.has("figure") \
 				and not track.has("frame_source") and not field.held:
@@ -7667,6 +7669,26 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 						_refresh_after_text_fold_press.call_deferred(id, time, text_row.get_instance_id())
 						return
 			_refresh_property_details.call_deferred()
+
+
+# 区間の端の一括変更：選んだ同じ種類の帯の、再生位置の区間の同じ端（side 0=始まり、1=終わり）へ書く。
+# 区間（キー2個以上）が無い帯や、再生位置が帯の外の帯は変えずに本数を知らせる。
+func _write_selected_endpoints(current: Dictionary, prop: String, side: int, shown: float) -> int:
+	var written := 0
+	var skipped := 0
+	for track: Dictionary in _selected_number_targets(current, prop):
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		if keys.size() < 2 or Cuts.is_discrete_channel(prop, keys[0][1]) or not _time_in_track(track, time):
+			skipped += 1
+			continue
+		var at := _key_time(track)
+		var point: Array = keys[MovementMenu.interval(keys, at) + side]
+		var limits := _panel_limits(track, prop, float(point[1]))
+		point[1] = _panel_input(track, prop, clampf(shown, limits[0], limits[1]))
+		written += 1
+	if skipped > 0:
+		_show_track_status("選んだ帯のうち %d 本は、再生位置に区間が無いため変えていません。" % skipped)
+	return written
 
 
 # 確定時に同じ見出しが押された場合、そのボタンの通常解放の後で作り直す。
