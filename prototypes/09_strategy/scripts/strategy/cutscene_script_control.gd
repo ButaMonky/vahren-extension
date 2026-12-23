@@ -480,7 +480,7 @@ function run_script_control(id, values)
         if name == "center" then return o.cx, o.cy, o.cz end
         if name == "scale" then return o.sx * 100, o.sy * 100, o.sz * 100 end
         if name == "zoom" then return o.zoom * 100 end
-        if name == "scenechange" then return 0 end
+        if name == "scenechange" then return number_of(option_values.scenechange) end
         local track = string.match(name, "^track%.(.+)$")
         if track then return track_vars[track] end
         local layer = string.match(name, "^layer(%d+)$")
@@ -1875,6 +1875,62 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 		extra.append(stage)
 		pose.script_blend = Render.blend_key(str(stage.script_draw.blend))
 	return extra
+
+
+# 自作の場面切替の文（#2673 段階6f）。obj は前の場面の絵（画面の大きさ、中央）、framebuffer は後の場面の絵。
+# 返す値は {"script_draw"（後の場面の上に描く中身。cutscene_script_render.gd）, "effects"（前の場面に掛けるフィルタ効果）}。
+# 文の誤りは空の辞書を返して、ログを1回出す。
+static func apply_scene(item: Dictionary, age: float, length: float, seed: int, context: Dictionary) -> Dictionary:
+	var options: Variant = item.get("filter_options", {})
+	var source := str(options.get("スクリプト", "")) if options is Dictionary else ""
+	context["size"] = SCREEN
+	var result := {}
+	if not source.strip_edges().is_empty():
+		var values := values_of({"x": SCREEN.x * 0.5, "y": SCREEN.y * 0.5}, age, length, seed, context)
+		if item.has("script_values"):
+			values["script_values"] = item["script_values"]
+		_begin_audio(context)
+		result = run(source, values)
+		ScriptAudio.finish()
+		var problem := str(result.get("problem", ""))
+		if not problem.is_empty():
+			_log_scene_problem(problem)
+			return {}
+	var effects := []
+	for call: Variant in _list(result.get("effects", [])):
+		var filter := effect_item(_list(call))
+		if not filter.is_empty():
+			effects.append(filter)
+	return {"script_draw": _scene_draw(result), "effects": effects}
+
+
+# 場面切替の描く中身。文が frm に描いていなくて画像も替えていなければ、前の場面を1回描く。
+# 物の出力が無いので、最後の obj の位置・拡大・回転・不透明度は draw 1回ごとの値に足し込む。
+static func _scene_draw(result: Dictionary) -> Dictionary:
+	var stage := Render.make_stage(result, 1.0)
+	if stage.is_empty():
+		var given := result.duplicate()
+		given["draw_state"] = true
+		given["list"] = (result.get("list", []) as Array) + [{"op": "draw", "to": "frm", "img": 0,
+			"v": [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0], "d": {}}]
+		stage = Render.make_stage(given, 1.0)
+	var data: Dictionary = stage.script_draw
+	for place: Dictionary in data.places:
+		for pair: Array in [["ox", "ox"], ["oy", "oy"], ["oz", "oz"], ["rx", "rx"], ["ry", "ry"], ["rz", "rz"]]:
+			place[pair[0]] = float(place[pair[0]]) + float(result.get(pair[1], 0.0))
+		place["zoom"] = float(place.zoom) * maxf(float(result.get("zoom", 1.0)), 0.0)
+		place["alpha"] = float(place.alpha) * clampf(float(result.get("alpha", 1.0)), 0.0, 1.0)
+	return data
+
+
+# 同じ内容の誤りは1回だけ出す（下見は同じコマを何度も採時する）。
+static var _scene_problems := {}
+
+
+static func _log_scene_problem(problem: String) -> void:
+	if not _scene_problems.has(problem) and _scene_problems.size() < 100:
+		_scene_problems[problem] = true
+		_print_line("@error", "シーンチェンジのスクリプト：" + problem)
 
 
 # getaudio の audiobuffer 用に、今の場面と場面の時刻を渡す。frame_key（「時刻×10000|帯の id」）の時刻は

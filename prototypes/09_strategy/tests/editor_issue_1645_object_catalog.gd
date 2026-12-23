@@ -1,6 +1,7 @@
 # 実寸比較1642/追加一覧2314/items.tsv の第2列と第3列をタブで結び、各行末を LF にした UTF-8。
 extends "res://tests/editor_issue_1645_band_menu.gd"
 
+const OWN := ["スクリプト(シーンチェンジ)"]
 const EXPECTED_SHA := "29781c6144544784cff8056247d1b13d7d3ac53e53f18758b3668a391bae0c14"
 const OUTPUTS := ["標準描画", "音声再生", "映像再生", "基本出力", "仮想バッファ出力"]
 const Alias := preload("res://scripts/strategy/cutscene_alias.gd")
@@ -47,14 +48,20 @@ func _catalog(board: Control) -> void:
 	_check(dialog.search.placeholder_text == "検索", "検索欄の案内")
 	var tsv := ""
 	var outputs := []
+	var own := []
 	for row in dialog.rows.get_children():
 		var label: String = row.get_child(1).text
+		# 実機に無い自前の項目（#2673 段階6f、作者の決定）は、実機との照合から外して別に確かめる。
+		if label in OWN:
+			own.append(label)
+			continue
 		tsv += label + "\t" + row.get_child(2).text + "\n"
 		if label in OUTPUTS:
 			outputs.append(label)
 			_check(row.get_meta(&"menu_key", "") == "output:" + label, "出力の保存名 " + label)
 	_check(outputs == OUTPUTS, "出力専用の5行が元の表示名で並ぶ")
-	_check(dialog.rows.get_child_count() == 149 and tsv.sha256_text() == EXPECTED_SHA, "実機2314の149行の項目名・ラベル・順序")
+	_check(dialog.rows.get_child_count() == 149 + OWN.size() and tsv.sha256_text() == EXPECTED_SHA, "実機2314の149行の項目名・ラベル・順序")
+	_check(own == OWN, "自前の項目も一覧にある")
 	var path := OS.get_environment("OBJECT_CATALOG_TSV")
 	if not path.is_empty():
 		var file := FileAccess.open(path, FileAccess.WRITE)
@@ -119,7 +126,7 @@ func _catalog(board: Control) -> void:
 	var old_items := []
 	for row in dialog.rows.get_children():
 		var name: String = row.get_child(1).text
-		if not name in OUTPUTS:
+		if not name in OUTPUTS and not name in OWN:
 			old_items.push_front({"name": name, "folder": "既存", "shown": false})
 	var config := ConfigFile.new()
 	config.set_value("menu", "items", old_items)
@@ -128,5 +135,6 @@ func _catalog(board: Control) -> void:
 	await _settle()
 	var previous := dialog.rows.get_child(0) as Control
 	_check(previous.get_child(1).text == old_items[0].name and previous.get_child(2).text == "既存" and not previous.get_child(0).button_pressed, "旧設定の順序・ラベル・表示を保持")
-	_check(dialog.rows.get_child_count() == 149 and dialog.rows.get_child(144).get_child(1).text == OUTPUTS[0], "追加出力は旧設定の末尾")
+	_check(dialog.rows.get_child_count() == 149 + OWN.size() and dialog.rows.get_child(144).get_child(1).text == OUTPUTS[0]
+		and dialog.rows.get_child(149).get_child(1).text == OWN[0], "追加出力は旧設定の末尾、自前の項目はその後")
 	dialog.hide()
