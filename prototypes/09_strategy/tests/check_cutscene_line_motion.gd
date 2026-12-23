@@ -40,6 +40,19 @@ func _initialize() -> void:
 	check(is_equal_approx(state.t, 1.0) and is_equal_approx(held.portraits[0].pose.line_motion.seconds, 0.4),
 		"クリック待ちの間も進む：%s" % str(held.portraits[0].pose.get("line_motion")))
 
+	# 本番で目印へ飛んで戻った後（e に差が残る）でも、台詞の出だしから数える。
+	var back := Clock.State.new()
+	back.duration = 8.0
+	Clock.advance(back, stops, 8.0, 1.0)
+	Clock.advance(back, stops, 8.0, 5.0)
+	Clock.jump(back, stops, 0.5)
+	Clock.advance(back, stops, 8.0, 0.5)
+	Clock.advance(back, stops, 8.0, 0.3)
+	var jumped := {"e": back.e, "stops": stops, "waits": back.waits, "scene_time": back.t}
+	var again := Cuts.sample(shot, back.t, true, null, jumped)
+	check(is_equal_approx(again.portraits[0].pose.line_motion.seconds, 0.3),
+		"戻った後も0秒から数える：%s" % str(again.portraits[0].pose.get("line_motion")))
+
 	var overlap: Dictionary = shot.duplicate(true)
 	overlap.tracks[2].start = 2.0
 	overlap.tracks.reverse()

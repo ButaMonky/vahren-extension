@@ -19,7 +19,11 @@ static func collect(found: Dictionary, track: Dictionary, at: float, clock: Dict
 		return
 	var seconds := maxf(0.0, at - start)
 	if clock.has("e"):
-		seconds = maxf(0.0, float(clock.e) - Clock.BirthTimeline.new(clock).elapsed_on_arrival(start))
+		var elapsed := float(clock.e)
+		# 本番で目印へ飛んだ後の e には飛ぶ前との差が入るので、先に取り除く。
+		if clock.has("scene_time"):
+			elapsed = Clock.elapsed_at(clock.stops, clock.waits, float(clock.scene_time))
+		seconds = maxf(0.0, elapsed - Clock.BirthTimeline.new(clock).elapsed_on_arrival(start))
 	found[portrait] = {"start": start, "value": {"clip": String(motion.clip), "seconds": seconds}}
 
 
