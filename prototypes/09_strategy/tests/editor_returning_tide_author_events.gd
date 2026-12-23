@@ -165,6 +165,8 @@ func _translated_lua(source: String) -> String:
 
 
 func _author_shot(shot, sample: Dictionary) -> bool:
+	if not _open_aux_bars(shot):
+		return false
 	_length_field(shot._fields).value = sample.duration
 	for marker: Dictionary in sample.markers:
 		shot.seek(marker.time)
@@ -185,7 +187,8 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 				continue
 			if not _pick_track_channel(shot, property):
 				return false
-			_set_property(_field(fields, shot._row_title(shot.channel, shot._current())), track.properties[property])
+			_set_property(_field(fields, shot._row_title(shot.channel, shot._current())),
+				_panel_number(track.kind, property, track.properties[property]))
 		for property: String in track.get("keys", {}):
 			if not _pick_track_channel(shot, property):
 				return false
@@ -205,7 +208,7 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 				var key: Array = keys[index]
 				shot.seek(float(track.start) + float(key[0]))
 				fields.find_child("StoryAddChannelKey", true, false).pressed.emit()
-				_set_property(_field(fields, "キーの値"), key[1])
+				_set_property(_field(fields, "キーの値"), _panel_number(track.kind, property, key[1]))
 				if key[2] != "linear":
 					var method := fields.find_child("StoryMotionMethod", true, false) as OptionButton
 					if not _pick_text(method, Terms.text("motion." + String(key[2]))):
@@ -219,6 +222,13 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 				if extra_at > sample.duration:
 					_length_field(fields).value = sample.duration
 	return true
+
+
+# 立ち絵と文字の位置の欄は画面の中央が 0（#2459）。作品に入る値は左上が 0 のまま。
+func _panel_number(kind: String, property: String, stored: Variant) -> Variant:
+	if kind in ["portrait", "text"] and property in ["x", "y"]:
+		return float(stored) - (960.0 if property == "x" else 540.0)
+	return stored
 
 
 const ALIGN_LABEL := {"center": "中央", "left": "左"}

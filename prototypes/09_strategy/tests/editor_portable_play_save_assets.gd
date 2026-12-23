@@ -121,9 +121,10 @@ func _load_moved_saves() -> void:
 		_check(snapshot == _saved_state(saved) and int(game.core.rng.state) == int(saved.rng_state)
 				and game.core.round_no == int(saved.round),
 				label + "の領有・残兵・経験値・ターン・乱数を維持")
+		# 古いセーブは新しい版の台本で続ける（#1130）ので、台本の拠点には追加分も入り、F5 は今の版を記録する。
 		_check(_asset_paths(game.core.scenario) == relocated and game.map_picture.texture != null
 				and game.core.portable_work.path == path and game.core.portable_work.id == current.id
-				and game.core.scenario.bases.size() == saved.scenario.bases.size() and not DirAccess.dir_exists_absolute(_folder.path_join("received")),
+				and game.core.scenario.bases.size() == saved.scenario.bases.size() + 1 and not DirAccess.dir_exists_absolute(_folder.path_join("received")),
 				label + "の作品と背景を新しい場所だけから表示")
 		_check(game.core.bases[EAST].maps.default == relocated[2]
 				and game.core.bases[ADDED].maps.default == relocated[2] and game.core.bases[ADDED].owner == "red"
@@ -138,7 +139,7 @@ func _load_moved_saves() -> void:
 			_end_after_move(game, saved.story, snapshot)
 			_key(KEY_F5)
 			var again: Dictionary = Loader.load_json(slot)
-			_check(again.portable_work.path == path and again.portable_work.sha256 == saved.portable_work.sha256
+			_check(again.portable_work.path == path and again.portable_work.sha256 == current.sha256
 					and again.portable_work.id == current.id
 					and again.scenario.map_image == saved.scenario.map_image and not again.has("story"),
 					"再開後に操作して保存したときだけ、新しい場所と続きの進行でF5を更新")

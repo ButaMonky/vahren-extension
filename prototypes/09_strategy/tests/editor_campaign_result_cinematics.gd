@@ -123,9 +123,8 @@ func _add_result_film(events: Control, outcome: String, entry: String) -> bool:
 			"「%s」の演出の次に結末を指定" % film.title):
 		return false
 	var work: Control = events._shot
-	_pick_id(work._kinds, "background")
-	_press(work, "トラックを足す")
-	if not _check(_press(work._fields, "素材を選ぶ…"), "演出の実際の素材選択を開く"):
+	if not _check(_open_aux_bars(work) and _pick_id(work._kinds, "background") and _press(work, "トラックを足す")
+			and _press(work._fields, "素材を選ぶ…"), "演出の実際の素材選択を開く"):
 		return false
 	var picker := _last_file(work)
 	picker.file_selected.emit(_picture_path(outcome))
@@ -145,6 +144,10 @@ func _add_result_film(events: Control, outcome: String, entry: String) -> bool:
 			return false
 		body.text = expected[i]
 		body.text_changed.emit()
+		# 新しいテキストは AviUtl2 と同じ左寄せ[上]なので、作者と同じ欄で中央の下揃えを選ぶ。
+		if not _check(_pick_text(work.find_child("StoryText_anchor", true, false) as OptionButton, "中央揃え[下]"),
+				"字幕の揃えを画面で選ぶ"):
+			return false
 		var track: Dictionary = work._current()
 		track.start = time
 		if i == 0:
