@@ -156,6 +156,43 @@ d<gw20>ef", 0.0)
 	tall.anchor = 15  # 縦書 上寄[左]
 	placed = Markup.layout("ab\ncd", [], [], tall, _font)
 	_check(middle.call(placed.glyphs[2]) < middle.call(placed.glyphs[0]), "左寄りでも一行目は右の列")
+	_vertical_marks(tall, middle)
+
+
+# 縦書きでの座標の印とふりがな。座標は横書きと同じく X=右、Y=下。
+func _vertical_marks(tall: Dictionary, middle: Callable) -> void:
+	tall.anchor = 9
+	var words := Message.reveal_text("a<p+100,+0>bc<p+0,+10>d", 0.0)
+	var glyphs: Array = Markup.layout(words.text, words.marks, [], tall, _font).glyphs
+	_about(middle.call(glyphs[1]) - middle.call(glyphs[0]), 100.0, "縦書きの <p+100,+0> は右へ")
+	_about(float(glyphs[1].baseline) - float(glyphs[0].baseline), 40.0, "<p+100,+0> は下へは文字の送りだけ")
+	_about(middle.call(glyphs[2]), middle.call(glyphs[1]), "<p+> の後も同じ列")
+	_about(middle.call(glyphs[3]), middle.call(glyphs[2]), "<p+0,+10> は横へ動かない")
+	_about(float(glyphs[3].baseline) - float(glyphs[2].baseline), 50.0, "<p+0,+10> は下へ")
+	words = Message.reveal_text("a<p100,200>bc<p+5,+0>d", 0.0)
+	glyphs = Markup.layout(words.text, words.marks, [], tall, _font).glyphs
+	_about(middle.call(glyphs[1]) - middle.call(glyphs[0]), 100.0, "<p X,Y> の X は右へ")
+	_about(float(glyphs[1].baseline) - float(glyphs[0].baseline), 200.0, "<p X,Y> の Y は下へ")
+	_about(middle.call(glyphs[2]), middle.call(glyphs[1]), "<p X,Y> の後の文字は同じ列")
+	_about(float(glyphs[2].baseline) - float(glyphs[1].baseline), 40.0, "<p X,Y> の後の文字は縦に並ぶ")
+	_about(middle.call(glyphs[3]) - middle.call(glyphs[2]), 5.0, "座標指定の後の <p+> は右へ")
+	# ふりがな：対象の右側に上から下へ。
+	words = Message.reveal_text("x</>ab<!>cde</>", 0.0)
+	var placed := Markup.layout(words.text, words.marks, [], tall, _font)
+	var owners: Array = placed.glyphs.slice(1)
+	var font := ThemeDB.fallback_font
+	var places := Markup.ruby_places(placed.rubies[0], owners, font, 20)
+	_check(places.size() == 3, "縦書きのふりがなは1文字ずつ：%d" % places.size())
+	if places.size() == 3:
+		_check(float(places[0].at.x) >= middle.call(owners[0]) + 20.0 - 0.5, "ふりがなは対象の右側：%s" % places[0].at)
+		_about(float(places[1].at.y) - float(places[0].at.y), 20.0, "ふりがなは上から下へ")
+		var centre := (float(places[0].at.y) - 16.0 + float(places[2].at.y) + 4.0) * 0.5
+		_about(centre, (float(owners[0].baseline) - 32.0 + float(owners[1].baseline) + 8.0) * 0.5, "ふりがなは対象の上下の真ん中", 0.5)
+	# 広げる指定（+）は列の右を空ける。右寄せの端は越えない。
+	words = Message.reveal_text("a\n</>b<!+>c</>", 0.0)
+	placed = Markup.layout(words.text, words.marks, [], tall, _font)
+	_about(middle.call(placed.glyphs[0]) - middle.call(placed.glyphs[1]), 70.0, "<!+> で列の間が広がる")
+	_about(middle.call(placed.glyphs[0]), -20.0, "他の列のルビでは一列目は動かない")
 
 
 func _text(body: String, extra := {}) -> Dictionary:
@@ -242,6 +279,20 @@ func _pixels(label: String) -> void:
 	image = await _image()
 	_check(_has_color(image, Rect2i(930, 760, 30, 40), Color.RED) and not _has_color(image, Rect2i(1000, 540, 200, 60), Color.RED),
 		"%s：縦書きで制御文字を使っても縦に並ぶ" % label)
+	# 縦書きのふりがな：対象の右側にだけ描き、対象の上には描かない。
+	tall = _text("<#ff0000></>HH<!>HHHH</>")
+	tall.text_style.anchor = 9
+	_show(_shot([tall]))
+	image = await _image()
+	_check(_has_color(image, Rect2i(961, 540, 30, 120), Color.RED) and not _has_color(image, Rect2i(900, 500, 120, 38), Color.RED),
+		"%s：縦書きのふりがなは右側" % label)
+	# 縦書きの打ち消し線は縦：文字の間の行（字間）を空けても、真ん中の列に線が通る。
+	tall = _text("<#ff0000><@+S>..")
+	tall.text_style.anchor = 9
+	_show(_shot([tall]))
+	image = await _image()
+	_check(_has_color(image, Rect2i(926, 545, 8, 20), Color.RED) and not _has_color(image, Rect2i(904, 550, 18, 20), Color.RED),
+		"%s：縦書きの打ち消し線は縦" % label)
 
 
 func _show(shot: Dictionary, at := 0.1) -> void:

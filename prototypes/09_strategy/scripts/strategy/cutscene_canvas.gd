@@ -3532,33 +3532,31 @@ func _draw_rich_text(frame: Dictionary, painter: CanvasItem, matrix: Transform2D
 			else:
 				painter.draw_string(font, at, String(glyph.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, paint)
 				if glyph.strike:
-					var line_y := at.y - float(glyph.size) * 0.3
-					painter.draw_line(Vector2(at.x, line_y), Vector2(at.x + width, line_y), paint, maxf(1.0, float(glyph.size) / 15.0))
-	# ふりがな：まとまりの文字が全部出たら、その上の真ん中に小さく描く。
+					var from := Vector2(at.x, at.y - float(glyph.size) * 0.3)
+					var to := from + Vector2(width, 0.0)
+					if glyph.has("forward"):
+						# 縦書きは文字の真ん中を縦に通す。
+						from = Vector2(0.0, at.y - float(glyph.size) * 0.8)
+						to = from + Vector2(0.0, float(glyph.size))
+					painter.draw_line(from, to, paint, maxf(1.0, float(glyph.size) / 15.0))
+	# ふりがな：まとまりの文字が全部出たら、小さく描く（横書きは上、縦書きは右側に縦）。
 	painter.draw_set_transform_matrix(matrix)
 	for ruby: Dictionary in placed.rubies:
 		var owners: Array = placed.glyphs.filter(func(glyph: Dictionary) -> bool:
 			return int(glyph.at) >= int(ruby.from) and int(glyph.at) < int(ruby.to))
 		if owners.is_empty() or not owners.all(func(glyph: Dictionary) -> bool: return shown.has(int(glyph.at))):
 			continue
-		var left := INF
-		var right := -INF
-		var top := INF
-		for glyph: Dictionary in owners:
-			left = minf(left, float(glyph.x))
-			right = maxf(right, float(glyph.x) + float(glyph.advance))
-			top = minf(top, float(glyph.baseline) - float(glyph.size) * 0.8)
 		var first: Dictionary = owners[0]
 		var pixels := maxi(1, roundi(float(first.size) * float(ruby.scale)))
 		var font: Font = first.font
-		var width := font.get_string_size(String(ruby.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
-		var at := origin + Vector2((left + right - width) * 0.5, top - pixels * 0.15)
 		var look := {"decoration": int(first.decoration), "text_size": float(pixels), "outline_size": float(first.outline) * float(ruby.scale)}
 		var thickness := TextStyle.outline(look)
 		var rim: Color = first.edge
-		if thickness > 0 and rim.a > 0.0:
-			painter.draw_string_outline(font, at, String(ruby.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, thickness, rim)
-		painter.draw_string(font, at, String(ruby.text), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, first.ink)
+		for place: Dictionary in TextMarkup.ruby_places(ruby, owners, font, pixels):
+			var at: Vector2 = origin + place.at
+			if thickness > 0 and rim.a > 0.0:
+				painter.draw_string_outline(font, at, place.text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, thickness, rim)
+			painter.draw_string(font, at, place.text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, first.ink)
 
 
 # 文字ごとの置き場所を作る（本文・印・見た目が同じなら前に作ったものを使う）。

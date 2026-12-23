@@ -244,7 +244,9 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 				"p":
 					# 数だけなら本文の左上からの位置（以後は行に揃えない）、+・- なら今の所からずらす。
 					var parts: PackedStringArray = mark.value
-					var spot := Vector2(pen, lift) if fixed == null else fixed as Vector2
+					# pen は行の進む向き、lift はそれと直角の向き。座標は縦書きでも X=右、Y=下。
+					var here := Vector2(lift, pen) if vertical else Vector2(pen, lift)
+					var spot := here if fixed == null else fixed as Vector2
 					var absolute := false
 					for axis in mini(parts.size(), 2):
 						var part := parts[axis]
@@ -259,8 +261,8 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 					if absolute or fixed != null:
 						fixed = spot
 					else:
-						pen = spot.x
-						lift = spot.y
+						pen = spot.y if vertical else spot.x
+						lift = spot.x if vertical else spot.y
 				_:
 					apply(mark, state, initial)
 		while color_at < colors.size() and int(colors[color_at].at) <= start:
@@ -294,15 +296,16 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 			"font": font, "ink": ink, "edge": edge, "decoration": int(state.decoration), "outline": float(state.outline),
 			"strike": bool(state.strike), "tw": float(state.tw), "th": float(state.th), "tr": float(state.tr),
 			"advance": advance, "line": lines.size() - 1}
+		if vertical:
+			glyph.forward = forward
 		if fixed != null:
-			# 座標の印で決めた所（行に揃えない）。
+			# 座標の印で決めた所（行に揃えない）。続く文字は行の進む向き（縦書きは下）へ並べる。
 			glyph.fixed = fixed
-			fixed = fixed + Vector2(advance + float(state.gw), 0.0)
+			var moved := forward + float(state.gw)
+			fixed = fixed + (Vector2(0.0, moved) if vertical else Vector2(moved, 0.0))
 		else:
 			glyph.x = pen
 			glyph.lift = lift
-			if vertical:
-				glyph.forward = forward
 			pen += forward + float(state.gw)
 			line.width = maxf(float(line.width), pen - float(state.gw))
 			line.size = maxf(float(line.size), float(state.size))
@@ -346,11 +349,17 @@ static func _place_columns(lines: Array[Dictionary], glyphs: Array[Dictionary], 
 	var size := float(base.size)
 	var step := float(base.step)
 	var count := lines.size()
+	# ルビで列を広げる指定（+）の分は、その列の右を空ける。揃えの端は動かさない。
+	var rubies := 0.0
+	for line: Dictionary in lines:
+		rubies += float(line.ruby)
+	var widened := -rubies * across
 	for column in count:
 		var line := lines[column]
 		# 列の横の中心（物の位置からの差）。一列目が一番右。列の間は行の送りに行間を足す。
 		var middle := (across - 1.0) * size + ((count - 1) * across - column) * step + size * 0.5
-		var gap := 0.0
+		widened += float(line.ruby)
+		var gap := widened
 		for earlier in column:
 			gap += float(lines[earlier].gh)
 		line.left = middle - gap
@@ -360,14 +369,13 @@ static func _place_columns(lines: Array[Dictionary], glyphs: Array[Dictionary], 
 		var line: Dictionary = lines[int(glyph.line)]
 		if glyph.has("fixed"):
 			var spot: Vector2 = glyph.fixed
-			glyph.x = float(lines[0].left) - float(glyph.size) * 0.5 + spot.x
-			glyph.baseline = float(lines[0].top) + float(glyph.size) * 0.8 + spot.y
+			glyph.x = float(lines[0].left) - float(glyph.advance) * 0.5 + spot.x
+			glyph.baseline = float(lines[0].top) + float(glyph.forward) * 0.8 + spot.y
 		else:
 			# 並べたときの x は列の上からの位置。文字を列の中心に置き、基準線は文字の高さの8割下。
 			var down := float(glyph.x)
-			glyph.x = float(line.left) - float(glyph.advance) * 0.5
-			glyph.baseline = float(line.top) + down + float(glyph.forward) * 0.8 + float(glyph.lift)
-
+			glyph.x = float(line.left) - float(glyph.advance) * 0.5 + float(glyph.lift)
+			glyph.baseline = float(line.top) + down + float(glyph.forward) * 0.8
 
 
 # 行ごとの基準線と揃えを決め、文字の x と baseline を物の位置からの差にする。
@@ -409,6 +417,43 @@ static func _place_lines(lines: Array[Dictionary], glyphs: Array[Dictionary], ba
 		else:
 			glyph.x = float(line.left) + float(glyph.x)
 			glyph.baseline = float(line.baseline) + float(glyph.lift)
+
+
+# ふりがなの置き場所。owners はふりがなが付くまとまりの文字。戻りは {text, at（基準線の左端）} の並び。
+# 横書きは対象の上の真ん中に横向き、縦書きは対象の右側の真ん中に上から下へ並べる。
+static func ruby_places(ruby: Dictionary, owners: Array, font: Font, pixels: int) -> Array[Dictionary]:
+	var upright: bool = owners[0].has("forward")
+	var left := INF
+	var right := -INF
+	var top := INF
+	var bottom := -INF
+	for glyph: Dictionary in owners:
+		var tall := float(glyph.forward) if upright else float(glyph.size)
+		# 縦書きの横幅は、列の中心から文字の大きさの半分（細い文字でも列の外に置く）。
+		var wide := float(glyph.size) * float(glyph.tw) if upright else float(glyph.advance)
+		var from := float(glyph.x) + (float(glyph.advance) - wide) * 0.5
+		left = minf(left, from)
+		right = maxf(right, from + wide)
+		top = minf(top, float(glyph.baseline) - tall * 0.8)
+		bottom = maxf(bottom, float(glyph.baseline) + tall * 0.2)
+	var text := String(ruby.text)
+	var places: Array[Dictionary] = []
+	if not upright:
+		var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+		places.append({"text": text, "at": Vector2((left + right - width) * 0.5, top - pixels * 0.15)})
+		return places
+	var stops := TextServerManager.get_primary_interface().string_get_character_breaks(text, "ja")
+	if not text.is_empty() and (stops.is_empty() or stops[-1] != text.length()):
+		stops.append(text.length())
+	var y := (top + bottom - stops.size() * pixels) * 0.5
+	var first := 0
+	for last: int in stops:
+		var piece := text.substr(first, last - first)
+		var width := font.get_string_size(piece, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+		places.append({"text": piece, "at": Vector2(right + (pixels - width) * 0.5, y + pixels * 0.8)})
+		y += pixels
+		first = last
+	return places
 
 
 # 文字の回転・拡大の中心（物の位置からの差）。
