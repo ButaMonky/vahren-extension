@@ -998,6 +998,16 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	if (version < 33 && candidate.rules.vt.enabled) {
 		for (Unit &u : candidate.units) u.vt_status.fill(candidate.rules.vt.status_hp);
 	}
+	// 戦場を持たない受け手（W == 0）は、GDScript が部隊・人数を先に確かめるためだけに作る（#2530）。
+	// 部品の表が無いので、表の番号に頼る飛んでいる途中の状態は確かめられない。落として残りを読む。
+	// 本番の戦闘へ読み戻すとき（W > 0）は、下の確かめをそのまま行う。
+	if (W <= 0) {
+		candidate.classic.shots.clear();
+		candidate.classic_summon_orders.clear();
+		candidate.classic_lua_parts.clear();
+		candidate.classic_lua_graphs.clear();
+		for (Unit &u : candidate.units) u.classic_slide.pending = -1;
+	}
 	// Lua の部品の組の番号が、登録した部品の後ろに隙間なく並んでいるか確かめてから足す。
 	{
 		const int fixed = (int)candidate.classic_book.parts.size();
