@@ -86,9 +86,18 @@ func _exercise(work, folder: String) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
-	_check(_wave_columns(image, work, 0.25, 0) == 0 and _wave_columns(image, work, 1.0, 0) >= 4
-		and _wave_columns(image, work, 1.75, 0) == 0, "音のある区間だけ元の帯に波形を描く")
-	_check(_wave_columns(image, work, 2.25, 1) >= 4 and _wave_columns(image, work, 2.90, 1) == 0,
+	# 同じ描画・時刻の波形OFF画像を引き、文字を波形の縦線と数えない。
+	var timeline = work._timeline
+	var was_visible: bool = timeline.show_waveform
+	timeline.show_waveform = false
+	timeline.queue_redraw()
+	await RenderingServer.frame_post_draw
+	var plain := root.get_texture().get_image()
+	timeline.show_waveform = was_visible
+	timeline.queue_redraw()
+	_check(_wave_columns(image, plain, work, 0.25, 0) == 0 and _wave_columns(image, plain, work, 1.0, 0) >= 4
+		and _wave_columns(image, plain, work, 1.75, 0) == 0, "音のある区間だけ元の帯に波形を描く")
+	_check(_wave_columns(image, plain, work, 2.25, 1) >= 4 and _wave_columns(image, plain, work, 2.90, 1) == 0,
 		"途中開始した帯の発音と無音も素材時刻に合う")
 	work.seek(2.25)
 	work._toggle()
