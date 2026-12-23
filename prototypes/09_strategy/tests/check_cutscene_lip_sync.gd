@@ -97,6 +97,24 @@ func _run() -> void:
 	_check(not made.problem.is_empty() and made.keys.is_empty(), "無音は理由を出す")
 	var long := Lip.plan(portrait, voice, basic.peaks, 40.0, 0.1, "a", "", none)
 	_check("長い声なので、口の動きが粗くなります" in long.notes, "長い声の注意")
+	# 帯の長さが割り切れなくても、キーは帯の中に収まる（保存の検証に落ちない）。
+	var short_strip := {"id": "p", "kind": "portrait", "start": 1.0, "end": 2.2, "keys": {}}
+	var long_voice := _wave("long", [[2.0, 0.8]])
+	made = Lip.plan(short_strip, {"origin": 1.0, "end": 5.0, "base": 0.0, "rate": 1.0, "text": false},
+		long_voice.peaks, long_voice.seconds, 0.1, "a", "", none)
+	var inside: bool = made.mouth.all(func(key: Array) -> bool: return float(key[0]) <= 2.2 - 1.0 and float(key[0]) >= 0.0)
+	_check(inside and not made.mouth.is_empty(), "帯の外へ出ない %s" % str(made.mouth))
+	# 声の出だしと同じ時刻の待ちは、理由を出して打たない。
+	portrait.keys = {}
+	var at_start: Array[float] = [2.0]
+	made = Lip.plan(portrait, voice, basic.peaks, basic.seconds, 0.1, "a", "", at_start)
+	_check(made.problem.contains("クリック待ち"), "出だしの待ちは理由を出す %s" % made.problem)
+	# 声の終わりちょうどの次の台詞のキーは残す。
+	var whole := _wave("whole", [[3.0, 0.8]])
+	portrait.keys = {"mouth": [[4.0, "a", "step"]]}
+	made = Lip.plan(portrait, voice, whole.peaks, whole.seconds, 0.1, "a", "", none)
+	_check(made.mouth.filter(func(key: Array) -> bool: return float(key[0]) == 4.0 and key[1] == "a").size() == 1,
+		"次の出だしを消さない %s" % str(made.mouth))
 	print("口のキーの計算　成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed else 0)
 

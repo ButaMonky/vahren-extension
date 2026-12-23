@@ -113,38 +113,49 @@ static func plan(portrait: Dictionary, voice: Dictionary, peaks: PackedFloat32Ar
 	# キーを消す範囲は、待ちの後の声も含める。
 	var replace_end := high
 	for wait: float in stops:
-		if wait > origin + 0.000001 and wait < voice_end - 0.000001:
+		# 声の始まりと同じ時刻の待ちも数える（直前の台詞の終わりの待ちは 100万分の1秒だけ手前なので含まない）。
+		if wait > origin - 0.0000001 and wait < voice_end - 0.000001:
 			result.notes.append("クリック待ちより後の声には口が合いません")
 			high = minf(high, wait - 1.0 / TICKS)
 			break
 	if high <= low:
-		result.problem = "クリック待ちより後の声には口が合いません。"
+		result.problem = "声の出だしでクリック待ちになるため、打てません（台詞の文字送りを設定するか、<p> を外すと打てます）。"
 		return result
 	var key_origin := Cuts.key_origin(portrait)
 	var made: Array = []
+	# 丸めで帯の外へ出ると保存できないので、帯の端に収める。
+	var first_local := float(portrait.start) - key_origin
+	var last_local := float(portrait.end) - key_origin
 	var pairs := spans(peaks, seconds, level, MIN_SECONDS * rate)
 	for i in range(0, pairs.size(), 2):
 		var from := maxf(origin + (float(pairs[i][0]) - base) / rate, low)
 		var to := minf(origin + (float(pairs[i + 1][0]) - base) / rate, high)
 		if to - from >= MIN_SECONDS - 0.000001:
-			made.append([snappedf(from - key_origin, 0.001), open_mouth, "step"])
-			made.append([snappedf(to - key_origin, 0.001), closed_mouth, "step"])
+			made.append([clampf(snappedf(from - key_origin, 0.001), first_local, last_local), open_mouth, "step"])
+			made.append([clampf(snappedf(to - key_origin, 0.001), first_local, last_local), closed_mouth, "step"])
 	if made.is_empty():
 		result.problem = "声とみなす大きさ以上の音が、打てる範囲にありません。"
 		return result
 	var kept: Array = []
 	for key: Array in portrait.get("keys", {}).get("mouth", []):
 		var at := float(key[0]) + key_origin
-		if at >= low - 0.0005 and at <= replace_end + 0.0005:
+		# 範囲の終わりちょうどのキーは、次の台詞の出だしのことがあるので残し、そこには足さない。
+		if absf(at - replace_end) <= 0.0005:
+			kept.append(key.duplicate())
+			made = made.filter(func(item: Array) -> bool: return absf(float(item[0]) - float(key[0])) > 0.0005)
+		elif at >= low - 0.0005 and at < replace_end:
 			result.removed += 1
 		else:
 			kept.append(key.duplicate())
 	# 声の最初の無音で、前の開いた口が残らないようにする。
-	var first := snappedf(low - key_origin, 0.001)
-	if float(made[0][0]) > first + 0.0005:
+	var first := clampf(snappedf(low - key_origin, 0.001), first_local, last_local)
+	if not made.is_empty() and float(made[0][0]) > first + 0.0005:
 		var previous := Cuts.step_key(kept, first)
 		if String(held if previous.is_empty() else previous[1]) != closed_mouth:
 			made.push_front([first, closed_mouth, "step"])
+	if made.is_empty():
+		result.problem = "声とみなす大きさ以上の音が、打てる範囲にありません。"
+		return result
 	result.added = made.size()
 	result.keys = made
 	result.mouth = kept + made
