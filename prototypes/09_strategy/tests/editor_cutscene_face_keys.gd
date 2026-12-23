@@ -58,6 +58,8 @@ func _run() -> void:
 		_finish()
 		return
 	_check(dialog.get_ok_button().disabled, "何も選ばないと打てない")
+	_check(dialog.find_child("FaceKeysUse_blink_progress", true, false).disabled
+		and not dialog.find_child("FaceKeysUse_gaze_progress", true, false).disabled, "動きが未指定の行は選べない")
 	_check(dialog.find_child("FaceKeysUse_clip", true, false) != null
 		and dialog.find_child("FaceKeysUse_mouth_open_progress", true, false) != null, "素材の項目の行が出る")
 	_set_row(dialog, "facing", "奥")

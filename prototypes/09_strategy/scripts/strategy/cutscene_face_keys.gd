@@ -68,6 +68,15 @@ static func rows(editor: Control, track: Dictionary) -> Array:
 	var at: float = editor._key_time(track)
 	for row: Dictionary in result:
 		row.value = editor._property_at(track, row.prop, schema[row.prop], at)
+		# 進み具合は、動きが選ばれていないと打っても見た目が変わらないので選べなくする。
+		var motion := ""
+		if SMOOTH.has(row.prop):
+			motion = String(row.prop).trim_suffix("_progress") + "_motion"
+		for parameter: Dictionary in track.get("expression_parameters", []):
+			if row.prop == Cuts.expression_progress_channel(parameter.id):
+				motion = Cuts.expression_motion_channel(parameter.id)
+		if not motion.is_empty() and String(editor._property_at(track, motion, schema.get(motion, ""), at)).is_empty():
+			row.unset = true
 	return result
 
 
@@ -81,6 +90,8 @@ static func apply(editor: Control, track: Dictionary, values: Dictionary, second
 	var current := {}
 	for prop: String in values:
 		current[prop] = editor._property_at(track, prop, schema[prop], at)
+		if current[prop] is float and String(prop).ends_with("_progress"):
+			current[prop] = clampf(current[prop], 0.0, 100.0)
 	var end := float(track.end) - Cuts.key_origin(track)
 	var key_map: Dictionary = track.get("keys", {})
 	write_keys(key_map, values, current, at, seconds, end)
@@ -120,6 +131,8 @@ static func _put(keys: Array, at: float, value: Variant, method: String) -> void
 static func open(editor: Control, track: Dictionary) -> void:
 	if not problem(editor, track).is_empty():
 		return
+	# 再生したまま打つと位置がずれるので止める。
+	editor.pause()
 	var dialog := ConfirmationDialog.new()
 	dialog.name = &"StoryFaceKeysDialog"
 	dialog.title = "顔のキーをまとめて打つ"
@@ -194,6 +207,10 @@ static func _add_row(grid: GridContainer, row: Dictionary, dialog: ConfirmationD
 	input.name = "FaceKeysValue_" + row.prop
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(input)
+	if row.has("unset"):
+		use.disabled = true
+		current.text = "動きが未指定です。先に設定欄で選んでください"
+		(input as SpinBox).editable = false
 	var entry := {"prop": row.prop, "use": use, "input": input}
 	use.toggled.connect(_toggled.bind(dialog, grid))
 	return entry
