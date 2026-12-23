@@ -44,6 +44,7 @@ func attach(stage: Control) -> void:
 func _set_active(active: bool) -> void:
 	_right_held = false
 	_mouse = ScriptInput.Collector.new()
+	board._canvas.follow_store.clear()
 	visible = active
 	set_process(active)
 	if active:
@@ -57,13 +58,20 @@ func _set_active(active: bool) -> void:
 		_push({})
 
 
-# 写しが変わった時だけ渡す。一時停止中は同じ時刻で下見を描き直す。
+# 一時停止中は、時計以外の値が変わった時と、遅れて追う物が追い付く途中だけ、同じ時刻で下見を描き直す。
 func _push(snapshot: Dictionary) -> void:
-	if snapshot == board._canvas.input_snapshot:
-		return
+	var same := _without_clock(snapshot) == _without_clock(board._canvas.input_snapshot)
 	board._canvas.input_snapshot = snapshot
+	if same and not board._canvas.follow_moving():
+		return
 	if not board._playing and not board.shot.is_empty():
 		board._render_time()
+
+
+static func _without_clock(snapshot: Dictionary) -> Dictionary:
+	var result := snapshot.duplicate()
+	result.erase("clock")
+	return result
 
 
 func _process(delta: float) -> void:
@@ -75,6 +83,7 @@ func _process(delta: float) -> void:
 	if board.time < _last_time and board.time <= delta + 0.001:
 		_mouse.reset()
 	_last_time = board.time
+	_mouse.tick(delta)
 	_push(_mouse.take())
 
 
@@ -138,4 +147,6 @@ func _notification(what: int) -> void:
 			for state: Dictionary in last["buttons"].values():
 				if state["down"]:
 					return
-			_mouse.move(Vector2(last["x"], last["y"]), false)
+			# まだ一度も動いていない時は「動いた」ことにしない。
+			if last["seen"]:
+				_mouse.move(Vector2(last["x"], last["y"]), false)

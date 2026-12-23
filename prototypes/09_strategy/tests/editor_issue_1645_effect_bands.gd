@@ -37,7 +37,7 @@ const EFFECTS := {
 	"アニメーション効果": {
 		"振動": 10, "スクリプト制御": null, "震える": 5, "振り子": 2,
 		"弾む": 20, "反復移動": 20, "砕け散る": 0, "点滅": 1,
-		"リール回転": 0, "粒子化": 0},
+		"リール回転": 0, "粒子化": 0, "マウスに合わせて動く": 100},
 	"仮想バッファ": {
 		"ノイズ(仮想バッファ)": 100},
 	"カメラ制御": {
@@ -53,7 +53,7 @@ const EFFECTS := {
 }
 
 
-# 全99項目を二つの解像度で開く。大画面では編集前の状態を記録する。
+# 全100項目を二つの解像度で開く。大画面では編集前の状態を記録する。
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -72,7 +72,7 @@ func _run() -> void:
 			for title: String in EFFECTS[group]:
 				await _effect(group, title, index if extent.x == 1920 else -1)
 				index += 1
-		_check(index == 99, "効果99種")
+		_check(index == 100, "効果100種")
 	_filter_list()
 	board.free()
 	print("フィルタ効果帯 成功 ", passed, " 失敗 ", failed)

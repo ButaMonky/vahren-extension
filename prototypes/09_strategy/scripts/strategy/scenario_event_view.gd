@@ -272,6 +272,7 @@ func _process(delta: float) -> void:
 	_sync_legacy_voice_volume()
 	if is_instance_valid(_history) or _curtain:
 		return
+	_mouse.tick(delta)
 	_canvas.input_snapshot = _mouse.take()
 	if _shot_active:
 		var length := float(flow.current().shot.duration)

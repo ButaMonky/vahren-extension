@@ -8,12 +8,15 @@ extends RefCounted
 
 # 画面外から登場で数が2以上のときに、物の写しを並べる内部の効果の名前（メニューには出ない）。
 const ENTRY_COPIES := "画面外から登場(写し)"
+# こちら独自の効果（#2673 段階7c）。AviUtl2 には無い。
+const FOLLOW := "マウスに合わせて動く"
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const ScriptRoot := preload("cutscene_script_root.gd")
+const ScriptInput := preload("cutscene_script_input.gd")
 
 const FPS := 60.0
 # AviUtl2 の画面の大きさ（演出の舞台と同じ）。
@@ -24,7 +27,7 @@ const FOOT_KINDS := ["portrait", "frame_clip"]
 const TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "座標", "拡大率", "透明度", "回転",
 	"画面外から登場", "ランダム方向から登場", "拡大縮小して登場", "ランダム間隔で落ちながら登場", "弾んで登場",
 	"広がって登場", "起き上がって登場", "何処からともなく登場", "リール回転",
-	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)", "スクリプト制御"]
+	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)", "スクリプト制御", FOLLOW]
 # 文字毎に個別オブジェクトのテキストで、1文字ずつに掛ける効果（物の値を変えるだけのもの）。
 # ほかの効果（中で別のフィルタを掛ける登場・スクリプト制御など）は、今までどおりテキストの物全体に掛ける。
 const GLYPH_TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "座標", "拡大率", "透明度", "回転",
@@ -103,6 +106,9 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	var script_order := 0
 	# 効果で動かす前の位置。AviUtl2 の obj.ox・obj.oy（効果でずらした量）はここからの差。
 	var origin := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
+	# マウスに合わせて動く：寄る時の元の場所と、遅れの覚えの鍵に使う番号。
+	var center := follow_center(kind, pose, origin)
+	var follow_count := 0
 	# オブジェクト分割の後の個別オブジェクトの効果は、分けた破片ひとつずつの位置に掛ける（描くときに使う）。
 	var split := -1
 	for item: Variant in items:
@@ -132,6 +138,14 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 		if String(item.filter_name) == "スクリプト制御":
 			context["script_order"] = script_order
 			script_order += 1
+		if String(item.filter_name) == FOLLOW:
+			context["follow_center"] = center
+			# 効果帯は帯の種（split_group か id から作った値）、付けた効果は物と何個目か。
+			if item.has("band"):
+				context["follow_key"] = "band:%d" % int(item.seed)
+			else:
+				context["follow_key"] = "%s#%d" % [track.get("split_group", track.get("id", "")), follow_count]
+				follow_count += 1
 		var extra := _one(kind, item, pose, float(at) if at is float or at is int else age,
 			float(span) if span is float or span is int else length, int(item.get("seed", seed)), context)
 		for stage_at in extra.size():
@@ -189,6 +203,8 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 	match String(item.filter_name):
 		"スクリプト制御":
 			return ScriptControl.apply(item, pose, age, length, seed, context)
+		FOLLOW:
+			_follow(item, pose, context)
 		"振動":
 			var move := quake(Vector3(number(item, "effect_68_01"), number(item, "effect_68_02"), number(item, "effect_68_03")),
 				number(item, "effect_68_04"), frame, bool(option(item, "ランダムに強さを変える")), bool(option(item, "複雑に振動")), seed)
@@ -271,6 +287,46 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 		"リール回転":
 			return reel(item, age, length)
 	return []
+
+
+# 元の場所（舞台の点）。背景と会話の窓は X・Y が左上なので絵の真ん中にする。画像合成の X・Y は画面の中央が 0。
+# cutscene_sample.gd の種類の名前（循環して読み込めないので文字で比べる）。
+static func follow_center(kind: String, pose: Dictionary, origin: Vector2) -> Vector2:
+	match kind:
+		"background":
+			return origin + SCREEN * float(pose.get("scale", 1.0)) * 0.5
+		"message_window":
+			return origin + Vector2(float(pose.get("width", 0.0)), float(pose.get("height", 0.0))) * 0.5
+		"image_composite":
+			return origin + SCREEN * 0.5
+	return origin
+
+
+# マウスに合わせて動く：マウスの写しから目標のずらしを決め、今の位置に足す。写しが無ければ何もしない。
+static func _follow(item: Dictionary, pose: Dictionary, context: Dictionary) -> void:
+	var key := String(context.get("follow_key", ""))
+	var snapshot := ScriptInput.current()
+	if not snapshot.get("seen", false):
+		ScriptInput.forget(key)
+		return
+	var held := String(option(item, "追う時"))
+	var button := "left" if held == "左ボタンを押している間" else ("right" if held == "右ボタンを押している間" else "")
+	var target := Vector2.ZERO
+	if button.is_empty() or snapshot["buttons"][button]["down"]:
+		var mouse := Vector2(float(snapshot["x"]), float(snapshot["y"]))
+		if String(option(item, "動き方")) != "元の場所からずれる":
+			mouse += SCREEN * 0.5 - Vector2(context.get("follow_center", SCREEN * 0.5))
+		target = mouse * number(item, "own_follow_01") / 100.0
+		var limit := Vector2(number(item, "own_follow_03"), number(item, "own_follow_04"))
+		if limit.x > 0.0:
+			target.x = clampf(target.x, -limit.x, limit.x)
+		if limit.y > 0.0:
+			target.y = clampf(target.y, -limit.y, limit.y)
+		if not bool(option(item, "横に動く")):
+			target.x = 0.0
+		if not bool(option(item, "縦に動く")):
+			target.y = 0.0
+	_shift(pose, ScriptInput.follow(key, target, number(item, "own_follow_02")))
 
 
 # 何処からともなく登場：出始めの間、毎コマ物の近くのばらばらな位置に、ばらばらな透明度・縦横比・明るさで、
