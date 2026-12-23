@@ -2,8 +2,11 @@
 extends "cutscene_canvas.gd"
 
 
+signal author_transparency_changed(active: bool)
+
 var pan := Vector2.ZERO
 var author_text_arrival: Callable
+var _author_transparency_preview := false
 
 
 # 動かせる量は、画面からはみ出したシーンの枠（解像度の枠）の分。
@@ -18,8 +21,46 @@ func current_pan() -> Vector2:
 	return _stage_view().origin - super._stage_view().origin
 
 
+# 作品の透明度はそのまま。共用描画の暗い下地だけ、この作者画面で省く。
+func draws_opaque_backdrop() -> bool:
+	return super.draws_opaque_backdrop() and not _author_transparency_preview
+
+
+func set_author_transparency_preview(requested: bool) -> bool:
+	var active := requested and editor_backdrop and not _inside_composition \
+		and _glow_scene == null and _draw_depth.is_empty() and _frame_buffer_draw_pose.is_empty() \
+		and _composition_count == 0 and _direct_transparency_pose(_pose)
+	if active != _author_transparency_preview:
+		_author_transparency_preview = active
+		author_transparency_changed.emit(active)
+		queue_redraw()
+	return active
+
+
+func _direct_transparency_pose(pose: Dictionary) -> bool:
+	if pose.is_empty():
+		return false
+	for layer: String in ["effects", "glow_regions", "distortion_regions", "grayscale_regions", "frame_buffers", \
+			"compositions", "particles", "gpu_particles", "texts", "message_windows", "choices"]:
+		if not pose.get(layer, []).is_empty():
+			return false
+	for image: Dictionary in pose.get("backgrounds", []) + pose.get("portraits", []):
+		var band: Dictionary = image.get("track", {})
+		if String(image.get("source", "")).get_extension().to_lower() != "png" \
+				or image.get("blend", "normal") != "normal" or not image.get("mask", {}).is_empty() \
+				or image.has("trail_key") or image.has("figure") or image.has("frame_clip") \
+				or not band.get("attached_effects", []).is_empty() \
+				or image.get("portrait_frame", {}).get("mode", "none") != "none":
+			return false
+	return true
+
+
 # 色調補正などのフィルタ効果は、再生と同じ cutscene_canvas.gd の処理（cutscene_object_filter_chain.gd）で描く。
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	# 下見の棋盤が効果や画面コピーの入力に入りそうなら、共用描画へ渡す前に戻す。
+	if _author_transparency_preview and (not _direct_transparency_pose(frame.pose) or int(frame.get("count", 0)) != 0 \
+			or not frame.get("children", []).is_empty() or not frame.get("clip_runs", {}).is_empty()):
+		set_author_transparency_preview(false)
 	_stamp_author_text_arrival(frame)
 	var grayscale: Array = frame.pose.grayscale_regions
 	if not _inside_composition and not grayscale.is_empty() and float(grayscale[0].pose.strength) > 0.0:
