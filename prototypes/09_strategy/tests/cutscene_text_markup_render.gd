@@ -122,6 +122,40 @@ func _layout() -> void:
 	placed = Markup.layout(words.text, words.marks, [], _base(), _font)
 	_check(float(placed.glyphs[0].size) == 80.0 and int(placed.glyphs[0].decoration) == 3, "<@,3B> で縁取り文字")
 	_check(float(placed.glyphs[1].size) == 40.0 and int(placed.glyphs[1].decoration) == 0, "<$> で初期値に戻す")
+	_vertical_layout()
+
+
+# 縦書き（揃え 9〜17）で制御文字を使っても、縦に並べる（前は横書きで並べていた）。
+func _vertical_layout() -> void:
+	var tall := _base()
+	tall.anchor = 9  # 縦書 上寄[右]
+	var words := Message.reveal_text("ab<s80>c<s>
+d<gw20>ef", 0.0)
+	var placed := Markup.layout(words.text, words.marks, [], tall, _font)
+	var glyphs: Array = placed.glyphs
+	var middle := func(glyph: Dictionary) -> float: return float(glyph.x) + float(glyph.advance) * 0.5
+	_check(glyphs.size() == 6 and placed.lines.size() == 2, "縦書きの文字と列の数：%d %d" % [glyphs.size(), placed.lines.size()])
+	_check(is_equal_approx(middle.call(glyphs[0]), middle.call(glyphs[1])) and float(glyphs[1].baseline) > float(glyphs[0].baseline),
+		"縦書きは同じ列で上から下へ並ぶ")
+	_about(float(glyphs[1].baseline) - float(glyphs[0].baseline), 40.0, "縦の送りは文字の大きさ")
+	_about(float(glyphs[2].baseline) - float(glyphs[1].baseline), 40.0 * 0.2 + 80.0 * 0.8, "<s80> の文字は大きく下へ送る")
+	_check(middle.call(glyphs[3]) < middle.call(glyphs[0]), "改行で左の列へ移る")
+	_about(middle.call(glyphs[0]) - middle.call(glyphs[3]), 50.0, "列の間は行の送り")
+	_about(float(glyphs[5].baseline) - float(glyphs[4].baseline), 40.0 + 20.0, "<gw20> は縦の字間を空ける")
+	# 上寄[右]：一列目の右端が物の位置（0）、文字の上端が 0。
+	_about(middle.call(glyphs[0]), -20.0, "上寄[右] は一列目の中心が物の位置の左 半文字", 0.5)
+	_about(float(glyphs[0].baseline), 32.0, "上寄[右] は列の上が物の位置", 0.5)
+	# 中央[中]（13）：列の並びの真ん中と、列の真ん中が物の位置。
+	tall.anchor = 13
+	placed = Markup.layout("abcd", [], [], tall, _font)
+	var top := float(placed.glyphs[0].baseline) - 40.0 * 0.8
+	var bottom := float(placed.glyphs[3].baseline) + 40.0 * 0.2
+	_about(top + bottom, 0.0, "中央[中] は列の上下が釣り合う", 0.5)
+	_about(middle.call(placed.glyphs[0]), 0.0, "中央[中] は列の中心が物の位置", 0.5)
+	# 印の無い縦書き（TextStyle）と同じ横の位置に並ぶ。
+	tall.anchor = 15  # 縦書 上寄[左]
+	placed = Markup.layout("ab\ncd", [], [], tall, _font)
+	_check(middle.call(placed.glyphs[2]) < middle.call(placed.glyphs[0]), "左寄りでも一行目は右の列")
 
 
 func _text(body: String, extra := {}) -> Dictionary:
@@ -201,6 +235,13 @@ func _pixels(label: String) -> void:
 		tops.append(_column_top(image, Vector2(960, 540), x, 26))
 	tops.sort()
 	_check(tops[3] - tops[0] > 10, "%s：1文字ずつ弾む %s" % [label, tops])
+	# 縦書き（上寄[右]）で色の印を使っても、文字は縦に並ぶ：物の位置の真下の列に、上から下まで赤い文字がある。
+	var tall := _text("<#ff0000>HH<s60>HHHH")
+	tall.text_style.anchor = 9
+	_show(_shot([tall]))
+	image = await _image()
+	_check(_has_color(image, Rect2i(930, 760, 30, 40), Color.RED) and not _has_color(image, Rect2i(1000, 540, 200, 60), Color.RED),
+		"%s：縦書きで制御文字を使っても縦に並ぶ" % label)
 
 
 func _show(shot: Dictionary, at := 0.1) -> void:
