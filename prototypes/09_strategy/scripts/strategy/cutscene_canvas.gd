@@ -2364,6 +2364,10 @@ func _with_scene_before(items: Array) -> Array:
 			var surface: SubViewport = _compositions.get(item.before_id)
 			item = item.duplicate()
 			item.before = surface.get_texture() if surface != null else null
+			# 前の場面に効果が掛かっていれば（自作の場面切替の obj.effect）、掛けた後の絵を渡す。
+			var shown: TextureRect = _composition_outputs.get(item.before_id)
+			if shown != null and shown.has_meta(&"filter_chain"):
+				item.before = shown.texture
 		result.append(item)
 	return result
 

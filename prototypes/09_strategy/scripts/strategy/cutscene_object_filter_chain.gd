@@ -34,6 +34,8 @@ const Pieces := preload("cutscene_scene_pieces.gd")
 const Lights := preload("cutscene_camera_lights.gd")
 const CustomDraw := preload("cutscene_custom_draw.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
+# 自作の場面切替（#2673 段階6f）。文は採時で動かし、項目の script_draw を描き手（cutscene_script_render.gd）で描く。
+const SCENE_SCRIPT := "スクリプト(シーンチェンジ)"
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
@@ -48,7 +50,7 @@ const PARTICLE_COUNT := 6000.0
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
-	"図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
+	"図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)", SCENE_SCRIPT]
 # オフスクリーン描画：ここまでの物を画面の大きさの絵に描いたことにし、後の効果は画面の画素で掛ける。
 const OFFSCREEN := "オフスクリーン描画"
 # 部分フィルタ・周辺ボケ光量の最後の段（メニューには出ない内部の名前。子画面の効果の並びにだけ入れるので SUPPORTED には入れない）。
@@ -106,6 +108,8 @@ const SHAPED := {
 	"図形で隠す(シーンチェンジ)": SCENE,
 	"図形で隠す(放射)(シーンチェンジ)": SCENE,
 	"砕け散る(シーンチェンジ)": SCENE,
+	# 自作の場面切替は、後の場面も前の場面も描き手が描くので、段の絵は透明にする。
+	SCENE_SCRIPT: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"円形配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	ENTRY_COPIES: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	SCRIPT_COPIES: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
@@ -413,18 +417,20 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 				_shadow_values = []
 			if title in SCENE_TITLES:
 				shaped.material.set_shader_parameter("after_scene", current)
-			if title in PIECE_TITLES or title in COPY_TITLES:
+			if title in PIECE_TITLES or title in COPY_TITLES or title == SCENE_SCRIPT:
 				# 図形・破片・物の写しは、シェーダーで描いた絵の上に重ねて描く。
-				var drawer: Control = ScriptRender.Drawer.new() if title == SCRIPT_COPIES else Pieces.new()
+				var drawer: Control = ScriptRender.Drawer.new() \
+					if title == SCRIPT_COPIES or title == SCENE_SCRIPT else Pieces.new()
 				drawer.size = Vector2(_source.size)
 				drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				if title == SCRIPT_COPIES:
+				if title == SCRIPT_COPIES or title == SCENE_SCRIPT:
 					# 描き手は効果の鎖を preload しない（循環を避ける）。途中の effect を掛ける鎖と絵の読み込みを渡す。
 					drawer.chain_script = get_script()
 					drawer.loader = _loader
 				shaped.viewport.add_child(drawer)
 				info.pieces = drawer
 				info.after = current
+				info.scene_script = title == SCENE_SCRIPT
 			_passes.append(info)
 			current = shaped.viewport.get_texture()
 			continue
@@ -500,7 +506,11 @@ func _apply(items: Array, object_basis: Transform2D, outline: Dictionary) -> Arr
 				var list: Array = parameters.get("pieces", [])
 				parameters.erase("pieces")
 				pass_info.pieces.size = Vector2(_source.size)
-				pass_info.pieces.show_pieces(list, item.get("before"), pass_info.after, parameters.get("s_figure"))
+				if pass_info.get("scene_script", false):
+					# 自作の場面切替の文では、物の絵（obj）が前の場面、下の絵（framebuffer）が後の場面。
+					pass_info.pieces.show_pieces(list, pass_info.after, item.get("before"), null)
+				else:
+					pass_info.pieces.show_pieces(list, item.get("before"), pass_info.after, parameters.get("s_figure"))
 				values.append(list)
 			for key: String in parameters:
 				material.set_shader_parameter(key, parameters[key])
@@ -753,6 +763,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 	var n := func(key: String) -> float: return number(item, key)
 	var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
 	var scale := sqrt(absf(basis.determinant()))
+	if String(item.filter_name) == SCENE_SCRIPT:
+		return _script_scene(item, basis)
 	if String(item.filter_name) in SCENE_TITLES:
 		return _scene(item, scale)
 	if String(item.filter_name) in COPY_TITLES:
@@ -944,6 +956,20 @@ func _scene(item: Dictionary, scale: float) -> Dictionary:
 			result.merge({"kind": 19, "s_swing": PI * t, "s_page_depth": n.call("filter_42_02") / 100.0,
 				"s_shade": (100.0 - n.call("filter_42_01") * (1.0 - absf(cos(PI * t)))) / 100.0})
 	return result
+
+
+# 自作の場面切替（段階6f）の描く四角：後の場面を全体に敷き、その上に文の描いたものを重ねる。
+# 仮想バッファの描く回の入れ物は、描き手が読めるように先頭のままにする。
+func _script_scene(item: Dictionary, basis: Transform2D) -> Dictionary:
+	var surface := Vector2(_source.size)
+	var pieces := ScriptRender.pieces(item, basis, surface, _rect_now)
+	var below := {"source": "before", "points": PackedVector2Array([Vector2.ZERO, Vector2(surface.x, 0.0), surface,
+		Vector2(0.0, surface.y)]), "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE}
+	pieces.insert(1 if not pieces.is_empty() and pieces[0].has("buffers") else 0, below)
+	var span := _span(item)
+	# progress は、文が同じ物を描き続けるコマでも描き直すための値。
+	return {"pieces": pieces, "before": item.get("before"),
+		"progress": clampf(_age(item) / span, 0.0, 1.0) if span > 0.0 else 1.0}
 
 
 # 起き上がる：倒れた量（1＝寝ている、0＝立っている）。勢いが大きいほど起き上がった後に揺れる。

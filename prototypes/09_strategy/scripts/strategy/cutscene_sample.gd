@@ -1851,14 +1851,36 @@ static func _filter_object_split(shot: Dictionary, at: float, duration: float, c
 		compositions.append(_layer_composition(chosen.id, inner, at, _reader_filters(chosen, chosen_time, clock)))
 		return {"outer": outer, "compositions": compositions}
 	var item := _filter_item(chosen, chosen_time, clock)
+	var before_filters: Array = []
+	if str(item.filter_name) == FilterChain.SCENE_SCRIPT:
+		var made := _scene_script(shot, chosen, item)
+		if made.is_empty():
+			# 文の誤りは切り替えず、後の場面をそのまま出す。
+			compositions.append(_layer_composition(chosen.id, inner, at, []))
+			return {"outer": outer, "compositions": compositions}
+		item["script_draw"] = made.script_draw
+		# 描く前の obj.effect は、物の絵（前の場面）に掛ける。
+		before_filters = made.effects
 	if chosen.kind == FilterObjects.TRANSITION:
 		# 前の場面は描くだけで見せない子画面にし、後の場面の子画面の効果がそれを読む。
 		var before := _scene_before(inner, float(chosen.start), float(chosen.end))
 		item.before_id = "%s:before" % chosen.id
-		compositions.append(_layer_composition(item.before_id, before, at, []))
+		compositions.append(_layer_composition(item.before_id, before, at, before_filters))
 		compositions[0].hidden = true
 	compositions.append(_layer_composition(chosen.id, inner, at, [item]))
 	return {"outer": outer, "compositions": compositions}
+
+
+# 自作の場面切替の文を動かす（#2673 段階6f）。item は帯の項目（at＝帯の時刻、span＝長さ）。
+# 返す値は ScriptControl.apply_scene のもの（文の誤りは空の辞書）。
+static func _scene_script(shot: Dictionary, track: Dictionary, item: Dictionary) -> Dictionary:
+	var age := float(item.at)
+	var span := float(item.span)
+	var context := {"shot": shot, "start": float(track.get("start", 0.0)), "layer": Layers.of(shot, track) + 1, "filters": [],
+		"options": {"enable_camera": false, "clipping_upper_object": false, "text_object": false,
+			"scenechange": clampf(age / span, 0.0, 1.0) if span > 0.0 else 1.0,
+			"frame_key": "%d|%s" % [roundi((float(track.get("start", 0.0)) + age) * 10000.0), str(track.get("id", ""))]}}
+	return ScriptControl.apply_scene(item, age, span, int(item.seed), context)
 
 
 # 直前オブジェクト：自分より上の段で今出ている一番近い物を、その物だけの子画面に描き、
