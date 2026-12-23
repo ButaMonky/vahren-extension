@@ -11704,6 +11704,7 @@ func _composition_settings(track: Dictionary) -> void:
 	if track.has("shot_ref"):
 		_label("参照する演出　" + _composition_label(track)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_button(_fields, "参照先を選び直す…", _choose_composition.bind(track)).name = "StoryCompositionChange"
+		preload("cutscene_cast.gd").add_settings(self, track)
 	elif track.has("shot"):
 		_button(_fields, "シーンを開く…", _open_embedded_scene.bind(track)).name = &"StoryCompositionOpen"
 		if _repair_track_path.size() > 1 and _repair_track_path[0] == track.id:
@@ -12119,6 +12120,9 @@ func _set_composition(reference: Dictionary, length: float, track: Dictionary, i
 			"end": minf(float(shot.duration), start + length), "source_in": 0.0}
 		if _place_new_track(track, insert_at) < 0:
 			return
+	# 別の演出に替えると帯のidの持ち主も変わるので、出演者の差し替えは外す。
+	if track.get("shot_ref", reference) != reference:
+		track.erase("cast")
 	track["shot_ref"] = reference
 	_settings_open = true
 	select_track(KeyTools.track_index(shot, path[0] if not path.is_empty() else track.id))

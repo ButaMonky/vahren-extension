@@ -902,8 +902,9 @@ static func _asset_key(path: String) -> String:
 
 # 背景と立ち絵の画像本体に限って、演出の画像選択と同じ形式を使える。
 static func supports_cutscene_images(ref: Dictionary) -> bool:
-	return ref.get("kind") == "image" and ref.get("field") == "source" \
-		and ref.get("track_kind") in ["background", "portrait"] and not ref.has("rig_slot")
+	var field: String = ref.get("field", "")
+	return ref.get("kind") == "image" and not ref.has("rig_slot") \
+		and (field == "source" and ref.get("track_kind") in ["background", "portrait"] or field == "cast")
 
 
 # 現在の参照欄を確かめてから、その欄で使える画像として開く。
@@ -1266,6 +1267,11 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 			context.track_locked = parent.get("track_locked", false) or track.get("locked", false) == true
 		context.label = "%s／帯「%s」" % [parent.label, track.get("title", track.get("id", index + 1))]
 		var kind: String = track.kind if track.get("kind") is String else ""
+		# #1185：呼び出し側で差し替えた出演者の素材も、作品の素材に数える。
+		var cast: Variant = track.get("cast")
+		if kind == Cuts.COMPOSITION and cast is Dictionary and cast.get("source") is String:
+			var rig_cast: bool = String(cast.source).get_extension().to_lower() == "json"
+			_ref(out, cast, "source", "rig" if rig_cast else "image", _with_field(context, "cast", "差し替えの素材"))
 		if kind == Cuts.COMPOSITION and track.get("shot") is Dictionary and not track.has("shot_ref"):
 			_shot_fields(out, track.shot, context, depth + 1)
 		var mask: Variant = track.get("mask")
