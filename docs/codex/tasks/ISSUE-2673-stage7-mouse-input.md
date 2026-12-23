@@ -3,7 +3,7 @@
 親 Issue：#2673。段階1〜6（AviUtl2 の関数の再現）の後の追加機能で、旧 AviUtl の有志プラグイン（rikky_module）を参考にする最初の段。作者の言葉（2026-12-22〜23）：「マウス座標の取得はかなり大きい」「AviUtl2 に採用されたものは、そちらでよい」。
 AviUtl2 2.1.21a の Lua の説明書には、マウスやキーを読む関数は見当たらない。よって**ここから先は、こちら独自の機能**。rikky_module の説明書・コードは再配布できないので、写さない・移植しない（同じ役目を自分で作る）。
 
-**状態：9章の10点は作者の回答待ち。本文はおすすめ（A）で書いてある。回答があるまで実装を渡さない。**
+**状態：9章の10点は、すべて A に作者決定（2026-12-23）。**
 
 担当・作業ブランチ・PR・競合確認は、渡す前に #228 に記録する。
 
@@ -66,8 +66,9 @@ if input.button("left") then obj.alpha = 0.5 end
 - `name` は `"left"`（省いた時も）・`"right"`・`"middle"`。ほかの値は、全部「押していない」・0。
 - `pressed`・`released` は、そのコマの間に文が何回動いても同じ値。**数えたい時は `pressed` を足さず `clicks` の回数を使う**（説明の文もこう案内する）。
 - 1コマの中で押して離した時は、down=false、pressed=true、released=true。
-- マウスが画面の外（余白）にある時は、x・y は枠を超えた値のまま、inside=false。
-- 窓の外へ出た・窓が後ろに回った時は、位置は最後の値、inside=false、ボタンは全部離した扱い。
+- マウスが画面の外（余白）にある時は、x・y は枠を超えた値のまま、inside=false。inside は描画面の関数で「`Cuts.scene_rect(shot).has_point(舞台の点)` かつ窓の上」として決める（1920×1080 でないシーンでも同じ）。
+- 窓の外へ出た・窓が後ろに回った時は、位置は最後の値、inside=false、ボタンは全部離した扱い。対象は `NOTIFICATION_WM_MOUSE_EXIT`・`NOTIFICATION_WM_WINDOW_FOCUS_OUT`・`NOTIFICATION_APPLICATION_FOCUS_OUT`・演出画面の非表示。
+- 押した合図を受けていないボタンの「離した」は、何もしない。
 - 入れ子の場面の中の文にも、一番外の画面の座標を返す。
 - カメラの帯で画面が動いていても、返すのは画面上の位置（カメラの中の位置には直さない）。
 - グループ制御の下の物は、グループのずれの分だけ、上の例の「付いて来る」位置がずれる（`obj.x` はグループのずれを含まない）。
@@ -83,7 +84,7 @@ const BUTTONS := ["left", "right", "middle"]
 
 static func neutral() -> Dictionary                 # 決まった値の写し（毎回新しい辞書）
 static func use(snapshot: Dictionary) -> void       # 今から動かす文に渡す写し。空の辞書は neutral()
-static func current() -> Dictionary
+static func current() -> Dictionary                 # 入れていなければ neutral()
 
 class Collector extends RefCounted:
 	func move(point: Vector2, inside: bool) -> void # point は画面の座標
@@ -96,7 +97,7 @@ class Collector extends RefCounted:
 	func peek() -> Dictionary                       # 印を消さずに写しを返す
 ```
 
-写しの形（Lua に渡すので、鍵は文字）：
+写しの形（Lua に渡すので、鍵は文字。GDScript では `snapshot["x"]` の形で書き、`snapshot.x = …` の形（鍵が StringName になり Lua で落ちる）は使わない）：
 
 ```json
 {"x": 200.0, "y": -100.0, "inside": true,
@@ -111,23 +112,29 @@ class Collector extends RefCounted:
 - `cutscene_canvas.gd`：
   - `var input_snapshot := {}`（空＝決まった値）。`_sample_frame` で、`Pixels.use` と同じ形で `Cuts.sample` の前に `ScriptInput.use(input_snapshot)`、後に `ScriptInput.use({})`。これで、写しを入れていない描画面（書き出し・小さい絵・診断・戦闘中の演出・編集の枠の計算）は自動で決まった値になる。
   - `func stage_point(global_point: Vector2) -> Vector2`：画面の点 → 画面の座標。`choice_hit` と同じ変換の後、舞台の中心 (960, 540) を引く。
-- `cutscene_script_control.gd`：`run` が `given["input"] = ScriptInput.current()` を足し、Lua 側の囲いに `input` を作る。同じ文を動かすたびに、その回の値になる（前の回の値が残らない）。
+  - `func stage_inside(global_point: Vector2) -> bool`：その点がシーンの枠の中で、窓の上にあるか（3章の inside）。
+- `cutscene_script_control.gd`：`run` が `given["input"] = ScriptInput.current()` を足し、Lua 側は `values` を写した後に `o.input = nil` として（`obj` には出さない）、1回ごとの environment に `input` を置く（共用の `library` には置かない）。同じ environment を使う `require` の部品とテキストの `<?…?>` からも読める。`obj.setanchor` の予約名 `anchor_reserved` に `input` を足す。同じ文を動かすたびに、その回の値になる（前の回の値が残らない）。
 
 ### 4.3 ゲームの演出画面（`scenario_event_view.gd`、7a）
 
+- 作者の下見（`preview=true`）でも、常に渡す（遊びと同じ画面）。
 - `_process` の初め（履歴・「窓を隠す」で止まる判定の後、時計を進める前）で `take()` し、`_canvas.input_snapshot` に入れる。
 - 位置：`_input` の一番初め（表示中・履歴なしの判定の後）で `InputEventMouseMotion` を `move` に渡す。**受けても消費しない**。離した合図もここで拾う。
-- 押した合図：`_gui_input`（舞台に届いたクリックだけ）で `press`。今の「話を進める」動きは変えない。
-- 届けないもの：下の ▼・「演出を飛ばす」・会話の操作の部品を押したクリック、会話の操作が出ている時の右クリックとホイール、選択画面が使ったクリック。
-- 場面が変わる時（`_show_current`）に `reset()`。履歴を開く・窓を隠す・窓の外へ出る時は `release_all()` か `leave()`。
+- 押した合図：`_gui_input`（舞台に届いたクリックだけ）で `press`。`_accept_dialogue_action()` **より前に**呼ぶ。そこから `_continue_shot` → `_apply_clock` が次の `take` より前に描くが、その描き直しは前の写しのまま。場面が変われば `reset` で消える。今の「話を進める」動きは変えない。
+- 届けないもの：下の ▼・「演出を飛ばす」・会話の操作の部品を押したクリック、会話の操作が出ている時の右クリックとホイール、選択画面が使ったクリック、「窓を隠す」を解除するクリック（隠している間の押した合図は全部数えない）。
+- 場面が変わる時（`_show_current`）に `reset()` し、直後に `_canvas.input_snapshot = peek()` も行う（次の場面の最初のコマが前の回数を読まない）。
+- 履歴を開く・窓を隠す時は `release_all()` し、印（pressed・released）も捨てる。戻した時に古い pressed を残さない。
+- 窓の外・窓が後ろに回る・非表示（3章の通知）の時は `leave()`。
 - クリック待ち・選択画面で止まっている間も、今と同じく毎コマ描き直すので、マウスの値は動く（`obj.time` は進まない）。
 
 ### 4.4 編集画面の下見（7b）
 
 - 画面部品：下見の操作列（`cutscene_preview_row.gd`）に切替ボタン `StoryMouseTry`「マウスを試す」。説明の文「入の間は、下見でマウスとクリックをスクリプトに渡します。物の選択や移動はできません。」
-- 入の間：新しい部品 `cutscene_preview_mouse.gd`（透明な受け皿。下見の一番手前に全面で置く）が、移動・左右中のボタンを集め、`_canvas.input_snapshot` を更新する。手前で受けるので、下の枠の操作は働かない（枠のファイルは変えない）。ホイールは今の虫眼鏡の処理（`lens._surface_input`）へ渡し、コマ送り・拡大は今のまま。
-- 一時停止中は、写しが変わった時だけ、同じ時刻で下見を描き直す。
-- 切の間・別の場面を開いた時：`input_snapshot` を空にする（＝決まった値）。時刻 0 に戻したら回数を消す。
+- 入の間：新しい部品 `cutscene_preview_mouse.gd`（透明な受け皿。下見の一番手前に全面で置く）が、移動・左右中のボタンを集め、`_canvas.input_snapshot` を更新する。手前で受けるので、下の枠の操作は働かない（枠のファイルは変えない）。**中ドラッグの画面移動も、入の間は効かない**（中ボタンはスクリプトに渡る）。ホイールは今の虫眼鏡の処理（`lens._surface_input`）へ渡し、コマ送り・拡大は今のまま。
+- 描き直しは `board._render_time()` を使う。一時停止中は、写しが変わった時だけ、同じ時刻で下見を描き直す。
+- `take()` は、受け皿の `_process` で1コマに1回呼び、その値を `_canvas.input_snapshot` に入れてから描き直す。
+- 時刻 0 に戻した・別の場面を開いたことは、`cutscene_preview_mouse.gd` の `_process` で `board.time`・`board.shot` を見て知り、回数とボタンを消す（`reset()`）。別の場面を開いた時は、切替を切に戻し、`input_snapshot` を空にする。
+- 切の間は `input_snapshot` を空にする（＝決まった値）。
 - 「シーン再生」の窓と書き出しは、いつも決まった値。
 - 切替の状態は保存しない（開き直すと切）。
 
@@ -139,11 +146,20 @@ class Collector extends RefCounted:
 
 | 小段 | 中身 | 作業ブランチ | 依存 | 触るファイル | 担当 |
 |---|---|---|---|---|---|
-| 7a | `input` の値・描画面の受け渡し・ゲームの演出画面 | `claude/2673-stage7a-mouse-input` | 作者の回答 | `cutscene_script_input.gd`(+uid)、`cutscene_script_control.gd`、`cutscene_canvas.gd`、`scenario_event_view.gd`、`cutscene_script_s7_input_values.gd`、`cutscene_script_s7_input_game.gd` | implementer → test-runner → reviewer |
+| 7a | `input` の値・描画面の受け渡し・ゲームの演出画面 | `claude/2673-stage7a-mouse-input` | なし（10点とも A に作者決定 2026-12-23） | `cutscene_script_input.gd`(+uid)、`cutscene_script_control.gd`、`cutscene_canvas.gd`、`scenario_event_view.gd`、`cutscene_script_s7_input_values.gd`、`cutscene_script_s7_input_game.gd` | implementer → test-runner → reviewer |
 | 7b | 下見の「マウスを試す」 | `claude/2673-stage7b-preview-mouse` | 7a の PR | `cutscene_preview_mouse.gd`(+uid)、`cutscene_preview_row.gd`、`cutscene_editor.gd`（置くための数行だけ）、`cutscene_script_s7_input_preview.gd` | implementer → test-runner → reviewer |
 | 7c | 台本を書かない人向けの効果「マウスに合わせて動く」 | 別の仕様書 | 7a・7b | 別の仕様書で決める | — |
 
 `cutscene_editor.gd` は大きく、他の作業も触りやすいので、7b を渡す前に #228 と開いている PR を確かめる。小段は並べて動かさない。
+
+開いている PR との重なり（2026-12-23 に確かめた。渡す前にもう一度確かめる）：
+
+| ファイル | 重なる PR |
+|---|---|
+| `cutscene_canvas.gd` | #2464 #2456 #2451 #1477 |
+| `scenario_event_view.gd` | #2451 |
+| `cutscene_preview_row.gd` | #2493 |
+| `cutscene_editor.gd` | #2751 ほか多数 |
 
 ## 6. 合格試験
 
@@ -156,10 +172,13 @@ class Collector extends RefCounted:
 3. 画素：40×40 の赤い四角に同じ文を付け、描画面の写しを (200, -100) にして描くと、舞台の (1160, 440) が赤、(960, 540) は赤でない。時刻を変えずに写しを (-300, 200) にして描き直すと、(660, 740) が赤、(1160, 440) は赤でない。
 4. 左を押している写しで1章の文の `alpha` が 0.5 になり、離した写しで 1.0 に戻る。
 5. 入れ子の場面の中の同じ文も、舞台の (1160, 440) に出る。
-6. テキストの `<?mes(input.mouse())?>` 相当の文で、x の値が本文に出る。
+6. テキストの `<?mes(input.mouse())?>` 相当の文で、本文が `200.0` になる（x=200 の写し。`mes` は最初の値だけを足す）。
 7. `input.button("wheel")`・`input.button(1)` は false（誤りにならない）。
 8. 描いた後の `ScriptInput.current()` は決まった値。写しを入れていない2つ目の描画面は (0, 0) に描く。
-9. `Collector`：`take` の間に押して離す → down=false・pressed=true・released=true・count=1。次の `take` は pressed=false・count=1。`reset` 後は count=0 で位置は残る。`leave` 後は inside=false・down=false。
+9. `Collector`：`take` の間に押して離す → down=false・pressed=true・released=true・count=1。次の `take` は pressed=false・count=1。`reset` 後は count=0 で位置は残る。`leave` 後は inside=false・down=false。押した合図のない `release` は何もしない。
+10. Lua から `input.mouse()` の inside、`input.button()` の down・pressed・released（3値）、`input.clicks()` の count・x・y（3値）、`"right"`・`"middle"` を読み戻すと、写しの値と一致する。
+11. `require` で読んだ部品からも `input` が読める。
+12. `obj.setanchor("input", …)` は 0 を返し、`input` は壊れない。
 
 ### 7a `cutscene_script_s7_input_game.gd`（演出画面に入力の出来事を流す）
 
@@ -168,7 +187,11 @@ class Collector extends RefCounted:
 3. ▼ ボタンのクリック・選択画面のクリック・会話の操作が出ている時の右クリックでは、回数が増えない。
 4. 履歴を開いている間に動かしても、写しは変わらない。
 5. `changed` で出る保存用の辞書の鍵が、実装前と同じ（新しい鍵が無い）。
-6. 回帰：`check_cutscene_choice_play.gd`・`check_cutscene_choice_resume_after_decide.gd`、段階1〜6の試験が全部通る。
+7. 余白（シーンの枠の外）では inside=false で、x・y は枠を超えた値のまま。1920×1080 でないシーンでも、枠の内と外が正しい。
+8. 窓の外へ出た通知・フォーカスを失った通知の後は、inside=false・down=false。
+9. 押した合図のない離した合図は、何も変えない。「窓を隠す」を解除するクリックは数えない。隠して戻した後に古い pressed が残らない。
+10. 場面が切り替わった後の最初のコマで、`clicks` の回数は 0。
+6. 回帰：`check_cutscene_choice_play.gd`・`check_cutscene_choice_resume_after_decide.gd`、段階1〜6の試験（`cutscene_script_s2_*`〜`cutscene_script_s6_*`）が全部通る。
 
 ### 7b `cutscene_script_s7_input_preview.gd`
 
@@ -188,7 +211,7 @@ class Collector extends RefCounted:
 
 キーボード・コントローラー（次の段で、決定・上下左右などの役割の名前で読む）、ホイール、戦闘中の演出でのマウス、カメラの中の位置への変換、入力の記録と再生、マウスの形の差し替え。
 
-## 9. 作者に決めてもらうこと（10点。A がおすすめ）
+## 9. 作者が決めたこと（10点。すべて A に作者決定 2026-12-23）
 
 | # | 質問 | A（おすすめ） | ほかの案 | A を勧める理由 |
 |---|---|---|---|---|
