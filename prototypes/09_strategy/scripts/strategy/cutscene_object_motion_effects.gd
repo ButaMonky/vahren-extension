@@ -144,7 +144,12 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 		if String(item.filter_name) == FOLLOW:
 			context["follow_center"] = center
 			# 効果帯は帯の種（split_group か id から作った値）、付けた効果は物と何個目か。
-			if item.has("band"):
+			if item.has("group"):
+				# グループ制御の効果は同じ写しが何個もの物に掛かるので、物ごとに別の覚えにする。
+				context["follow_key"] = "group:%d#%d|%s" % [int(item.seed), follow_count,
+					track.get("split_group", track.get("id", ""))]
+				follow_count += 1
+			elif item.has("band"):
 				context["follow_key"] = "band:%d" % int(item.seed)
 			else:
 				context["follow_key"] = "%s#%d" % [track.get("split_group", track.get("id", "")), follow_count]

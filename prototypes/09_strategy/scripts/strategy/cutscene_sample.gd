@@ -688,6 +688,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			if not object_problem.is_empty():
 				return "トラック「%s」：%s" % [track.id, object_problem]
 		var schema := _track_channels(track)
+		if _video_audio_dormant(track):
+			# 音声付きを切った後も音量・左右の値とキーは残す（付け直せば戻る）。
+			schema.volume = 1.0
+			schema.pan = 0.0
 		for prop in props:
 			if kind == Choice.KIND:
 				break
@@ -876,6 +880,11 @@ static func video_has_audio(track: Dictionary) -> bool:
 	var video: Variant = track.get("video")
 	return track.get("kind") == FRAME_CLIP and video is Dictionary and video.get("audio") == true \
 		and not String(video.get("sound", "")).is_empty()
+
+
+# 音の無い動画帯か。音量・左右は作品に残っていても使わない。
+static func _video_audio_dormant(track: Dictionary) -> bool:
+	return track.get("kind") == FRAME_CLIP and track.get("video") is Dictionary and not video_has_audio(track)
 
 
 # 表示名を変えても、動きのキーは同じIDで残る。
@@ -1711,6 +1720,7 @@ static func _active_groups(shot: Dictionary, at: float, duration: float, clock: 
 					copy.span = _key_horizon(track)
 					copy.seed = hash(str(track.get("split_group", track.id)))
 					copy.band = track.id
+					copy.group = true
 					effects.append(copy)
 		if not effects.is_empty():
 			group.effects = effects
@@ -2114,6 +2124,15 @@ static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Di
 	var depth_z := float(pose.get("z", 0.0))
 	var extra := standard_extra(COMPOSITION, pose if lens.is_empty() else CameraControl.flat(pose))
 	var group := {} if groups.is_empty() else group_effect(shot, track, groups)
+	# グループ制御に付けた効果は、ほかの物と同じく自分の動きの後で、まとめた絵に掛ける。
+	var filters: Array = []
+	if group.has("effects"):
+		var bare := track.duplicate()
+		bare.erase("attached_effects")
+		pose.erase("object_effects")
+		Moves.apply(IMAGE_COMPOSITE, bare, pose, key_time, _key_horizon(track), group.effects, shot)
+		filters = pose.get("object_effects", []).filter(func(item: Dictionary) -> bool:
+			return item.get("enabled") == true and str(item.get("filter_name")) in FilterChain.SUPPORTED)
 	if lens.is_empty():
 		group = layer_shift(shot, track, group)
 	if not group.is_empty():
@@ -2129,7 +2148,7 @@ static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Di
 	var slot: int = result.compositions.size()
 	result.compositions.append({"id": track.id, "shot": entry.shot, "time": time,
 		"opacity": clampf(float(pose.opacity), 0.0, 1.0), "mask": {}, "blend": track.get("blend", "normal"),
-		"placement": composition_placement(pose), "outline": {}, "image_composite": true})
+		"placement": composition_placement(pose), "outline": {}, "filters": filters, "image_composite": true})
 	# 範囲の最下位の段の物の後ろ（＝その段の位置）に並べる。
 	var deepest: int = entry.span.y
 	var layer_of := {}
@@ -2721,10 +2740,14 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 	var kind: String = track.kind
 	var pose := _track_channels(track)
 	pose.merge(track.get("properties", {}), true)
+	var dormant := _video_audio_dormant(track)
+	if dormant:
+		pose.erase("volume")
+		pose.erase("pan")
 	if kind == "portrait" and track.has("expression_parameters"):
 		pose.expression_parameters = track.expression_parameters
 	for prop: String in track.get("keys", {}):
-		if MASK_CHANNELS.has(prop):
+		if MASK_CHANNELS.has(prop) or (dormant and prop in ["volume", "pan"]):
 			continue
 		var keys: Array = track.keys[prop]
 		if keys.is_empty():

@@ -8,6 +8,7 @@ extends SceneTree
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
+const ScriptInput := preload("res://scripts/strategy/cutscene_script_input.gd")
 const STAGE := Vector2i(1920, 1080)
 
 var passed := 0
@@ -45,6 +46,10 @@ func _run() -> void:
 	_group_effects()
 	await _group_effect_pixels()
 	_video_audio()
+	_video_audio_off()
+	_group_follow()
+	_group_composite_effects()
+	await _group_composite_pixels()
 	print("グループ制御と動画の音　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -202,3 +207,75 @@ func _video_audio() -> void:
 	_check(is_equal_approx(float(sound.pose.volume), 0.125), "下の段の音声フィルタ効果が直前の動画の音に掛かる %s" % [sound.pose])
 	video.video.audio = false
 	_check(not Cuts.channels_for(video).has("volume") and Cuts.sample(shot, 0.5).audio.is_empty(), "音声付きを外すと音の項目も音も無い")
+
+
+# 音量・左右（値とキー）を付けた後で音声付きを切っても、検査に通り、採時できる。
+func _video_audio_off() -> void:
+	var video := {"id": "v", "kind": Cuts.FRAME_CLIP, "layer": 1, "start": 0.0, "end": 2.0,
+		"properties": {"x": 960.0, "y": 540.0, "scale": 1.0, "volume": 0.5, "pan": -30.0},
+		"keys": {"volume": [[0.0, 0.5], [1.0, 1.0]], "pan": [[0.0, -30.0], [1.0, 0.0]]},
+		"video": {"file": "a.mp4", "stream": "res://a.mp4", "width": 64, "height": 64, "fps": 30.0, "alpha": false,
+			"position": 0.0, "speed": 100.0, "loop": false, "audio": true, "sound": "res://a.wav", "duration": 2.0}}
+	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [video]}
+	var with_audio := Cuts.validate(shot)
+	video.video.audio = false
+	video.video.sound = ""
+	_check(Cuts.validate(shot) == with_audio and with_audio.is_empty(), "音声付きを切っても検査に通る %s / %s" % [with_audio, Cuts.validate(shot)])
+	var frame: Dictionary = Cuts.sample(shot, 0.5)
+	_check(frame.audio.is_empty() and not frame.portraits[0].pose.has("volume") and not frame.portraits[0].pose.has("pan"),
+		"切った間は音量と左右を使わない")
+	video.properties.erase("volume")
+	video.properties.erase("pan")
+	_check(Cuts.sample(shot, 0.5).audio.is_empty(), "キーだけ残っていても採時できる")
+	_check(video.keys.volume.size() == 2 and video.keys.pan.size() == 2, "値は作品に残る")
+
+
+# グループ制御の「マウスに合わせて動く」の遅れは、対象の物ごとに覚える。
+func _group_follow() -> void:
+	var follow := _effect("マウスに合わせて動く")
+	follow.properties.own_follow_02 = 1.0
+	var group := _group(1)
+	group.attached_effects = [follow]
+	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [group, _portrait("a", 2, "red.png", 660, 540),
+		_portrait("b", 3, "red.png", 1260, 540)]}
+	var store := {}
+	var positions := []
+	for clock: float in [10.0, 11.0]:
+		var collector := ScriptInput.Collector.new()
+		collector.move(Vector2.ZERO, true)
+		collector.tick(clock)
+		for entry: Dictionary in store.values():
+			entry.used = false
+		ScriptInput.use(collector.peek(), store)
+		positions = Cuts.sample(shot, 0.5).portraits.map(func(frame: Dictionary) -> float: return float(frame.pose.x))
+		ScriptInput.use({})
+	_check(store.size() == 2, "覚えは物ごと %s" % [store.keys()])
+	# マウスは画面の中央。左右の物はそれぞれ自分のずれ（+300 と -300）の 95% だけ中央へ寄る。
+	_check(positions.size() == 2 and absf(positions[0] - 945.0) < 2.0 and absf(positions[1] - 975.0) < 2.0,
+		"2つ目の物も自分のずれで追う %s" % [positions])
+
+
+func _composite_shot() -> Dictionary:
+	var group := _group(1)
+	group.attached_effects = [_effect("単色化")]
+	group.attached_effects[0].filter_options = {"色": "ff0000", "輝度を保持する": false}
+	var composite := {"id": "c", "kind": "image_composite", "layer": 2, "start": 0.0, "end": 2.0,
+		"properties": {"x": 0.0, "y": 0.0, "layers": 0.0}}
+	return {"duration": 2.0, "layer_order": "free", "tracks": [group, composite, _portrait("a", 3, "white.png", 960, 540)]}
+
+
+func _group_composite_effects() -> void:
+	var shot := _composite_shot()
+	var names := func() -> Array:
+		return Cuts.sample(shot, 0.5).compositions[0].filters.map(func(item: Dictionary) -> String: return item.filter_name)
+	_check(names.call() == ["単色化"], "画像合成の物にもグループ制御の効果が掛かる %s" % [names.call()])
+	shot.tracks[1].attached_effects = [_effect("ぼかし")]
+	_check(names.call() == ["単色化"], "画像合成に付けた効果の扱いは変えない %s" % [names.call()])
+	shot.tracks[0].attached_effects[0].enabled = false
+	_check(names.call() == [], "無効にした効果は掛けない")
+
+
+func _group_composite_pixels() -> void:
+	var image := await _show(_composite_shot(), 0.5, {"white.png": _square(80, 80, Color.WHITE)})
+	if image:
+		_check(_pixel(image, Vector2i(960, 540), Color.RED), "画像合成の絵が実際に単色になる %s" % image.get_pixel(960, 540))
