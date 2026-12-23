@@ -51,6 +51,13 @@ func run() -> void:
 	board.select_track(0)
 	await _settle()
 	check(board.find_child("TextStillPngExpressionHint", true, false) == null, "立ち絵が無いと案内は出ない")
+	var rig := still.duplicate(true)
+	rig.source = "res://library/共通/motions/workshop_spearman/motion.json"
+	board.edit_shot({"duration": 4.0, "layer_order": "free", "tracks": [words.duplicate(true), rig]})
+	await _settle()
+	board.select_track(0)
+	await _settle()
+	check(board.find_child("TextStillPngExpressionHint", true, false) == null, "動き素材の立ち絵だけなら案内は出ない")
 	board.free()
 	print("batch dialog: ", passed, " passed, ", failed, " failed")
 	quit(int(failed > 0))
