@@ -3108,6 +3108,7 @@ func _ready() -> void:
 	_camera_guide.edit_finished.connect(_finish_camera_path_edit)
 	stage.resized.connect(_sync_preview_bounds)
 	_preview_row.lens.attach(stage, _object_guide)
+	_preview_row.mouse.attach(stage)
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
 	inspector.custom_minimum_size = Vector2(120, 90)
