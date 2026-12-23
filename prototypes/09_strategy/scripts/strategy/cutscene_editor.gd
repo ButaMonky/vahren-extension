@@ -7,6 +7,7 @@ signal history_changed
 const Cuts := preload("cutscene_sample.gd")
 const Clock := preload("cutscene_clock.gd")
 const MarkerAuto := preload("cutscene_marker_auto.gd")
+const FaceKeys := preload("cutscene_face_keys.gd")
 const Motion := preload("cutscene_motion.gd")
 const MovementMenu := preload("cutscene_movement_menu.gd")
 const Terms := preload("res://scripts/editor/editor_terms.gd")
@@ -7089,6 +7090,7 @@ func _rebuild_fields() -> void:
 	if _settings_open:
 		_track_settings(track)
 	if track.kind == "portrait":
+		FaceKeys.add_button(self, track)
 		_expression_parameter_settings(track)
 	var names := {}
 	if schema.is_empty():
