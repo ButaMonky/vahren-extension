@@ -4378,14 +4378,10 @@ func _process(delta: float) -> void:
 	var step := delta if was_waiting else delta * preview_speed
 	var span := _preview_span()
 	if not was_waiting and span.y > 0.0 and _preview_clock.t + step >= span.y - 0.000001 \
-			and not (_preview_clock.next_stop < _preview_stops.size() and _preview_stops[_preview_clock.next_stop] < span.y - 0.000001):
+			and not (_preview_clock.next_stop < _preview_stops.size() and _preview_stops[_preview_clock.next_stop] < span.y):
 		# 終了の時刻は描かない。範囲外の字幕や音を一度も出さずに、折り返すか止める。
-		if preview_repeat:
-			seek(span.x)
-			_follow_playhead()
-		else:
-			seek(maxf(span.x, span.y - 1.0 / _timeline.FPS))
-			pause()
+		# 帯の終わりの待ちは終了のわずか手前にあるので、上の条件で先に止まる。
+		_leave_preview_span(span)
 		return
 	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), step)
 	time = _preview_clock.t
@@ -4398,6 +4394,11 @@ func _process(delta: float) -> void:
 			and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
 		_release_preview_wait()
 		time = _preview_clock.t
+	# 選択肢の行き先などで範囲の外へ出たら、描く前に折り返すか止める。
+	if span.y > 0.0 and not _preview_clock.waiting and (time < span.x - 0.000001 or time >= span.y) \
+			and not (_preview_clock.finished and span.y >= float(shot.duration) and not preview_repeat):
+		_leave_preview_span(span)
+		return
 	if _preview_clock.finished:
 		_set_playing(false)
 	elif _preview_clock.waiting:
@@ -4411,6 +4412,15 @@ func _process(delta: float) -> void:
 		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
 		_follow_playhead()
 	_render_time()
+
+
+func _leave_preview_span(span: Vector2) -> void:
+	if preview_repeat:
+		seek(span.x)
+		_follow_playhead()
+	else:
+		seek(maxf(span.x, span.y - 1.0 / _timeline.FPS))
+		pause()
 
 
 # 下見で流す区間 [x, y)。範囲も繰り返しも指定が無ければ y は -1（今までどおり最後まで）。
