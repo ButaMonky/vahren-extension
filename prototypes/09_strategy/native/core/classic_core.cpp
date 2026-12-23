@@ -359,7 +359,8 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			// 0x550223–288。中央補正は整数、固定角を使うときは乱数角を足さない。
 			degree += std::trunc(part.rush_degree * (rush - 1) / 2.0f) - i * part.rush_degree;
 		} else if (part.rush_degree != 0.0f) {
-			// #2232 原作 0x550223–288：固定角があれば乱数角は使わない。中央補正は整数（Ex の向きは原作と逆回り）。
+			// #2232 原作 0x550223–288：固定角があれば乱数角は使わない。中央補正は整数。
+			// 撃つ順（回る向き）は既存の Ex 作品のまま。すぐ上の互換の枝とは逆で、原作の実戦でどちらが正しいかは未確認。
 			degree += i * part.rush_degree - std::trunc(part.rush_degree * (rush - 1) / 2.0f);
 		} else if (part.rush_random_degree > 0.0f) {
 			// #2232 原作 0x5502A8–2E4：乱数 × 幅 を整数にして、幅の半分（整数）を引く。幅120 なら −60〜+59 度。
