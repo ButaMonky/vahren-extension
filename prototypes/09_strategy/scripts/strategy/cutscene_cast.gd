@@ -17,17 +17,17 @@ static func _same_person(tracks: Array, from: String) -> Array:
 	var portraits := _portraits(tracks)
 	for origin: Dictionary in portraits:
 		if origin.get("id") == from:
-			var source := String(origin.get("source", ""))
-			return portraits.filter(func(track: Dictionary) -> bool: return String(track.get("source", "")) == source)
+			var source := str(origin.get("source", ""))
+			return portraits.filter(func(track: Dictionary) -> bool: return str(track.get("source", "")) == source)
 	return []
 
 
 # 子の場面を写した後の帯に掛ける。渡された帯を書き換えるので、元の場面は渡さない。
 static func apply(tracks: Array, cast: Dictionary) -> void:
-	var source := String(cast.get("source", ""))
+	var source := str(cast.get("source", ""))
 	if source.is_empty():
 		return
-	for track: Dictionary in _same_person(tracks, String(cast.get("from", ""))):
+	for track: Dictionary in _same_person(tracks, str(cast.get("from", ""))):
 		track.source = source
 
 
@@ -35,7 +35,7 @@ static func apply(tracks: Array, cast: Dictionary) -> void:
 static func missing(tracks: Array, cast: Dictionary, rig: Dictionary) -> PackedStringArray:
 	var used := {"clips": {}, "expressions": {}, "mouths": {}}
 	var ids := {}
-	for track: Dictionary in _same_person(tracks, String(cast.get("from", ""))):
+	for track: Dictionary in _same_person(tracks, str(cast.get("from", ""))):
 		ids[track.get("id")] = true
 		var properties: Dictionary = track.get("properties", {})
 		for prop: String in properties:
@@ -84,7 +84,10 @@ static func add_settings(editor: Object, track: Dictionary) -> void:
 	var tracks: Array = child.get("tracks", [])
 	var cast: Dictionary = track.get("cast", {})
 	var picks: Dictionary = editor.get_meta(PICKS, {})
-	var from := String(cast.get("from", picks.get(track.get("id"), "")))
+	# 作品に書いていない選択は、今の参照先に無ければ忘れる（欄が行き止まりにならないように）。
+	if cast.is_empty() and picks.has(track.get("id")) and _same_person(tracks, str(picks[track.get("id")])).is_empty():
+		picks.erase(track.get("id"))
+	var from := str(cast.get("from", picks.get(track.get("id"), "")))
 	editor._label("差し替える立ち絵")
 	var people := OptionButton.new()
 	people.name = &"CastFrom"
@@ -102,7 +105,7 @@ static func add_settings(editor: Object, track: Dictionary) -> void:
 		people.add_item(from + "（ありません）")
 		people.set_item_metadata(people.item_count - 1, from)
 		people.select(people.item_count - 1)
-	var source := String(cast.get("source", ""))
+	var source := str(cast.get("source", ""))
 	if not source.is_empty():
 		var now: Label = editor._label("代わりの素材　" + source)
 		now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

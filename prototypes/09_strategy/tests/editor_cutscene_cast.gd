@@ -76,6 +76,11 @@ func run() -> void:
 	await open_band(board)
 	check(reason(board).contains("差し替える立ち絵が見つかりません") and node(board, "CastChoose").disabled, "無い from の理由が出る")
 	check((await capture()).get_data() == original.get_data(), "無い from は元の出演者で出る")
+	var stale := parent()
+	board.edit_shot(stale, project(stale), "main", "m1")
+	board.set_meta(&"cast_picks", {"c1": "無い"})
+	await open_band(board)
+	check(reason(board).is_empty() and not node(board, "CastChoose").disabled, "参照先に無い古い選択は忘れる")
 	board.free()
 	await process_frame
 
