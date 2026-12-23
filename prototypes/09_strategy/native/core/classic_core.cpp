@@ -273,7 +273,7 @@ static bool sound_at_wait_end(const ClassicPart &part) {
 // 待ち終わりの音が無いので plain の弾は除く。連射・召喚の光への一般化は未確認なので含めない。
 static bool sound_again_at_wait_end(const ClassicPart &part, bool plain) {
 	return !plain && part.sound >= 0 && part.wait_time == 0 && part.wait_time2 != 0 && part.rush <= 1 &&
-			part.func != CLASSIC_SUMMON && !part.vt_sound_at_wait_end;
+			part.func != CLASSIC_SUMMON;
 }
 
 int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill, int owner, int team, int cast_id,
