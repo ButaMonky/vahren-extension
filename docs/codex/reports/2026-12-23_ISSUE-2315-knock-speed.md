@@ -10,9 +10,9 @@
 ## 直し方
 - `scripts/classic_skill.gd`：0 以外の knock_speed を ×0.01 で渡す（負も）。説明文を更新。
 - `native/godot/battle_native_classic.cpp`：負の値を受け取る。
-- `native/core/battle_classic.cpp`：既定に置き換えるのは 0 だけ。負の速さは1コマに max(4, min(残り, 体の半径 px)) 進む。正の速さは従来どおり。区間ごとの経路予約・段差の扱いは Ex の連続移動のまま（Issue の注意どおり、負の速さで残りが増える実装にはしていない）。
+- `native/core/battle_classic.cpp`：既定に置き換えるのは 0 だけ。負の速さは1コマに1区間 max(4, min(残り, 体の半径 px)) ずつ、区間ごとに道を調べて進む（塞がったらその区間を引いて止まる）。正の速さは従来どおり。区間ごとの経路予約・段差の扱いは Ex の連続移動のまま（Issue の注意どおり、負の速さで残りが増える実装にはしていない）。
 
 ## 確かめたこと
-- `tests/check_issue_1892_classic_knock.gd` に2件追加（負の値を渡す・既定より速く飛ぶ）。20 成功。
+- `tests/check_issue_1892_classic_knock.gd` に3件追加（負の値を渡す・既定より速く飛ぶ・地図の端の手前）。21 成功。
 - C++ 単体試験 31 成功 / 1 失敗（召喚の位置、変更前から）。check_determinism・check_classic_skill・check_classic_missile・check_classic_status 成功。`.so`／`.dll` 作り直し済み。
 - 未確認：原作の区間予約・段差・障害物での距離消費との一致、簡易戦闘。

@@ -108,6 +108,12 @@ func _push() -> void:
 	var fast := _make(shot({"knock": 2000, "knock_power": 99, "knock_speed": -2}))
 	_run(fast, 40)
 	_check(fast.pos[2].x > normal.pos[2].x + 0.5, "負の knock_speed は既定より速く飛ぶ（既定 %.2f・負 %.2f）" % [normal.pos[2].x, fast.pos[2].x])
+	# 地図の端の手前でも、負の速さは区間ごとに進める所まで進む（一度にまとめて調べて止まらない）。
+	var edge_normal := _make(shot({"knock": 100000, "knock_power": 99}))
+	_run(edge_normal, 200)
+	var edge_fast := _make(shot({"knock": 100000, "knock_power": 99, "knock_speed": -2}))
+	_run(edge_fast, 200)
+	_check(absf(edge_fast.pos[2].x - edge_normal.pos[2].x) < 0.6, "端の手前では負の速さも既定と同じくらいまで進む（既定 %.2f・負 %.2f）" % [edge_normal.pos[2].x, edge_fast.pos[2].x])
 	var guard := _make(shot({"knock": 64, "knock_power": 99}), {"no_knock": "on"})
 	_run(guard, 90)
 	_check(guard.pos[2].distance_to(start) < 0.01, "no_knock on の的は動かない")
