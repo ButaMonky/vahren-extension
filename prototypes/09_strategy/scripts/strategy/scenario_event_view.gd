@@ -15,6 +15,7 @@ const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const StrategyData := preload("strategy_data.gd")
 const Composition := preload("cutscene_composition.gd")
 const Clock := preload("cutscene_clock.gd")
+const MarkerAuto := preload("cutscene_marker_auto.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const DialogueRead := preload("scenario_dialogue_read.gd")
 const ScenePlayback := preload("cutscene_scene_playback.gd")
@@ -289,10 +290,11 @@ func _process(delta: float) -> void:
 		_apply_clock()
 		if active_clock == _stop_state and _shot_active:
 			_tick_choice(delta)
-		if active_clock == _stop_state and _shot_active and _on_message_wait() and _choice == null:
-			if not _stop_state.waiting and _skip_shot_wait() and not _line.ready:
+		if active_clock == _stop_state and _shot_active and _choice == null:
+			var on_message := _on_message_wait()
+			if on_message and not _stop_state.waiting and _skip_shot_wait() and not _line.ready:
 				_reveal_current_line()
-			if _stop_state.waiting and (_skip_shot_wait() or (_auto.button_pressed and not _ctrl_skip and _stop_state.waits[_stop_state.next_stop] >= _shot_auto_delay())):
+			if _stop_state.waiting and ((on_message and _skip_shot_wait()) or _auto_passes_stop()):
 				_continue_shot()
 	elif not _line.is_empty() and flow.current().get("kind") == "dialogue":
 		_waiting_since += delta
@@ -768,7 +770,7 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 			_message_scale = clampf(float(resume_clock.get("text_speed", selected_speed)) if not preview else 1.0, 0.5, 2.0)
 			_scene_playback = ScenePlayback.new(scene, origin, _message_scale)
 			_has_messages = _scene_playback.has_messages
-			if _has_messages:
+			if _has_messages or MarkerAuto.has_auto(scene):
 				_show_conversation_bar()
 			_prepare_shot_clock(resume_clock, resume_stop, float(scene.duration))
 			_shot_active = true
@@ -1139,6 +1141,14 @@ func _shot_auto_delay() -> float:
 			voice = maxf(0.0, length - (float(line.voice_offset) - wait))
 		result = maxf(result, maxf(reading, voice))
 	return result
+
+
+# オート中に、今の停止を進めてよいか（台詞の待ちと目印の秒数の長い方）。
+func _auto_passes_stop() -> bool:
+	if not _auto.button_pressed or _ctrl_skip or _stop_state.next_stop >= _stop_details.size():
+		return false
+	var line_delay := _shot_auto_delay() if _on_message_wait() else -1.0
+	return MarkerAuto.passes(_stop_details[_stop_state.next_stop], _stop_state.waits[_stop_state.next_stop], line_delay)
 
 
 func _setting(key: String, fallback: Variant) -> Variant:
