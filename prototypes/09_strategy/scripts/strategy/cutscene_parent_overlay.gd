@@ -24,6 +24,9 @@ var parent_time := -1.0
 var reason := ""
 var placement := Transform2D.IDENTITY
 var redraw_count := 0  # 試験用：親の絵を描き直した回数
+var compile_count := 0  # 試験用：親の場面を展開した回数
+# 親の展開は重いので、帯を調べ直すまで結果を使い回す（再生中は毎コマ呼ばれる）。
+var _compiled: Dictionary = {}
 var _surfaces: Array[SubViewport] = []  # 0＝奥、1＝手前
 var _picture_keys: Array = ["", ""]
 var _picture_times: Array[float] = [-1.0, -1.0]
@@ -133,6 +136,7 @@ func _choice_key(event: String, node: String, path: Array) -> String:
 # いまの場面を使っている親の帯を集める。埋め込みの子は直前の親だけ。
 func _collect() -> void:
 	_candidates.clear()
+	_compiled.clear()
 	_picture_keys = ["", ""]
 	var navigation: RefCounted = board._navigation
 	if not navigation.parents.is_empty():
@@ -247,13 +251,21 @@ func _prepare(item: Dictionary) -> String:
 	var sized := track.duplicate()
 	sized.shot = board.shot
 	var found := parent_time_for(sized, board.time)
+	if float(found.time) < 0.0 and String(found.ranges).is_empty():
+		return "この帯では子の場面が出る時刻がありません"
 	if float(found.time) < 0.0:
 		return "この時刻は親では使われていません（子の %s 秒が出ます）" % found.ranges
 	parent_time = found.time
-	var compiled: Dictionary = Composition.resolve(item.model, board._project, item.origin)
-	if not String(compiled.problem).is_empty():
-		return BLOCKED + "（" + String(compiled.problem) + "）"
-	var document: Dictionary = Cuts.upgrade_layer_order(compiled.shot)
+	if not _compiled.has(item.key):
+		compile_count += 1
+		var compiled: Dictionary = Composition.resolve(item.model, board._project, item.origin)
+		var problem := String(compiled.problem)
+		_compiled[item.key] = {"problem": problem,
+			"document": Cuts.upgrade_layer_order(compiled.shot) if problem.is_empty() else {}}
+	var ready: Dictionary = _compiled[item.key]
+	if not String(ready.problem).is_empty():
+		return BLOCKED + "（" + String(ready.problem) + "）"
+	var document: Dictionary = ready.document
 	for other: Dictionary in document.tracks:
 		if other.kind == Cuts.TIME_CONTROL_OBJECT and float(other.start) < float(track.end) \
 				and float(other.end) > float(track.start):

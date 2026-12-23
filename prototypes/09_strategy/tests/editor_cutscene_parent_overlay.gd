@@ -47,11 +47,10 @@ func _parent_shot() -> Dictionary:
 			"properties": {"x": 960.0, "y": 640.0, "scale": 0.05}}]}
 
 
-# 親の舞台の点が、子の下見のどこに出るかを求めて画素を読む。
+# 子の舞台の点の画素を読む。点は親の置き場所（中心、拡大0.5、回転90）から手で求めた固定値。
 func _pixel(board: Control, point: Vector2) -> Color:
-	var overlay: Control = board._preview_row.parent_overlay
 	var canvas: Control = board._canvas
-	var at: Vector2 = canvas.get_global_transform_with_canvas() * (canvas._stage_view() * (overlay.placement.affine_inverse() * point))
+	var at: Vector2 = canvas.get_global_transform_with_canvas() * (canvas._stage_view() * point)
 	return root.get_texture().get_image().get_pixelv(Vector2i(at))
 
 
@@ -83,8 +82,8 @@ func _run() -> void:
 	await _settle()
 	_check(is_equal_approx(overlay.parent_time, 2.5), "子の1.5秒が親の2.5秒（%f）" % overlay.parent_time)
 	_check(overlay.status.text == "親「橋の場面」・親の 2.50 秒" or overlay.status.text.ends_with("親の 2.50 秒"), "表示：" + overlay.status.text)
-	var front := _pixel(board, Vector2(1008, 667))
-	var behind := _pixel(board, Vector2(848, 427))
+	var front := _pixel(board, Vector2(1214, 444))
+	var behind := _pixel(board, Vector2(734, 764))
 	_check(absf(front.r - 0.55) < 0.05 and front.g < 0.05, "手前は濃さ0.55で計算した位置に出る %s" % front)
 	_check(absf(behind.g - 0.25) < 0.05 and behind.r < 0.05, "奥は濃さ0.25で出る %s" % behind)
 	_check(overlay._surfaces[0].get_child(0).shot.tracks.all(func(t: Dictionary) -> bool: return t.id != "child") \
@@ -92,6 +91,11 @@ func _run() -> void:
 	var count: int = overlay.redraw_count
 	board._render_time()
 	_check(overlay.redraw_count == count, "変わらなければ描き直さない")
+	var compiles: int = overlay.compile_count
+	board.seek(2.0)
+	board.seek(1.5)
+	await _settle()
+	_check(overlay.compile_count == compiles, "シークでは親を展開し直さない")
 	root.get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../../docs/codex/reports/2026-12-24_ISSUE-1189-parent-overlay.png"))
 	var exported_on: Image = await Render.render(board, 1.5, false)
 	_check(exported_off != null and exported_on != null and exported_off.get_data() == exported_on.get_data(), "書き出しの画像は入・切で同じ")
