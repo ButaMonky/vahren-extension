@@ -174,6 +174,7 @@ var _preview_stops := PackedFloat64Array()
 var _preview_waits := PackedFloat64Array()
 var _preview_markers: Array = []
 var _skip_waits: CheckBox
+var _manual_preview_wait: CheckBox
 var _settings_open := false
 var _expression_parameters_open := true
 var _expression_parameter_serial := 0
@@ -3838,7 +3839,34 @@ func _make_marker_controls(parent: Control) -> void:
 	_skip_waits.text = TEXT_SKIP_WAIT
 	_skip_waits.toggled.connect(func(_enabled: bool): seek(time))
 	content.add_child(_skip_waits)
+	_manual_preview_wait = CheckBox.new()
+	_manual_preview_wait.name = &"TimelineManualPreviewWait"
+	_manual_preview_wait.text = "クリックまで待つ（主下見）"
+	content.add_child(_manual_preview_wait)
+	_skip_waits.toggled.connect(func(_enabled: bool): _sync_manual_preview_wait())
+	var popup := content.get_parent() as Window
+	popup.about_to_popup.connect(_sync_manual_preview_wait)
+	_sync_manual_preview_wait()
 	_refresh_markers()
+
+
+# 独立再生面が見えている、または主下見を分離済みなら、従来の時計を保つ。
+func _manual_preview_wait_available() -> bool:
+	return _preview_stage != null and _preview_stage.is_visible_in_tree() \
+		and _preview_stage.get_window() == get_window() and not _scene_player.is_visible_in_tree() \
+		and name != &"StoryCompositionWorkbench" and not _skip_waits.button_pressed
+
+
+func _sync_manual_preview_wait() -> void:
+	_manual_preview_wait.disabled = not _manual_preview_wait_available()
+	_manual_preview_wait.tooltip_text = "主下見の普通のクリック待ちで「続ける」まで止まります。設定した待ち秒数は変更しません。" \
+		if not _manual_preview_wait.disabled else "主下見を統合してシーン再生を閉じ、待ちを飛ばす設定を外すと使えます。"
+
+
+func _manual_preview_wait_at_stop() -> bool:
+	var index := _preview_clock.next_stop
+	return _manual_preview_wait.button_pressed and _manual_preview_wait_available() \
+		and index < _preview_markers.size() and not _preview_markers[index].has("choice")
 
 
 func _markers() -> Array:
@@ -4344,7 +4372,8 @@ func _process(delta: float) -> void:
 		if float(_preview_hold.left) <= 0.0:
 			_finish_preview_hold()
 		time = _preview_clock.t
-	elif _preview_clock.waiting and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
+	elif _preview_clock.waiting and not _manual_preview_wait_at_stop() \
+			and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
 		_release_preview_wait()
 		time = _preview_clock.t
 	if _preview_clock.finished:
@@ -4353,7 +4382,8 @@ func _process(delta: float) -> void:
 		if not was_waiting:
 			_follow_playhead()
 		_play.text = "続ける"
-		_play.tooltip_text = TEXT_RESUME_WAIT + "\n" + TEXT_PREVIEW_WAIT_HELP
+		_play.tooltip_text = TEXT_RESUME_WAIT + "\n" + ("クリックするまでこの位置で待ちます。" \
+			if _manual_preview_wait_at_stop() else TEXT_PREVIEW_WAIT_HELP
 	else:
 		_play.text = "Ⅱ"
 		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
