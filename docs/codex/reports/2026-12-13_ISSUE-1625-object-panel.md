@@ -63,3 +63,16 @@ Windows Godot 4.7.2、隔離した作業コピーで `--headless --audio-driver 
     OK  prototypes/09_strategy/scripts/strategy/cutscene_track_bar.gd（許可：prototypes/09_strategy/scripts/strategy/cutscene_track_bar.gd）
     OK  prototypes/09_strategy/tests/editor_cutscene_property_panel.gd（許可：prototypes/09_strategy/tests/editor_cutscene_property_panel.gd）
     結果：OK 3 件、NG 0 件
+
+## #1644／比較項目33：図形の固定Xをドラッグしている間の背景色
+
+- 起点 `prototypes-02-09` `c30355e857a5a1b4e894b3a08e237ec18d024411`、専用枝 `dot/1625-figure-x-held-color`。作業開始 2026-12-16 04:29:27 JST。[担当・許可範囲 #228](https://github.com/ButaMonky/vahren-extension/issues/228#issuecomment-7747156752)。
+- [AviUtl2 2.1.21a 既存キャプチャ](https://github.com/ButaMonky/vahren-extension/issues/1644#issuecomment-7677526058) では、図形の標準描画にある固定Xをドラッグしたとき、保持中 `#7070c0`、同値で離すと `#606060`。[修正前のEX独立描画](https://github.com/ButaMonky/vahren-extension/issues/1644#issuecomment-7744005124) では、値0／400のいずれでも保持色が出なかった。
+- 製品変更は `prototypes/09_strategy/scripts/strategy/cutscene_track_bar.gd` のみ。図形専用の種類選択欄、標準のプロパティX欄、キーなしの時計状態がそろい、横へ実際にドラッグしている間だけ背景を青紫にする。押しただけ、直接入力、Altの位置指定、他の欄は従来どおり。値の計算、履歴、再描画以外の入力経路、保存形式、公開関数は変更なし。正式仕様書、既存試験は変更なし。
+- Windowsの独立コピー、Win32 Private Desktop、Godot 4.7.2・OpenGL・無音Dummy。内部1920×1080、DPI 144、外部試験のソフトウェア入力で225×22px（4,950画素）の横棒を検査。実画面の前面化なし、入力デスクトップ切替なし。初回の冷インポートは独立プロセスの180秒上限で終了し、既存のインポートキャッシュのみを読み取り複製して外部試験を実施。
+- 修正前 04:35:22–04:37:10 JST：成功38、失敗2（保持色のみ）、exit 1、標準エラー0、監視933回。修正後 04:37:30–04:38:16 JST：成功40、失敗0、exit 0、標準エラー0、監視963回。構文検査 04:37:29–04:37:30 JST：exit 0、標準エラー0。
+- 400保持時は青紫4,595px、0へ戻した保持中は4,669px。同じ値で離すと青紫は0px、各位置の灰色が回復。枠の外44pxで離す、押しただけ、数値クリックで直接入力、図形Y・テキストX・1キーX・2キーXの端点は陰性対照。0に戻した操作は履歴を増やさず、変更を確定した操作は1履歴、Undo 1回で元の値。
+- 未確認：AviUtl2の再起動・同時比較、物理マウス、他用途の保持色、他の画面幅、全パネルの見た目。ここでの結果は図形のキーなしXだけで、全種の数値欄・33番の上下限等に広げない。外部試験と生ログは作業用の独立フォルダーに保管。
+- 独立査読で、対象のガード、許可2パス、実測結果、通常の解放と履歴を照合。[実行版と同じGodotのコード](https://github.com/godotengine/godot/blob/ed1daf0bf001b61586d9930840f2f1394092c079/scene/main/viewport.cpp#L2550-L2569) では、フォーカスを失ったViewportが捕捉中のボタンを解放する経路を持つ。
+- フォーカスの補足：Windowsの別窓を実際にフォーカスせず、隔離テストで合成マウス保持後にルートのフォーカス喪失通知だけを注入した。04:40:09–04:40:57 JST、成功44・不一致3、exit 1／標準エラー0、前面化0・切替0。捕捉先への解放・色解除・解放時の履歴確定をこの方法では再現できず、OS実フォーカス喪失で同じことが起きるとは未確認。入力行へ通知を直接注入するか編集可否だけを強制する人工条件の50成功・4不一致も、通常経路の合格には数えない。現段階で入力処理の範囲は広げない。
+- 次の検証条件は、ユーザーの入力デスクトップを切り替えない専用Windowsセッション／VMで、同じテストが所有する2つのOSウィンドウ間の実フォーカス喪失をOSの記録とGodotのイベントで確認し、色・座標値・履歴を測ること。今回の独立PC試験では未実施。この報告とコードを独立ブランチに保存し、push・PR・取り込みは行わない。

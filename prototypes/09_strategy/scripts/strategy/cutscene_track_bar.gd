@@ -8,6 +8,7 @@
 extends "res://scripts/editor/number_slider.gd"
 
 const Calc := preload("res://scripts/strategy/cutscene_calc.gd")
+const NumberCaption := preload("res://scripts/strategy/cutscene_number_caption.gd")
 
 # Shift＋ドラッグのときに 1px の量に掛ける倍率。AviUtl2 は刻みを10倍細かくする（静的解析からの推定）。
 const FINE_DRAG_RATIO := 0.1
@@ -27,6 +28,8 @@ var pair_active := false
 var _jump_drag := false
 # ドラッグ中に Shift を押したか離したかを見て、そこから測り直す。
 var _fine_drag := false
+# 実機で確認した図形の固定Xだけ、ドラッグ中の背景色を切り替える。
+var _figure_x_drag_draw := false
 
 
 func _init() -> void:
@@ -103,11 +106,29 @@ func _number_bounds() -> Rect2:
 	return Rect2((bar.size.x - width) * 0.5, 0, width, bar.size.y)
 
 
-# 灰色の数値欄に現在の位置を縦線で表示する。
+# Xの名前はキーが1個あるときも共通。図形の選択欄と時計の状態も確かめる。
+func _is_fixed_figure_x() -> bool:
+	if not inspector_row or endpoint or pair_active or name != &"StoryPropertyValue_x":
+		return false
+	var rows := get_node_or_null("../..")
+	var caption := get_node_or_null("../StoryPropertyLabel_x") as NumberCaption
+	return rows is VBoxContainer and rows.name == &"StoryPropertyRows" \
+		and caption != null and not caption.animated \
+		and rows.find_child("StoryFigureType", true, false) is OptionButton
+
+
+func _set_figure_x_drag_draw(active: bool) -> void:
+	if _figure_x_drag_draw != active:
+		_figure_x_drag_draw = active
+		bar.queue_redraw()
+
+
+# 数値欄に現在の位置を縦線で表示する。
 func _draw_bar() -> void:
 	var font := get_theme_default_font()
 	var bounds := Rect2(Vector2.ZERO, bar.size)
-	bar.draw_rect(bounds, Color("606060"))
+	var highlighted := _figure_x_drag_draw and held and editable and _is_fixed_figure_x()
+	bar.draw_rect(bounds, Color("7070c0") if highlighted else Color("606060"))
 	if endpoint:
 		var left := get_index() == 0
 		var edge := 0.0 if left else bar.size.x - 2
@@ -214,6 +235,7 @@ func _input_bar(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
+			_set_figure_x_drag_draw(false)
 			held = true
 			set_process_input(true)
 			origin = event.position
@@ -226,6 +248,7 @@ func _input_bar(event: InputEvent) -> void:
 				_drag_to(origin.x, false)
 		elif held:
 			held = false
+			_set_figure_x_drag_draw(false)
 			set_process_input(false)
 			if pending_text_click:
 				_edit()
@@ -235,6 +258,8 @@ func _input_bar(event: InputEvent) -> void:
 		if pending_text_click and absf(event.position.x - origin.x) < 2:
 			return
 		pending_text_click = false
+		if not _figure_x_drag_draw and not _jump_drag and not is_equal_approx(event.position.x, origin.x) and _is_fixed_figure_x():
+			_set_figure_x_drag_draw(true)
 		_drag_to(event.position.x, event.shift_pressed)
 
 
