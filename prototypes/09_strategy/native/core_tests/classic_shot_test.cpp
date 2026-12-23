@@ -489,7 +489,7 @@ int main() {
 	}
 	// ---- 段階4c（#1690）：follow と相殺 ----
 	{   // follow：rush の後の弾は先頭の後ろに間をあけて並び、先頭と同じ向きへ進む。
-		ClassicPart p = missile(5, 0); p.rush = 3; p.follow = true; p.follow_gap = 20; p.time = 50; p.damage = -2;
+		ClassicPart p = missile(5, 0); p.rush = 3; p.rush_interval = 0; p.follow = true; p.follow_gap = 20; p.time = 50; p.damage = -2;
 		p.start_random_degree = 0;
 		ClassicBook b = one(p);
 		FakeWorld w;

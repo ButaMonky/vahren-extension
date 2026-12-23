@@ -79,7 +79,7 @@ const FIELDS := [
 	["delay", "使った後の待ち（コマ）", "num", 2, ""],
 	# 段階2 弾の出し方
 	["rush", "連射の数", "num", 2, "1回に出す弾の数"],
-	["rush_interval", "連射の間隔（コマ）", "num", 2, ""],
+	["rush_interval", "連射の間隔（コマ）", "num", 2, "書かない・0 は 5（原作と同じ）。−1 で同じコマに全部出す"],
 	["rush_degree", "連射の角度（度）", "num", 2, "1発ごとにずらす角度"],
 	["rush_random_degree", "連射の角度のばらつき（度）", "num", 2, ""],
 	["d360", "向きに合わせて回す", "bool", 2, "飛ぶ向きに合わせて絵を回す"],
@@ -655,6 +655,28 @@ static func _imported_first_resize(ref: String, fields: Dictionary) -> Dictionar
 	return part
 
 
+# #2232 連射の間隔（原作 0x59C889〜89E・0x59C8AF〜917）。書いていない・0・「@」は 5 コマ、
+# −1・off は 0（同じコマに全部出す）、−2 以下はそのまま（戦闘側で1コマに1発）。正の数はそのまま。
+static func rush_interval_value(value: Variant) -> int:
+	if value is bool:
+		return 5 if value else 0
+	if value is String:
+		var text := String(value).strip_edges()
+		if text == "off":
+			return 0
+		if not text.is_valid_float():
+			return 5
+		value = float(text)
+	if not (value is int or value is float) or not is_finite(float(value)):
+		return 5
+	var number := int(value)
+	if number == 0:
+		return 5
+	if number == -1:
+		return 0
+	return clampi(number, -1000000, 1000000)
+
+
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
 static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := {}) -> Dictionary:
 	# func の番号。書いていなければ missile。"none"（働きなし、#2288）は 0：直接は使えず、連鎖で出たときは弾として動く。
@@ -681,6 +703,7 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	out["rush_interval"] = rush_interval_value(part.get("rush_interval"))
 	if is_same(part.get("vt_fixed_power"), true):
 		out["vt_fixed_power"] = true
 	# 0x599D41。初期の a だけに適用する。resize_a によって後で透明になる場合は別。

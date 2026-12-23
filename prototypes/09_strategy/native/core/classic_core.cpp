@@ -358,8 +358,14 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		if ((part.vt_chain || radial_relay || at_range_tip(part)) && part.rush_degree != 0) {
 			// 0x550223–288。中央補正は整数、固定角を使うときは乱数角を足さない。
 			degree += std::trunc(part.rush_degree * (rush - 1) / 2.0f) - i * part.rush_degree;
-		} else {
-			degree += part.rush_degree * ((float)i - (float)(rush - 1) * 0.5f) + spread(world, part.rush_random_degree);
+		} else if (part.rush_degree != 0.0f) {
+			// #2232 原作 0x550223–288：固定角があれば乱数角は使わない。中央補正は整数。
+			// 撃つ順（回る向き）は既存の Ex 作品のまま。すぐ上の互換の枝とは逆で、原作の実戦でどちらが正しいかは未確認。
+			degree += i * part.rush_degree - std::trunc(part.rush_degree * (rush - 1) / 2.0f);
+		} else if (part.rush_random_degree > 0.0f) {
+			// #2232 原作 0x5502A8–2E4：乱数 × 幅 を整数にして、幅の半分（整数）を引く。幅120 なら −60〜+59 度。
+			const int width = (int)part.rush_random_degree;
+			degree -= std::trunc(world.rand01() * (float)width) - (float)(width / 2);
 		}
 		ClassicShot s;
 		s.death_line = death_line;   // 倒れたときの技の系統は後続へ受け継ぐ（#2244）
@@ -395,7 +401,9 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		if (radial_relay || at_range_tip(part)) s.pos = origin + s.dir * part.range;
 		s.w = part.w;
 		s.h = part.h;
-		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
+		// #2232 原作 0x5501C4・0x5503D5：間隔0は同じコマに全部、負（−2 以下）は1コマに1発。
+		const int rush_gap = part.rush_interval < 0 ? 1 : part.rush_interval;
+		s.wait = extra_wait + std::max(0, part.wait_time) + rush_gap * i;
 		// wait_time2（#1902、原作 0x548E90）：待ちを wait_time − 乱数 ×（wait_time − wait_time2）にする。
 		if (part.wait_time2 != 0) {
 			s.wait -= (int)(world.rand01() * (float)(part.wait_time - part.wait_time2));
