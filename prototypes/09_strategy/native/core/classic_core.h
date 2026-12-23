@@ -84,7 +84,7 @@ struct ClassicPart {
 	float d360_adj = 0.0f;
 	bool center_end = false, d360 = false;   // center=end：絵の向きへ h の半分前へ出す（#1915、原作 0x5490A8・0x54C5DA）   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
 	int next_interval = 0;
-	int rush = 1, rush_interval = 0;
+	int rush = 1, rush_interval = 5;   // #2232 原作の既定5（0 で同じコマに全部、負で1コマ1発）
 	float rush_degree = 0, rush_random_degree = 0;
 	float start_degree = 0, start_random_degree = 0;
 	float mp = 0;

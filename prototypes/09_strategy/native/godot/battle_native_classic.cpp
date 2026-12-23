@@ -90,7 +90,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.send_image_degree = flag("send_image_degree");
 	p.rotate = num("rotate", 0, -3600, 3600);   // 度／コマ（#1956）
 	p.rush = whole("rush", 1, 0, 1000);
-	p.rush_interval = whole("rush_interval", 0, 0, BIG);
+	p.rush_interval = whole("rush_interval", 5, -BIG, BIG);   // #2232 既定5。−1→0 は GDScript で直す。負は1コマ1発
 	p.rush_degree = num("rush_degree", 0, -360, 360);
 	p.rush_random_degree = num("rush_random_degree", 0, 0, 360);
 	p.start_degree = num("start_degree", 0, -360, 360);
