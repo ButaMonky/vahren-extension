@@ -592,8 +592,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		# 上下端でも右押下を取り消し、解放での誤選択と微動での送りの巻き戻しを防ぐ。
-		if panel_id in ["scenes", "markers"]:
+		if panel_id in ["scenes", "markers", "objects"]:
 			_right_origin = Vector2.INF
+			_right_object_shot = {}
 		if panel_id == "markers":
 			_clear_right_marker()
 		_scroll.value += -3 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3
