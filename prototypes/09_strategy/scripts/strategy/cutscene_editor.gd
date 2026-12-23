@@ -154,6 +154,8 @@ var _pointer_embed_window: Window
 var _pointer_embed_exit: Callable
 var _pointer_gesture := 0
 var _playing := false
+# 主下見の再生速度。編集中だけの設定で、作品にも本番にも持ち込まない（#1210）。
+var preview_speed := 1.0
 var _play_start := -1.0
 const ListPanel := preload("res://scripts/strategy/cutscene_list_panel.gd")
 var _scenes := ListPanel.new()
@@ -4366,7 +4368,9 @@ func _set_playing(enabled: bool) -> void:
 
 func _process(delta: float) -> void:
 	var was_waiting := bool(_preview_clock.waiting)
-	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), delta)
+	# 速度は作品の時刻にだけ掛け、クリック待ちの秒数は実時間のまま数える。
+	Clock.advance(_preview_clock, _preview_stops, float(shot.duration),
+		delta if was_waiting else delta * preview_speed)
 	time = _preview_clock.t
 	if not _preview_hold.is_empty() and _preview_clock.waiting:
 		_preview_hold.left = float(_preview_hold.left) - delta
@@ -4390,6 +4394,17 @@ func _process(delta: float) -> void:
 		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
 		_follow_playhead()
 	_render_time()
+
+
+# 1倍以外では音を作品の時刻に合わせられないため、下見の音を止めて画面に「無音」と出す。
+func set_preview_speed(value: float) -> void:
+	preview_speed = value
+	var silent := not is_equal_approx(value, 1.0)
+	_canvas.preview_silent = silent
+	_scene_player.surface.preview_silent = silent
+	_preview_row.sync_speed(value)
+	if not shot.is_empty():
+		_render_time()
 
 
 # #1209：再生線が横の表示の外に出たときだけ、再生線が左寄りに来るよう送る。

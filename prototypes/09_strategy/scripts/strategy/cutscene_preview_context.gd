@@ -13,7 +13,10 @@ const ROWS := [
 	"音量レベルメーターの表示(プレビュー)",
 	"フレーム移動時に音声を再生(プレビュー)",
 ]
+# ×0.25・×0.5 は実機に無い自前の項目（#1210：短い動きを連続で見比べる）。
 const SPEEDS := [
+	"×0.25",
+	"×0.5",
 	"×1.0",
 	"×1.2",
 	"×1.5",
@@ -73,7 +76,7 @@ static func open(hovered: Control, board: Variant) -> bool:
 				_action(menu, label, export.available(board, label), export.apply.bind(board, label))
 			_:
 				_disabled(menu, label)
-	_speeds(menu)
+	_speeds(menu, board)
 	var zoom := PopupMenu.new()
 	board._preview_row.lens.fill_sizes(zoom)
 	menu.add_submenu_node_item("拡大表示", zoom)
@@ -126,7 +129,7 @@ static func _open_transport(board: Control) -> void:
 	_action(menu, "停止", board._play_start >= 0.0, board._stop_preview)
 	_disabled(menu, "繰り返し")
 	_disabled(menu, "再生バッファの最大まで取得して再生")
-	_speeds(menu)
+	_speeds(menu, board)
 	# 編集時刻を動かすまま、入力窓は再生操作列を置いた窓に出す。
 	var seek := preload("cutscene_seek_dialog.gd").open.bind(board, null, board._preview_row)
 	_action(menu, "指定時間に移動", not board.shot.is_empty(), seek)
@@ -154,10 +157,14 @@ static func _action(menu: PopupMenu, label: String, enabled: bool, action: Calla
 				action.call())
 
 
-static func _speeds(menu: PopupMenu) -> void:
+static func speed_of(label: String) -> float:
+	return label.substr(1).to_float()
+
+
+static func _speeds(menu: PopupMenu, board: Control) -> void:
 	var speed := PopupMenu.new()
 	for label: String in SPEEDS:
 		speed.add_radio_check_item(label)
-		speed.set_item_checked(speed.item_count - 1, label == "×1.0")
-		speed.set_item_disabled(speed.item_count - 1, true)
+		speed.set_item_checked(speed.item_count - 1, is_equal_approx(speed_of(label), board.preview_speed))
+	speed.index_pressed.connect(func(i: int): board.set_preview_speed(speed_of(SPEEDS[i])))
 	menu.add_submenu_node_item("再生速度", speed)

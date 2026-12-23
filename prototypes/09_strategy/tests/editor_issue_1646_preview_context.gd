@@ -197,7 +197,7 @@ func _run() -> void:
 				if not menu.is_item_separator(i):
 					rows.append(menu.get_item_text(i))
 			_check(rows.size()==14 and rows[0]=="貼り付け" and rows[10]=="再生速度" and rows[13]=="ウィンドウ配置","14項目と配置の順序")
-			_check(menu.get_item_submenu_node(_index(menu,"再生速度")).item_count==7,"速度7項目")
+			_check(menu.get_item_submenu_node(_index(menu,"再生速度")).item_count==9,"速度9項目")
 			var zoom := menu.get_item_submenu_node(_index(menu,"拡大表示"))
 			zoom.about_to_popup.emit()
 			_check(zoom.item_count==8 and zoom.is_item_checked(_index(zoom,"50%")),"50%を選択中")

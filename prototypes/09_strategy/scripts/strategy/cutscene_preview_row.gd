@@ -20,6 +20,7 @@ var range_end: Button
 var volume := preload("cutscene_preview_volume.gd").new()
 var lens := preload("cutscene_preview_lens.gd").new()
 var mouse: Control
+var speed_key := Button.new()
 var _transparency := CheckButton.new()
 var _transparency_scene: Dictionary = {}
 var _transparency_owned := false
@@ -50,6 +51,13 @@ func setup(editor: Control) -> void:
 	stop = _key("■", "プレビュー停止\n停止して再生開始位置へ", _stop)
 	stop.name = &"StoryPreviewStop"
 	stop.disabled = true
+	speed_key.name = &"StoryPreviewSpeed"
+	speed_key.tooltip_text = "下見の速度を変えています。音は出ません。押すと通常（×1.0）へ戻ります。"
+	speed_key.size_flags_vertical = SIZE_SHRINK_CENTER
+	speed_key.focus_mode = FOCUS_NONE
+	speed_key.pressed.connect(func() -> void: board.set_preview_speed(1.0))
+	speed_key.hide()
+	add_child(speed_key)
 	previous = _key("◀Ⅰ", "前のコマ", board._step_timeline_frame.bind(-1))
 	previous.name = &"StoryFramePrevious"
 	next = _key("Ⅰ▶", "次のコマ", board._step_timeline_frame.bind(1))
@@ -97,6 +105,11 @@ func _space_before_play() -> void:
 	if play.position.x <= bar.end.x or play.get_rect().get_center().y != bar.get_center().y:
 		return
 	scrub.size.x = clampf(play.position.x - bar.position.x - 12, scrub.get_combined_minimum_size().x, bar.size.x)
+
+
+func sync_speed(value: float) -> void:
+	speed_key.text = "×%s 無音" % str(value)
+	speed_key.visible = not is_equal_approx(value, 1.0)
 
 
 func _key(symbol: String, hint: String, action: Callable) -> Button:
