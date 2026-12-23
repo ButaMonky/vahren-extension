@@ -106,7 +106,8 @@ func _author_events(editor: Control) -> bool:
 		_edit_area(fields, "結末", STAY_TEXT)
 		_selected_row(events._nodes, "会話", "opening")
 		if not _check(_pick_id(events._new_kind, "shot") and _press(events, "場面を足す")
-				and _edit_line(fields, "場面名", "街道の演出") and _press(events._shot, "＋テキスト"),
+				and _edit_line(fields, "場面名", "街道の演出") and _open_aux_bars(events._shot)
+				and _press(events._shot, "＋テキスト"),
 				"会話の次に演出とテキスト帯を追加"):
 			return false
 		var text_field := events._shot.find_child("TextBody", true, false) as TextEdit

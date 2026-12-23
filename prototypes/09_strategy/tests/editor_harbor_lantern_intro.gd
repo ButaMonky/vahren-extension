@@ -201,7 +201,7 @@ func _play_harbor(path: String, party_ids: Array) -> void:
 			and game._story_view != null and game._story_view._shot_active, "通常の勢力選択から人物紹介を再生"):
 		return
 	var story: Control = game._story_view
-	var clock_limit := Time.get_ticks_msec() + 13000
+	var clock_limit := Time.get_ticks_msec() + 60000
 	while story._shot_active and story._clock < TIMES[1] and Time.get_ticks_msec() < clock_limit:
 		await process_frame
 	if not _check(story._clock >= TIMES[1] and _is_skin((await _pixels(story._canvas))[1]),

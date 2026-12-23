@@ -762,6 +762,17 @@ func _press(parent: Node, title: String, prefix := false) -> bool:
 	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, title, prefix)
 
 
+# 素材の選択などは「その他 → 補助操作バーを表示」で出す（#1641）。作者と同じメニューの項目を押す。
+func _open_aux_bars(work: Control) -> bool:
+	var bar := work.find_child("StoryMainMenu", true, false)
+	for menu: MenuButton in bar.find_children("*", "MenuButton", false, false):
+		var popup := menu.get_popup()
+		for index in popup.item_count:
+			if popup.get_item_text(index) == "補助操作バーを表示" and not work._transport_bar.visible:
+				popup.index_pressed.emit(index)
+	return work._transport_bar.visible
+
+
 func _remove_tree(path: String) -> void:
 	if path != _folder and not path.begins_with(_folder + "/"):
 		return
