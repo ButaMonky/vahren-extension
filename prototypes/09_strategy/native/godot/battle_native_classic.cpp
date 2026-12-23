@@ -191,7 +191,12 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.msg = whole("msg", -1, -1, 65535);       // 台詞の番号（#1805）
 	p.cutin = whole("cutin", -1, -1, 65535);   // カットインの番号（#1923）
 	p.flash_hit = flag("flash_hit");
-	p.stat = whole("stat", -1, -1, vx::HEAL_STAT_MAX);   // 回復の弾で足し引きするもの（#2037。番号か並び、battle_core.h）
+	// 回復の弾で足し引きするもの（#2037。番号か並び、battle_core.h）。
+	// 並びは 2^24 を超える整数なので、whole（単精度の小数を通る）を使うと最下位の体力の印が丸めで消える（#2727）。
+	const Variant stat = d.get("stat", -1);
+	p.stat = stat.get_type() == Variant::INT
+			? (int)std::clamp((int64_t)stat, (int64_t)-1, (int64_t)vx::HEAL_STAT_MAX)
+			: whole("stat", -1, -1, vx::HEAL_STAT_MAX);
 	p.exp_per = whole("exp_per", -1, -1, 10000);   // 当てたときの経験値の倍率 %（#1985）   // 当たった相手の所の光（#1983）
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
 	p.summon_anime_frames = whole("summon_anime_frames", 0, 0, 1 << 20);   // 召喚の光が着いた後に絵を回すコマ（#2243）
