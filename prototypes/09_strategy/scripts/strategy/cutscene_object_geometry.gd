@@ -232,7 +232,7 @@ static func _portrait(canvas: Canvas, frame: Dictionary) -> Dictionary:
 	var p: Dictionary = frame.pose
 	var sampled := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null,
 			p.expression, p.mouth, true, {"clip": p.expression_motion, "progress": p.expression_progress},
-			Cuts.expression_axes(p))
+			Cuts.expression_axes(p, rig.get("clips", {})))
 	var rig_path := Rig.image_path(Canvas.SOURCE_BASE, frame.source)
 	var points := PackedVector2Array()
 	for part: Dictionary in sampled.parts:

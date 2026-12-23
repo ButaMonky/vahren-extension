@@ -540,6 +540,8 @@ allow: prototypes/09_strategy/scripts/strategy/cutscene_audio_effects.gd
 allow: prototypes/09_strategy/scripts/strategy/scenario_event_view.gd
 allow: prototypes/09_strategy/scripts/strategy/scenario_assets.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_choice_condition.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_marker_auto.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_line_motion.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_face_keys.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_lip_sync.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_cast.gd

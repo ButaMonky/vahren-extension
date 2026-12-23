@@ -192,6 +192,7 @@ const PREVIOUS_OBJECT := "previous_object"
 # 作品の種類ではなく、描画順の中で前段を区切る内部の印。
 const FRAME_BUFFER_DRAW := "frame_buffer_draw"
 const Message := preload("cutscene_message.gd")
+const LineMotion := preload("cutscene_line_motion.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
 const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
@@ -1114,7 +1115,7 @@ static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
 
 
 # 従来の表情の上に、視線・まばたき・口の順でキーを重ねる。
-static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
+static func expression_axes(pose: Dictionary, clips: Dictionary = {}) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for i in range(1, EXPRESSION_MOTION_CHANNELS.size()):
 		var clip: String = pose.get(EXPRESSION_MOTION_CHANNELS[i], "")
@@ -1124,6 +1125,11 @@ static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
 		var clip: String = pose.get(expression_motion_channel(parameter.id), "")
 		if not clip.is_empty():
 			result.append({"clip": clip, "progress": pose.get(expression_progress_channel(parameter.id), 0.0)})
+	# 台詞に合わせた話し手の動き（#1173）は、動きの長さの間だけ一番上に重ねる。
+	var line: Dictionary = pose.get("line_motion", {})
+	var length := float(clips.get(line.get("clip", ""), {}).get("duration", 0.0))
+	if length > 0.0 and float(line.seconds) <= length + 0.000001:
+		result.append({"clip": line.clip, "progress": float(line.seconds) / length * 100.0})
 	return result
 
 
@@ -1303,6 +1309,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	# レイヤーに置いたフィルタ効果は、上の段で今出ている直前のメディアオブジェクトに掛ける（AviUtl2 の説明書どおり）。
 	var bands := _band_effects(shot, at, duration, clock, timing)
 	var audio_bands := _band_effects(shot, at, duration, clock, timing, true)
+	var line_motions := {}
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text":
@@ -1311,6 +1318,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			var position := at if at >= start else float(wait_onsets.get(track.id, at))
 			if position >= start and (position < end or (position == end and end >= duration)):
 				expressions.merge(track.get("expressions", {}), true)
+				LineMotion.collect(line_motions, track, at, clock)
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
@@ -1378,6 +1386,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
 			if face != null:
 				pose.expression = face
+			# 話し手の動きも、表情と同じ照合で同じ人物に効かせる。
+			var motion: Variant = _dialogue_pose_expression(shot, track, line_motions)
+			if motion != null:
+				pose.line_motion = motion.value
 		# 標準描画で足りない変形（中心・X/Y軸回転・縦横比・Z など）は、元の位置と変形を残したまま行列で重ねる。
 		# カメラ制御の対象では、Z は 2D の拡大ではなくカメラから見た奥行きに使う。
 		var lens := {} if cameras.is_empty() else camera_effect(shot, track, cameras)
@@ -2686,6 +2698,9 @@ static func _text_object_problem(track: Dictionary, kind: String) -> String:
 	for target: Variant in faces:
 		if not target is String or not faces[target] is String:
 			return "切り替える立ち絵と表情を確認してください。"
+	var motion_problem := LineMotion.problem(track)
+	if not motion_problem.is_empty():
+		return motion_problem
 	var body: Variant = track.get("properties", {}).get("text", "")
 	if not body is String:
 		return "本文を確認してください。"
