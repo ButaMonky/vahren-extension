@@ -172,6 +172,10 @@ class Collector extends RefCounted:
 		for name: String in _buttons:
 			release(name)
 
+	# まだ押していると覚えていない元か（スティックの揺れや倒し続けは false）。
+	func is_new_source(source: String) -> bool:
+		return not _held.has(source)
+
 	# 新しく押された名前を返す。覚えている元は何もしない。
 	func key_press(source: String, names: Array) -> Array:
 		var fresh: Array = []

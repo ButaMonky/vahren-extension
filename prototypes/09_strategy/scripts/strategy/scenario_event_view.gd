@@ -20,6 +20,9 @@ const DialogueRead := preload("scenario_dialogue_read.gd")
 const ScenePlayback := preload("cutscene_scene_playback.gd")
 const ScriptInput := preload("cutscene_script_input.gd")
 const MOUSE_NAMES := {MOUSE_BUTTON_LEFT: "left", MOUSE_BUTTON_RIGHT: "right", MOUSE_BUTTON_MIDDLE: "middle"}
+# コントローラーで話を進める時の、役割の名前 → 画面の操作（#2673 段階7d-3）。
+const PAD_ACTIONS := {"ok": &"ui_accept", "up": &"ui_up", "down": &"ui_down", "left": &"ui_left", "right": &"ui_right"}
+const PAD_BUTTONS := [JOY_BUTTON_A, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]
 const TEXT_CLICK_WAIT := "クリックで次へ"
 const TEXT_SKIP_SHOT := "演出を飛ばす"
 const TEXT_RESUME_FROM_TOP := "保存していた台詞が作品の今の版に見つからないため、この会話の最初から再開します。"
@@ -68,6 +71,8 @@ var _skip: CheckButton
 var _history: AcceptDialog
 var _hide_window: CheckButton
 var _curtain := false
+# 今の出来事がコントローラーの決定・十字から置き換えた操作か（#2673 段階7d-3）。
+var _pad_action := false
 var _ctrl_skip := false
 var _receipt := DialogueRead.new()
 var _lines_read: Array[Dictionary] = []
@@ -115,6 +120,7 @@ func _ready() -> void:
 	_history_voice.name = &"StoryDialogueHistoryVoice"
 	add_child(_history_voice)
 	_make_conversation_bar()
+	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	set_process(false)
 
 
@@ -400,18 +406,53 @@ func _input(event: InputEvent) -> void:
 		return
 	_track_mouse(event)
 	var downs := _track_keys(event)
+	# 決定・上下左右に使うコントローラーの出来事は GUI に流さない（会話の操作の枠が動かないように）。
+	if _is_pad_advance_event(event):
+		get_viewport().set_input_as_handled()
 	if downs.is_empty():
 		_handle_input(event)
 		return
 	# 台本は見るだけ。ゲームの部品が使った押下は、押していることだけ覚える。
 	var hidden := _curtain
 	var serial := _scene_serial
-	var used := _handle_input(event)
+	var given := _pad_as_action(event, downs)
+	_pad_action = given != event
+	var used := _handle_input(given)
+	_pad_action = false
 	for change: Dictionary in downs:
 		if hidden or used or serial != _scene_serial:
 			_mouse.key_swallow(change.source, change.names)
 		else:
 			_mouse.key_press(change.source, change.names)
+
+
+# コントローラーの下のボタン・十字ボタン・左スティックか。
+static func _is_pad_advance_event(event: InputEvent) -> bool:
+	if event is InputEventJoypadButton:
+		return event.button_index in PAD_BUTTONS
+	return event is InputEventJoypadMotion and (event.axis == JOY_AXIS_LEFT_X or event.axis == JOY_AXIS_LEFT_Y)
+
+
+# コントローラーの新しい押下は、キーボードと同じ道を通せる Action に置き換える。倒し続け・揺れは元のまま。
+func _pad_as_action(event: InputEvent, downs: Array) -> InputEvent:
+	if not _is_pad_advance_event(event):
+		return event
+	for change: Dictionary in downs:
+		if not _mouse.is_new_source(change.source):
+			continue
+		for name: String in change.names:
+			if PAD_ACTIONS.has(name):
+				var action := InputEventAction.new()
+				action.action = PAD_ACTIONS[name]
+				action.pressed = true
+				return action
+	return event
+
+
+# コントローラーを抜くと離した合図が来ないので、押しているキーを全部離す。
+func _on_joy_connection_changed(_device: int, connected: bool) -> void:
+	if not connected:
+		_mouse.release_keys()
 
 
 # 離した合図とスティックの値はここで反映し、押した合図を返す。出来事は消費しない。
@@ -446,7 +487,8 @@ func _handle_input(event: InputEvent) -> bool:
 			_open_dialogue_history()
 			return false
 	var focus := get_viewport().gui_get_focus_owner()
-	var focused_control := focus != null and _conversation_bar.is_ancestor_of(focus)
+	# コントローラーの決定は会話の操作の枠を押せないので、枠があっても話を進める・窓を戻す。
+	var focused_control := not _pad_action and focus != null and _conversation_bar.is_ancestor_of(focus)
 	if not focused_control and not event.is_echo() and event.is_action_pressed("ui_accept") and _accept_dialogue_action():
 		get_viewport().set_input_as_handled()
 	elif _conversation_bar.visible and event is InputEventKey and event.pressed and not event.is_echo() and event.keycode == KEY_DELETE:
