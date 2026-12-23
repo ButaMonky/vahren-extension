@@ -142,6 +142,18 @@ func save_path(slot: int) -> String:
 	return directory.path_join("slot_%d.json" % slot)
 
 
+# 作品ごとに分けて置くデータ（地形Luaの save_value など）の区分名（#1131）。
+# 直接起動と標準ゲームは空（従来の置き場のまま）。見本・登録作品・試遊は別の区分にし、
+# 同じ世界名や同じ保存名を使う別の作品と値が混ざらないようにする。
+func game_data_folder() -> String:
+	var folder := "" if game_profile in ["", "standard"] else game_profile
+	if not folder.is_empty() and folder != "examples" and not _part(GAME_CATALOG_PATH).Portable.valid_game_id(folder):
+		folder = ""
+	if trial_play:
+		folder = "trial".path_join("standard" if folder.is_empty() else folder)
+	return folder
+
+
 # 従来の記録は標準で読み、見本の記録は保存した区分を確かめる。
 func _matches_game_profile(data: Dictionary) -> bool:
 	var profile: Variant = data.get("game_profile", "")

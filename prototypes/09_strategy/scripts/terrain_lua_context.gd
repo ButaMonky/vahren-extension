@@ -7,6 +7,8 @@ const MAX_TEXT := 256 * 1024
 const MAX_CALLS := 256
 
 var world: String
+# 作品ごとの区分（Bridge.game_data_folder）。空なら従来の置き場。
+var game_folder := ""
 var library: String
 var rng := RandomNumberGenerator.new()
 var game_seed: int
@@ -18,6 +20,7 @@ var remaining_bytes := 1024 * 1024
 
 func _init(world_name: String, seed_value: int, stage: Dictionary, root: String) -> void:
 	world = "共通" if world_name.is_empty() else world_name
+	game_folder = _current_game_folder()
 	library = root
 	game_seed = seed_value
 	rng.seed = game_seed
@@ -94,8 +97,22 @@ func _write_json(path: String, value: Variant) -> bool:
 	return false
 
 
+# 保存値と戦闘開始記録の置き場。作品ごと・世界ごとに分ける（#1131）。
+func values_dir() -> String:
+	var root := SAVE_ROOT if game_folder.is_empty() else SAVE_ROOT.path_join("games").path_join(game_folder)
+	return root.path_join(world.sha256_text())
+
+
 func record_path() -> String:
-	return SAVE_ROOT.path_join(world.sha256_text()).path_join("last_battle.json")
+	return values_dir().path_join("last_battle.json")
+
+
+static func _current_game_folder() -> String:
+	var tree := Engine.get_main_loop() as SceneTree
+	var bridge := tree.root.get_node_or_null("Bridge") if tree != null else null
+	if bridge == null or not bridge.has_method("game_data_folder"):
+		return ""
+	return String(bridge.game_data_folder())
 
 
 func finish_battle() -> void:
@@ -108,7 +125,7 @@ func value_access(key: String, write: bool, value: Variant) -> Dictionary:
 	remaining_calls -= 1
 	if remaining_calls < 0 or not World.valid_world(world) or key.length() > 64 or not World.valid_world(key):
 		return {"error":"保存名または呼び出し回数が範囲外です"}
-	var dir := SAVE_ROOT.path_join(world.sha256_text())
+	var dir := values_dir()
 	var path := dir.path_join(key.sha256_text() + ".json")
 	if write:
 		value = _saved_scalar(value)
