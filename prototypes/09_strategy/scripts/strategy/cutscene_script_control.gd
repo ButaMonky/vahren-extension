@@ -25,6 +25,7 @@ const ScriptRequire := preload("cutscene_script_require.gd")
 const ScriptRoot := preload("cutscene_script_root.gd")
 const ScriptAudio := preload("cutscene_script_audio.gd")
 const ScriptShader := preload("cutscene_script_shader.gd")
+const ScriptInput := preload("cutscene_script_input.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -396,6 +397,28 @@ local function find_effect(list, name, label)
     return nil
 end
 
+-- input（#2673 段階7）：このコマのマウスの写し snapshot を読む入れ物。知らないボタン名は「押していない」・0。
+local function make_input(snapshot)
+    local function button_of(name)
+        if name == nil then name = "left" end
+        if type(name) ~= "string" then return nil end
+        return snapshot.buttons[name]
+    end
+    return read_only({
+        mouse = function() return snapshot.x, snapshot.y, snapshot.inside end,
+        button = function(name)
+            local b = button_of(name)
+            if not b then return false, false, false end
+            return b.down, b.pressed, b.released
+        end,
+        clicks = function(name)
+            local b = button_of(name)
+            if not b then return 0, 0, 0 end
+            return b.count, b.x, b.y
+        end,
+    })
+end
+
 function run_script_control(id, values)
     local chunk = scripts[id]
     if not chunk then return {problem = "スクリプト制御の文が登録されていません"} end
@@ -422,6 +445,8 @@ function run_script_control(id, values)
     local cam_now, cam_written = option_values.camera_param, false
     local anchor_info = o.anchor_info or {}
     o.anchor_info = nil
+    local input_api = make_input(o.input)
+    o.input = nil
     o.vars, o.track_vars, o.filters, o.clock, o.frame_max, o.layer_max = nil, nil, nil, nil, nil, nil
     o.option_values = nil
     state.time, state.totaltime = number_of(o.time), number_of(o.totaltime)
@@ -1599,7 +1624,8 @@ function run_script_control(id, values)
         o.getpixeldata = function() return nil, 0, 0 end
     end
 
-    local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk},
+    local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk,
+        input = input_api},
         {__index = library, __metatable = false})
     -- ---- require("名前")（#2673 段階6a）：作品のフォルダの scripts/名前.lua を、この文と同じ囲いで動かす ----
     -- 1回の文の中で同じ名前は1回だけ動かす。部品は 32 個・合計 256 KiB・入れ子 8 段まで。命令数は本体と合計。
@@ -1660,7 +1686,8 @@ function run_script_control(id, values)
     local anchor_saved = anchor_info["saved"] or {}
     local anchor_flags = {inout = true, xyz = true, screen = true, small = true, snap = true, target = true}
     local anchor_lines = {line = true, loop = true, star = true, arm = true}
-    local anchor_reserved = {obj = true, rand = true, rand1 = true, mes = true, __chunk = true, require = true}
+    local anchor_reserved = {obj = true, rand = true, rand1 = true, mes = true, __chunk = true, require = true,
+        input = true}
 
     local function finite(v)
         return type(v) == "number" and v == v and v ~= huge and v ~= -huge
@@ -2458,6 +2485,7 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 	var stored := Header.stored_of(saved, str(parsed.block))
 	var header := Header.resolve(parsed, stored)
 	# 辞書の鍵は文字（String）にする。ドット書きの代入は StringName になり、Lua へ渡せない。
+	given["input"] = ScriptInput.current()
 	given["vars"] = header.vars
 	given["track_vars"] = header.track_vars
 	given.merge(header.old, true)

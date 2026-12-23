@@ -6,6 +6,7 @@ const ScriptControl := preload("cutscene_script_control.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptShader := preload("cutscene_script_shader.gd")
+const ScriptInput := preload("cutscene_script_input.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
@@ -56,6 +57,8 @@ var dialogue_hidden := false
 
 var shot := {}
 var seconds := 0.0
+# スクリプト制御の input に渡すマウスの写し（#2673 段階7）。空は決まった値（書き出し・小さい絵・診断など）。
+var input_snapshot := {}
 # 画素の関数（#2673 段階3c）：この canvas だけの読み戻しの店。Canvas と PreviewCanvas で共有しない。
 var _pixel_store := Pixels.Store.new()
 # この採時で何番目の場面の文を動かしているか（シェーダーの量を描き手ごとに数える）。
@@ -443,8 +446,10 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	Pixels.use(_pixel_store)
 	_sample_count += 1
 	ScriptShader.scope = "%d:%d" % [get_instance_id(), _sample_count]
+	ScriptInput.use(input_snapshot)
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	Pixels.use(null)
+	ScriptInput.use({})
 	ScriptShader.scope = ""
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
@@ -3706,6 +3711,18 @@ func choice_hit(track_id: String, global_point: Vector2, prefer := -1) -> int:
 		shown = _choice_motion.shown
 	var local := get_global_transform_with_canvas().affine_inverse() * global_point
 	return ChoicePlay.item_at(frame.track, frame.pose, _stage_view().affine_inverse() * local, shown, prefer)
+
+
+# 画面の点（viewport の座標）を、スクリプトの画面の座標（舞台の中心が 0,0）にする（#2673 段階7）。
+func stage_point(global_point: Vector2) -> Vector2:
+	var local := get_global_transform_with_canvas().affine_inverse() * global_point
+	return _stage_view().affine_inverse() * local - MID
+
+
+# その点がシーンの枠の中で、窓の上にあるか。
+func stage_inside(global_point: Vector2) -> bool:
+	return Cuts.scene_rect(shot).has_point(stage_point(global_point) + MID) \
+		and get_viewport().get_visible_rect().has_point(global_point)
 
 
 # 文字の真ん中が pos に来るように描く（現在の変換のまま）。

@@ -18,6 +18,8 @@ const Clock := preload("cutscene_clock.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const DialogueRead := preload("scenario_dialogue_read.gd")
 const ScenePlayback := preload("cutscene_scene_playback.gd")
+const ScriptInput := preload("cutscene_script_input.gd")
+const MOUSE_NAMES := {MOUSE_BUTTON_LEFT: "left", MOUSE_BUTTON_RIGHT: "right", MOUSE_BUTTON_MIDDLE: "middle"}
 const TEXT_CLICK_WAIT := "クリックで次へ"
 const TEXT_SKIP_SHOT := "演出を飛ばす"
 const TEXT_RESUME_FROM_TOP := "保存していた台詞が作品の今の版に見つからないため、この会話の最初から再開します。"
@@ -38,6 +40,7 @@ var _shot_notice: Control  # #1281 #1313：再開のしかたを知らせる上�
 var _document := {}
 var apply_player_audio_settings := false
 var _canvas: Control
+var _mouse := ScriptInput.Collector.new()  # #2673 段階7：スクリプトの input に渡すマウス
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
 const CHOICE_ROW_HEIGHT := 36.0
 const CHOICE_LONG_LABEL := 24  # これより長い文は折り返すので、一覧の窓に入れる
@@ -269,6 +272,7 @@ func _process(delta: float) -> void:
 	_sync_legacy_voice_volume()
 	if is_instance_valid(_history) or _curtain:
 		return
+	_canvas.input_snapshot = _mouse.take()
 	if _shot_active:
 		var length := float(flow.current().shot.duration)
 		var active_clock := _stop_state
@@ -391,6 +395,7 @@ func _seek_scene_stop(target: float) -> void:
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or is_instance_valid(_history):
 		return
+	_track_mouse(event)
 	if _choice != null and _choice_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -414,9 +419,36 @@ func _input(event: InputEvent) -> void:
 		_hide_window.button_pressed = not _curtain
 
 
+# スクリプトの input に渡す位置と「離した」。出来事は消費しない。
+func _track_mouse(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_mouse.move(_canvas.stage_point(event.global_position), _canvas.stage_inside(event.global_position))
+	elif event is InputEventMouseButton and not event.pressed and MOUSE_NAMES.has(event.button_index):
+		_mouse.release(MOUSE_NAMES[event.button_index])
+
+
+# 押したまま別の画面へ移った時などに、ボタンを離し、古い pressed・released を捨てる。
+func _drop_mouse_buttons() -> void:
+	_mouse.release_all()
+	_mouse.take()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_MOUSE_EXIT, NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_mouse.leave()
+		NOTIFICATION_VISIBILITY_CHANGED:
+			if not is_visible_in_tree():
+				_mouse.leave()
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton or not event.pressed or is_instance_valid(_history):
 		return
+	# 台本が読む押下。話を進める処理より前に集める。「窓を隠す」を解くクリックは数えない。
+	if not _curtain and MOUSE_NAMES.has(event.button_index):
+		_mouse.move(_canvas.stage_point(event.global_position), _canvas.stage_inside(event.global_position))
+		_mouse.press(MOUSE_NAMES[event.button_index], _canvas.stage_point(event.global_position))
 	if event.button_index == MOUSE_BUTTON_LEFT and _accept_dialogue_action():
 		accept_event()
 
@@ -603,6 +635,9 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 	set_process(false)
 	if was_playing:
 		_canvas.seek(_clock)
+	# 次の場面の最初のコマが、前の場面の回数を読まないようにする。
+	_mouse.reset()
+	_canvas.input_snapshot = _mouse.peek()
 	for child in _footer.get_children():
 		_footer.remove_child(child)
 		child.queue_free()
@@ -894,6 +929,7 @@ func _show_conversation_bar() -> void:
 
 func _set_dialogue_hidden(hidden: bool) -> void:
 	_curtain = hidden
+	_drop_mouse_buttons()
 	_canvas.set_dialogue_hidden(hidden)
 	_footer_margin.visible = not hidden
 	_hide_window.text = "窓を戻す" if hidden else "窓を隠す"
@@ -1057,6 +1093,7 @@ func _open_dialogue_history() -> void:
 	list.ensure_current_is_visible()
 	_select_history_line(last, body, replay)
 	_pause_conversation_audio()
+	_drop_mouse_buttons()
 	_history.popup_centered(Vector2i(760, 470))
 
 
