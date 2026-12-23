@@ -59,6 +59,8 @@ var shot := {}
 var seconds := 0.0
 # スクリプト制御の input に渡すマウスの写し（#2673 段階7）。空は決まった値（書き出し・小さい絵・診断など）。
 var input_snapshot := {}
+# 遅れて追う効果の覚え（#2673 段階7c）。保存しない。
+var follow_store := {}
 # 画素の関数（#2673 段階3c）：この canvas だけの読み戻しの店。Canvas と PreviewCanvas で共有しない。
 var _pixel_store := Pixels.Store.new()
 # この採時で何番目の場面の文を動かしているか（シェーダーの量を描き手ごとに数える）。
@@ -263,6 +265,7 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
+	follow_store.clear()
 	_pixel_store.clear()
 	_pixel_resamples = 0
 	_pixel_resample_time = -1.0
@@ -401,6 +404,11 @@ func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> 
 	_preview_solo = solo
 
 
+# 目標へ追い付く途中の覚えがあるか（下見が描き直しを続けるかの判断に使う）。
+func follow_moving() -> bool:
+	return follow_store.values().any(func(entry: Dictionary) -> bool: return entry["moving"])
+
+
 func seek(time: float, playing := false, clock := {}) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
 	_follow_scene_settings()
@@ -418,6 +426,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 	# 時刻 0 に戻したとき（再生の頭）も global を空へ戻す。
 	if rewind and at <= 0.0:
 		ScriptControl.clear_global()
+		follow_store.clear()
 	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
 	var document := shot
 	if not _preview_hidden.is_empty():
@@ -429,7 +438,13 @@ func seek(time: float, playing := false, clock := {}) -> void:
 	_sample_count = 0
 	ScriptShader.forget(get_instance_id())
 	var deferred := ScriptShader.deferred_count()
-	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock)
+	for entry: Dictionary in follow_store.values():
+		entry["used"] = false
+	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock, -1.0, true, [], follow_store)
+	# この採時で使わなかった遅れの覚えは捨てる。
+	for key: String in follow_store.keys():
+		if not follow_store[key]["used"]:
+			follow_store.erase(key)
 	_dialogue_frames.clear()
 	if clock.has("scene"):
 		_collect_dialogue_frames(frame, _dialogue_frames)
@@ -442,11 +457,12 @@ func seek(time: float, playing := false, clock := {}) -> void:
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
-		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0, sound_branch := true) -> Dictionary:
+		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0, sound_branch := true,
+		follow_path: Array = [], follow: Variant = null) -> Dictionary:
 	Pixels.use(_pixel_store)
 	_sample_count += 1
 	ScriptShader.scope = "%d:%d" % [get_instance_id(), _sample_count]
-	ScriptInput.use(input_snapshot)
+	ScriptInput.use(input_snapshot, follow, str(follow_path))
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	Pixels.use(null)
 	ScriptInput.use({})
@@ -503,12 +519,17 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
 		var visible_branch := draw_branch and (not preview or not _preview_hidden.has(fragment.id))
+		# 遅れの覚えの道順は音の道順と別に持つ（残像の子は音の道順が空）。
+		var child_follow: Array = follow_path if fragment.get("filter_object", false) \
+			else follow_path + [fragment.get("playback_id", fragment.id)]
 		if visible_branch and fragment.has("trails"):
 			for ghost: Dictionary in fragment.trails:
 				if float(ghost.opacity) <= 0.0 or not _mask_available(ghost.mask):
 					continue
 				# 残像の音と、残像の中にある残像は重複させない。
-				var past := _sample_frame(ghost.shot, ghost.time, [], sounds, false, true, false, false)
+				# 残像は覚えの写しを使い、本体の覚えを過去の位置へ進めない。
+				var past := _sample_frame(ghost.shot, ghost.time, [], sounds, false, true, false, false, {}, -1.0, true,
+					child_follow, follow.duplicate(true) if follow is Dictionary else null)
 				children.append(_composition_frame(ghost, past))
 				count += past.count + 1 + int(not ghost.get("outline", {}).is_empty())
 		var show_child := visible_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
@@ -534,7 +555,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			or not _preview_muted.has(fragment.id))
 		var first_sound := sounds.size()
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
-			false, allow_trails, child_clock, child_audio_clock, child_sound)
+			false, allow_trails, child_clock, child_audio_clock, child_sound, child_follow, follow)
 		if fragment.has("layer_audio"):
 			_apply_layer_audio(sounds, first_sound, fragment.layer_audio)
 		if show_child:

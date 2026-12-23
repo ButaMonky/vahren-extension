@@ -8,6 +8,8 @@ const ColorRow := preload("cutscene_color_row.gd")
 const ScriptSettings := preload("cutscene_script_settings_rows.gd")
 const COLORS := ["色", "光色", "開始色", "終了色", "暗部色", "明部色", "変換前の色", "変換後の色", "縁色", "枠色", "影色", "基準色"]
 const CHOICES := {
+	"マウスに合わせて動く/動き方": ["マウスの場所へ寄る", "元の場所からずれる"],
+	"マウスに合わせて動く/追う時": ["いつも", "左ボタンを押している間", "右ボタンを押している間"],
 	"色調補正/色空間": ["YUV", "OKLAB"],
 	"グラデーション/色補間": ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"],
 	"グラデーション/形状": ["線形", "円形", "矩形", "凸形", "円錐形"],
