@@ -361,7 +361,7 @@ func _unrelated_guide_marquee() -> void:
 				and guide._anchor_at(start).is_empty() and guide.hit_test(end).is_empty():
 			local = start
 			break
-	var available := local.is_finite() and guide.is_visible_in_tree() and host._current().get("id") == "circle"
+	var available: bool = local.is_finite() and guide.is_visible_in_tree() and host._current().get("id") == "circle"
 	_check(available, "選択した図形とは別の空白を指定できる")
 	if not available:
 		return
