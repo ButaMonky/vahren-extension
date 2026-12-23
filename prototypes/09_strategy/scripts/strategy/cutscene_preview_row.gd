@@ -20,6 +20,9 @@ var range_end: Button
 var volume := preload("cutscene_preview_volume.gd").new()
 var lens := preload("cutscene_preview_lens.gd").new()
 var mouse: Control
+var _transparency := CheckButton.new()
+var _transparency_scene: Dictionary = {}
+var _transparency_owned := false
 
 
 # 時刻とシークの右に、実機の順でボタンを配置する。
@@ -69,6 +72,16 @@ func setup(editor: Control) -> void:
 	add_child(placement)
 	mouse = preload("cutscene_preview_mouse.gd").new()
 	mouse.setup(editor, self)
+	_transparency.name = &"StoryPreviewTransparencyToggle"
+	_transparency.text = "透明部分を確認"
+	_transparency.tooltip_text = "単独のシーンの普通のPNGで、透明部分だけを市松模様で確認します。作品には反映されません。"
+	_transparency.size_flags_vertical = SIZE_SHRINK_CENTER
+	_transparency.hide()
+	_transparency.toggled.connect(_set_transparency_preview)
+	add_child(_transparency)
+	board.history_changed.connect(_refresh_transparency_scope.bind(true))
+	tree_entered.connect(_refresh_transparency_after_reparent)
+	tree_exiting.connect(_suspend_transparency_for_reparent)
 	back.disabled = true
 	forward.disabled = true
 	range_start.disabled = true
@@ -119,8 +132,73 @@ func _section(command: String) -> void:
 		Points.activate(board, command)
 
 
+# 一覧から開いた独立シーンだけ。親、埋め込み編集窓、分離した下見には渡さない。
+func _refresh_transparency_scope(force := false) -> void:
+	var stage: Control = board._preview_stage
+	if not is_instance_valid(stage) or not is_inside_tree():
+		return
+	var owned: bool = board.name != &"StoryCompositionWorkbench" and stage.get_window() == board.get_window() \
+		and get_window() == board.get_window()
+	var same_scene := is_same(_transparency_scene, board.shot)
+	if not force and same_scene and owned == _transparency_owned:
+		if _transparency.button_pressed and not bool(stage.call(&"author_transparency_active")):
+			_transparency.set_pressed_no_signal(false)
+		return
+	_transparency_scene = board.shot
+	_transparency_owned = owned
+	var current: Dictionary = board._navigation.current_scene(board) if owned else {}
+	_transparency.visible = not current.is_empty()
+	_transparency.disabled = current.is_empty() or not _is_simple_png_scene(board.shot)
+	if not same_scene or _transparency.disabled:
+		_retire_transparency_preview()
+
+
+func _is_simple_png_scene(shot: Dictionary) -> bool:
+	var tracks: Array = shot.get("tracks", [])
+	# 背景色や解像度を決めたシーンは、黒い下地を省くと背景色や枠の覆いまで消えるので対象外。
+	var settings: Dictionary = shot.get("scene_settings", {})
+	if tracks.is_empty() or settings.has("background") or settings.has("width") or settings.has("height"):
+		return false
+	for band: Dictionary in tracks:
+		var heading: Dictionary = band.get("heading", {})
+		if band.get("kind") not in ["background", "portrait"] or String(band.get("source", "")).get_extension().to_lower() != "png" \
+				or band.get("blend", "normal") != "normal" or not band.get("attached_effects", []).is_empty() \
+				or not band.get("mask", {}).is_empty() or not band.get("trail", {}).is_empty() \
+				or heading.get("light", false) or heading.get("upper", false):
+			return false
+	return true
+
+
+func _set_transparency_preview(active: bool) -> void:
+	_refresh_transparency_scope(true)
+	if _transparency.disabled or not _transparency.visible:
+		return
+	var stage: Control = board._preview_stage
+	if not bool(stage.call(&"set_author_transparency_preview", active)):
+		_transparency.set_pressed_no_signal(false)
+
+
+func _refresh_transparency_after_reparent() -> void:
+	_refresh_transparency_scope.call_deferred(true)
+
+
+func _suspend_transparency_for_reparent() -> void:
+	# 停止中のパネル分離でも、再生・履歴の次の通知を待たない。
+	_transparency.hide()
+	_transparency_owned = false
+	_retire_transparency_preview()
+
+
+func _retire_transparency_preview() -> void:
+	_transparency.set_pressed_no_signal(false)
+	var stage: Control = board._preview_stage
+	if is_instance_valid(stage):
+		stage.call(&"set_author_transparency_preview", false)
+
+
 # 中間点は帯の内側に限られるため、移動可否は両端だけで判定できる。
 func sync_sections(at: float) -> void:
+	_refresh_transparency_scope()
 	range_start.disabled = board.shot.is_empty()
 	range_end.disabled = range_start.disabled
 	var track: Dictionary = {} if range_start.disabled else board._current()

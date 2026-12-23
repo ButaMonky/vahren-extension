@@ -7,6 +7,7 @@ var camera_guides := preload("cutscene_camera_view_guides.gd").new()
 var _clip := Control.new()
 var _canvas: Control
 var _placement_guide := PlacementGuide.new()
+var _transparency_checker: TransparencyChecker
 
 
 func mount(canvas: Control) -> void:
@@ -17,6 +18,9 @@ func mount(canvas: Control) -> void:
 	_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_clip)
 	_clip.add_child(canvas)
+	# 別窓プレイヤーは共用Canvasを使うので、この信号を持たない。
+	if canvas.has_signal(&"author_transparency_changed"):
+		canvas.connect(&"author_transparency_changed", _show_author_checker)
 	_clip.add_child(grid)
 	grid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_clip.add_child(camera_guides)
@@ -41,6 +45,28 @@ func sync_clip() -> void:
 	_canvas.position = -area.position
 	grid.queue_redraw()
 	_placement_guide.set_output_frame(Rect2(output.position - area.position, output.size))
+
+
+# 共用Stageでも、作者専用Canvasからだけ棋盤の表示を受ける。
+func set_author_transparency_preview(active: bool) -> bool:
+	return bool(_canvas.call(&"set_author_transparency_preview", active)) \
+		if is_instance_valid(_canvas) and _canvas.has_method(&"set_author_transparency_preview") else false
+
+
+func author_transparency_active() -> bool:
+	return is_instance_valid(_transparency_checker) and _transparency_checker.visible
+
+
+func _show_author_checker(active: bool) -> void:
+	if active and _transparency_checker == null:
+		_transparency_checker = TransparencyChecker.new()
+		_clip.add_child(_transparency_checker)
+		_clip.move_child(_transparency_checker, 0)
+		_transparency_checker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if _transparency_checker != null:
+		_transparency_checker.visible = active
+		if active:
+			_transparency_checker.queue_redraw()
 
 
 # 作者画面だけの表示。作品のカメラや描画データには渡さない。
@@ -79,3 +105,23 @@ class PlacementGuide extends Control:
 		for index in frames.size():
 			draw_rect(frames[index], EDGE_SHADOW, false, 3.0, true)
 			draw_rect(frames[index], OUTPUT_LINE if index == 0 else INSET_LINE, false, 1.0, true)
+
+
+class TransparencyChecker extends Control:
+	const CELL := 12.0
+	const DARK := Color("#313844")
+	const LIGHT := Color("#414a58")
+
+	func _init() -> void:
+		name = &"StoryAuthorTransparencyChecker"
+		mouse_filter = MOUSE_FILTER_IGNORE
+		resized.connect(queue_redraw)
+
+	# Atlasの下見と同じ2色。切り抜き内の見える部分だけを描く。
+	func _draw() -> void:
+		var area := Rect2(Vector2.ZERO, size)
+		draw_rect(area, DARK)
+		for y in ceili(size.y / CELL):
+			for x in ceili(size.x / CELL):
+				if (x + y) % 2 == 0:
+					draw_rect(Rect2(Vector2(x, y) * CELL, Vector2.ONE * CELL).intersection(area), LIGHT)
