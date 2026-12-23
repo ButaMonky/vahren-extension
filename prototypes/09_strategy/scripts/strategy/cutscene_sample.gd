@@ -864,7 +864,18 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 		for field: String in FIGURE_FIELDS:
 			channels[field] = FIGURE_FIELDS[field][4]
 		channels.color = "#ffffffff"
+	if video_has_audio(track):
+		# 音声付きの動画ファイルは、AviUtl2 の標準再生と同じく音量（倍率）と左右も持つ。
+		channels.volume = 1.0
+		channels.pan = 0.0
 	return channels
+
+
+# 音声付きで鳴らす動画ファイルか（標準再生の音量・左右と、音声フィルタ効果が掛かる）。
+static func video_has_audio(track: Dictionary) -> bool:
+	var video: Variant = track.get("video")
+	return track.get("kind") == FRAME_CLIP and video is Dictionary and video.get("audio") == true \
+		and not String(video.get("sound", "")).is_empty()
 
 
 # 表示名を変えても、動きのキーは同じIDで残る。
@@ -1253,6 +1264,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var result := {"backgrounds": [], "portraits": [], "texts": [], "message_windows": [], "choices": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
+	# 点滅などコマで数える効果は、シーンのフレームレートで数える（描く側の cutscene_object_alpha_effects.gd が読む）。
+	if SceneValues.rate(shot) != SceneValues.RATE_DEFAULT:
+		result.scene_fps = SceneValues.rate(shot)
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
 	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
@@ -1335,10 +1349,15 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		Refs.apply(shot, track, pose, position, clock)
 		if kind == "audio":
 			_audio_values(shot, track, pose, key_time, audio_bands)
+		# グループ制御（入れ子は外側まで）の行列と、付けたフィルタ効果。効果は物の効果・レイヤーのフィルタ効果の後に掛ける。
+		var group := {} if groups.is_empty() else group_effect(shot, track, groups)
+		var own_bands: Array = bands.get(track.id, [])
+		if group.has("effects"):
+			own_bands = own_bands + group.effects
 		if kind in STANDARD_DRAW_KINDS:
 			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
 			# 文字毎に個別オブジェクトのテキストは、1文字ずつに掛ける効果を物全体には掛けない（_sample_text で文字ごとに掛ける）。
-			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []), shot,
+			Moves.apply(kind, track, pose, key_time, _key_horizon(track), own_bands, shot,
 				{"skip": true} if individual_text(track) else {})
 		if kind == "portrait":
 			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
@@ -1349,17 +1368,15 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var lens := {} if cameras.is_empty() else camera_effect(shot, track, cameras)
 		var depth_z := float(pose.get("z", 0.0))
 		var extra := standard_extra(kind, pose if lens.is_empty() else CameraControl.flat(pose))
-		var group := {} if groups.is_empty() else group_effect(shot, track, groups)
 		if lens.is_empty():
 			group = layer_shift(shot, track, group)
 		if not group.is_empty():
 			_apply_group(kind, pose, group)
 		var outer: Transform2D = group.get("transform", Transform2D.IDENTITY)
-		if extra != Transform2D.IDENTITY and kind not in GROUP_MATRIX_KINDS:
-			# 値で重ねたグループ制御の内側で効くよう、グループの行列で挟む。
-			pose.draw_transform = outer * extra * outer.affine_inverse() \
-				if outer != Transform2D.IDENTITY and absf(outer.determinant()) > 0.0 else extra
-		var matrix := outer * extra
+		var full: Transform2D = group.get("full", outer)
+		if (extra != Transform2D.IDENTITY or full != outer) and kind not in GROUP_MATRIX_KINDS:
+			pose.draw_transform = group_draw_transform(outer, full, extra)
+		var matrix := full * extra
 		# MMD のモデルは本物の 3D で描くので、カメラを掛ける前の値を取っておく（グループ制御は値で重ねた後）。
 		var model_pose := pose.duplicate() if kind == FRAME_CLIP and MmdPlace.handles(track) else {}
 		if not lens.is_empty():
@@ -1403,7 +1420,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				var layers := CustomDraw.prepare(track, pose, key_time, _key_horizon(track),
 					hash(str(track.get("split_group", track.id))), func(t: float) -> Vector2:
 						var past := _track_pose(path_track, t)
-						return Vector2(float(past.get("x", 0.0)), float(past.get("y", 0.0))))
+						return Vector2(float(past.get("x", 0.0)), float(past.get("y", 0.0))), Moves.scene_fps(shot))
 				if layers.is_empty():
 					continue
 				frame["figure"] = layers[0].figure
@@ -1429,7 +1446,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 					if video.loop and video.get("duration",0.0) > 0.0:
 						offset = fposmod(offset,video.duration)
 					result.audio.append({"id":track.id,"source":video.sound,"track":track,
-						"offset":offset,"video_rate":rate,"pose":layer_audio(shot, track, {"volume":1.0,"pan":0.0})})
+						"offset":offset,"video_rate":rate,"pose":_video_audio_pose(shot, track, pose, key_time, audio_bands)})
 				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
@@ -1444,7 +1461,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 						if video.loop and video.get("duration",0.0) > 0.0:
 							offset = fposmod(offset,video.duration)
 						result.audio.append({"id":track.id,"source":video.sound,"track":track,
-							"offset":offset,"video_rate":rate,"pose":layer_audio(shot, track, {"volume":1.0,"pan":0.0})})
+							"offset":offset,"video_rate":rate,"pose":_video_audio_pose(shot, track, pose, key_time, audio_bands)})
 				frame["frame_clip"] = track.frame_clip
 				frame["frame_tag"] = track.get("frame_tag", "")
 				frame["blend"] = track.get("blend", "normal")
@@ -1458,10 +1475,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 					_attach_trails(shot, track, position if timed else at, frame)
 					if frame.has("trails"):
 						result["has_portrait_trails"] = true
-				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, bands.get(track.id, [])):
+				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, own_bands):
 					result["has_portrait_trails"] = true
 			elif kind == "text":
-				_sample_text(track, frame, key_time, clock, position, result, bands.get(track.id, []), shot)
+				_sample_text(track, frame, key_time, clock, position, result, own_bands, shot)
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
 					var series := origins.resolve(shot, track)
@@ -1665,7 +1682,8 @@ static func _active_groups(shot: Dictionary, at: float, duration: float, clock: 
 		var local := at if timing.is_empty() else ObjectControl.map_time(timing, Layers.of(shot, track), at, duration)
 		if local < start or local > end or (local == end and end < duration):
 			continue
-		var pose := _track_pose(track, Motion.key_time(track, local, clock) - key_origin(track))
+		var age := Motion.key_time(track, local, clock) - key_origin(track)
+		var pose := _track_pose(track, age)
 		var depth := GROUP_DEPTH_FOCUS / maxf(1.0, GROUP_DEPTH_FOCUS + float(pose.z))
 		var scale := float(pose.scale) * depth
 		var rotation := float(pose.rotation)
@@ -1673,10 +1691,41 @@ static func _active_groups(shot: Dictionary, at: float, duration: float, clock: 
 		var transform := Transform2D(0.0, Vector2.ONE * depth, 0.0, STAGE_SIZE * 0.5) \
 			* Transform2D(deg_to_rad(rotation), Vector2.ONE * float(pose.scale), 0.0, Vector2(pose.x, pose.y)) \
 			* Transform2D(0.0, Vector2.ONE, 0.0, -STAGE_SIZE * 0.5)
-		groups.append({"id": track.id, "layer": Layers.of(shot, track), "range": maxi(0, int(pose.layers)),
+		var group := {"id": track.id, "layer": Layers.of(shot, track), "range": maxi(0, int(pose.layers)),
 			"transform": transform, "scale": scale, "rotation": rotation,
-			"opacity": clampf(float(pose.opacity), 0.0, 1.0)})
+			"opacity": clampf(float(pose.opacity), 0.0, 1.0)}
+		# X軸回転・Y軸回転：対象の物を、画面の中央（グループの原点）を支点に立体的に倒す。
+		# 標準描画と同じく正面から見た平行投影（拡大率の後、Z軸回転の前に掛ける）。値で重ねられないので full に持つ。
+		var tilt := group_tilt(float(pose.get("rotation_x", 0.0)), float(pose.get("rotation_y", 0.0)))
+		if tilt != Transform2D.IDENTITY:
+			group.full = transform * Transform2D(0.0, STAGE_SIZE * 0.5) * tilt * Transform2D(0.0, -STAGE_SIZE * 0.5)
+		# グループ制御に付けたフィルタ効果は、対象の物それぞれに、物の効果の後で掛ける（AviUtl2 と同じ）。
+		# 効果の時刻はグループ制御の帯の時刻（レイヤーに置いたフィルタ効果と同じ持ち方）。
+		var effects := []
+		var attached: Variant = track.get("attached_effects", [])
+		if attached is Array:
+			for item: Variant in attached:
+				if item is Dictionary and str(item.get("kind")) == FilterObjects.EFFECT and item.get("enabled") == true:
+					var copy: Dictionary = item.duplicate()
+					copy.at = age
+					copy.span = _key_horizon(track)
+					copy.seed = hash(str(track.get("split_group", track.id)))
+					copy.band = track.id
+					effects.append(copy)
+		if not effects.is_empty():
+			group.effects = effects
+		groups.append(group)
 	return groups
+
+
+# グループ制御の X軸回転・Y軸回転の行列（原点を支点に、正面から見た平行投影）。回転が無ければ単位行列。
+static func group_tilt(degrees_x: float, degrees_y: float) -> Transform2D:
+	if degrees_x == 0.0 and degrees_y == 0.0:
+		return Transform2D.IDENTITY
+	var a := deg_to_rad(degrees_x)
+	var b := deg_to_rad(degrees_y)
+	return Transform2D(Vector2(cos(b), 0.0), Vector2(sin(a) * sin(b), cos(a)), Vector2.ZERO)
+
 
 
 # 時間制御(オブジェクト)を掛ける物か。音・選択画面・台詞は親の時刻のまま（時刻が戻ると鳴り直すため）。
@@ -1729,7 +1778,9 @@ static func _band_effects(shot: Dictionary, at: float, duration: float, clock: D
 	var sounds: Array[Dictionary] = []
 	for track: Dictionary in shot.get("tracks", []):
 		var kind: Variant = track.get("kind")
-		if kind != band_kind and kind not in media_kinds and not (audio and kind == FilterObjects.AUDIO):
+		# 音声付きの動画ファイルも音のメディアオブジェクト（直前の音声フィルタ効果が掛かる）。
+		var heard := audio and video_has_audio(track)
+		if kind != band_kind and kind not in media_kinds and not (audio and kind == FilterObjects.AUDIO) and not heard:
 			continue
 		if not track.get("enabled", true):
 			continue
@@ -2068,12 +2119,12 @@ static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Di
 	if not group.is_empty():
 		_apply_group(COMPOSITION, pose, group)
 	var outer: Transform2D = group.get("transform", Transform2D.IDENTITY)
-	if extra != Transform2D.IDENTITY:
-		pose.draw_transform = outer * extra * outer.affine_inverse() \
-			if outer != Transform2D.IDENTITY and absf(outer.determinant()) > 0.0 else extra
+	var full: Transform2D = group.get("full", outer)
+	if extra != Transform2D.IDENTITY or full != outer:
+		pose.draw_transform = group_draw_transform(outer, full, extra)
 	if not lens.is_empty():
 		# カメラはグループ制御と標準描画の外側（最後）に掛ける。ほかの物と同じ順番。
-		var seen := CameraControl.apply(COMPOSITION, pose, lens.state, outer * extra, depth_z)
+		var seen := CameraControl.apply(COMPOSITION, pose, lens.state, full * extra, depth_z)
 		camera_depths[track.id] = [lens.id, float(seen.depth)]
 	var slot: int = result.compositions.size()
 	result.compositions.append({"id": track.id, "shot": entry.shot, "time": time,
@@ -2118,7 +2169,16 @@ static func layer_shift(shot: Dictionary, track: Dictionary, group: Dictionary) 
 	var result := group.duplicate() if not group.is_empty() \
 		else {"transform": Transform2D.IDENTITY, "scale": 1.0, "rotation": 0.0, "opacity": 1.0}
 	result.transform = Transform2D(0.0, shift) * Transform2D(result.transform)
+	if result.has("full"):
+		result.full = Transform2D(0.0, shift) * Transform2D(result.full)
 	return result
+
+
+# 動画の音の値：自分の音量・左右に、付けた音声フィルタ効果とレイヤーの音声フィルタ効果、レイヤー設定を重ねる。
+static func _video_audio_pose(shot: Dictionary, track: Dictionary, pose: Dictionary, key_time: float, audio_bands: Dictionary) -> Dictionary:
+	var sound := {"volume": float(pose.get("volume", 1.0)), "pan": clampf(float(pose.get("pan", 0.0)), -AUDIO_PAN_LIMIT, AUDIO_PAN_LIMIT)}
+	AudioEffects.apply(track, sound, key_time, _key_horizon(track), audio_bands.get(track.id, []))
+	return layer_audio(shot, track, sound)
 
 
 # レイヤー設定の音量（％）と左右を音の値に重ねる。音量は掛け算、左右は足して -100〜100 に収める。
@@ -2146,12 +2206,33 @@ static func group_effect(shot: Dictionary, track: Dictionary, groups: Array[Dict
 		return {}
 	hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.layer > b.layer)
 	var result := {"transform": Transform2D.IDENTITY, "scale": 1.0, "rotation": 0.0, "opacity": 1.0}
+	var full := Transform2D.IDENTITY
+	var tilted := false
+	var effects := []
 	for group: Dictionary in hits:
 		result.transform = group.transform * result.transform
+		full = Transform2D(group.get("full", group.transform)) * full
+		tilted = tilted or group.has("full")
 		result.scale *= float(group.scale)
 		result.rotation += float(group.rotation)
 		result.opacity *= float(group.opacity)
+		effects.append_array(group.get("effects", []))
+	# full は X軸・Y軸回転も含めた本当の行列。transform（値で重ねる分）と違うときだけ持つ。
+	if tilted:
+		result.full = full
+	if not effects.is_empty():
+		result.effects = effects
 	return result
+
+
+# 値で重ねたグループ制御（outer）の内側で標準描画の残り（extra）が効き、X軸・Y軸回転（full と outer の差）も掛かる行列。
+# 物は outer の分を値で動かしてあるので、full・extra を掛けてから outer の分を戻す。
+static func group_draw_transform(outer: Transform2D, full: Transform2D, extra: Transform2D) -> Transform2D:
+	if outer == Transform2D.IDENTITY:
+		return full * extra
+	if absf(outer.determinant()) <= 0.0:
+		return extra
+	return full * extra * outer.affine_inverse()
 
 
 # 位置・拡大率・回転を持つ物は値に直接重ね、どの描き方でも同じ結果にする。
@@ -2720,7 +2801,7 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 		frame.trails = previous
 
 
-# モーションブラー（AviUtl2）：少し前の時刻の物を重ねて、動いた跡をぼかす。間隔はコマ数（1秒 60 コマ）、分解能は重ねる数。
+# モーションブラー（AviUtl2）：少し前の時刻の物を重ねて、動いた跡をぼかす。間隔はコマ数（シーンのフレームレートで数える）、分解能は重ねる数。
 # 残像を切ると、重ねた絵が同じ重さで混ざるように、古い物ほど濃く、今の物を薄く重ねる（下から k 番目を 1/k の濃さ）。
 # 残像を入れると、今の物はそのままで、古い物ほど薄い跡を後ろに残す。重ねた絵は残像の仕組み（frame.trails）で描く。
 static func _attach_motion_blur(shot: Dictionary, track: Dictionary, at: float, frame: Dictionary, bands: Array) -> bool:
@@ -2734,7 +2815,7 @@ static func _attach_motion_blur(shot: Dictionary, track: Dictionary, at: float, 
 	if found.is_empty():
 		return false
 	var count := clampi(int(Moves.number(found, "filter_15_02")), 1, MOTION_BLUR_MAX)
-	var span := Moves.number(found, "filter_15_01") / Moves.FPS
+	var span := Moves.number(found, "filter_15_01") / Moves.scene_fps(shot)
 	if span <= 0.0:
 		return false
 	var afterimage := bool(Moves.option(found, "残像"))
