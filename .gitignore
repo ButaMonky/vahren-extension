@@ -26,6 +26,8 @@ mono_crash.*.json
 
 # 手元専用の音の設定（借りた曲を指す。リポジトリに入れない）
 prototypes/*/data/audio/local/
+# 台本の効果音の置き場（手元の借りた音を置いても入れない。#2673 段階7e）
+prototypes/*/data/strategy/sounds/
 
 # 作業用のフォルダ（受け渡し・削除待ち）
 _incoming/

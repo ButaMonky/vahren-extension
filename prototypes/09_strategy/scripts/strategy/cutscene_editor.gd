@@ -3130,6 +3130,7 @@ func _ready() -> void:
 	stage.resized.connect(_sync_preview_bounds)
 	_preview_row.lens.attach(stage, _object_guide)
 	_preview_row.mouse.attach(stage)
+	_preview_row.mouse.toggle.toggled.connect(_sync_script_sound.unbind(1))
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
 	inspector.custom_minimum_size = Vector2(120, 90)
@@ -3275,6 +3276,7 @@ func _ready() -> void:
 			_cancel_media_import()
 			_finish_current_gesture()
 			pause()
+			_canvas.stop_script_sounds()
 			_reset_track_preview())
 
 
@@ -3327,6 +3329,9 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	_play_start = -1.0
 	set_process(false)
 	_play.text = "▶"
+	if not same_shot:
+		_canvas.set_script_sound(false)
+		_canvas.reset_script_sounds()
 	_canvas.present(_resolved_preview())
 	_update_kind_choice()
 	if same_shot:
@@ -3747,6 +3752,7 @@ func _render_time() -> void:
 		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits,
 		"play_loops": _playing and _preview_clock.waiting}
 	_histogram.timing = clock
+	_sync_script_sound()
 	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
 	if _scene_player.is_visible_in_tree():
 		_scene_player.sync_frame(clock)
@@ -4386,6 +4392,14 @@ func _set_playing(enabled: bool) -> void:
 	_play.text = "Ⅱ" if _playing else "▶"
 	_play.tooltip_text = ("再生を一時停止します。" if _playing else "演出を再生します。") + TEXT_SPACE_HINT
 	set_process(_playing)
+	_sync_script_sound()
+
+
+# 台本の効果音は、下見の再生中と「マウスとキーを試す」が入の時だけ鳴らす。
+func _sync_script_sound() -> void:
+	# 別の場面を開いた直後（切に戻る前のコマ）は「試す」に数えない。
+	var mouse: Control = _preview_row.mouse
+	_canvas.set_script_sound(_playing or (mouse.toggle.button_pressed and is_same(mouse._shot, shot)))
 
 
 func _process(delta: float) -> void:

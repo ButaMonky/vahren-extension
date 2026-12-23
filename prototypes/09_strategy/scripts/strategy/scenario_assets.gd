@@ -15,6 +15,7 @@ const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 const MapBackdrop := preload("res://scripts/map_backdrop.gd")
 const Library := preload("res://scripts/library.gd")
+const ScriptSound := preload("cutscene_script_sound.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
 const WORK_ID := "portable_work_id"
@@ -98,6 +99,12 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 	if result == OK:
 		var scripts := (source_root if not source_root.is_empty() else SCRIPT_BUNDLED_ROOT).path_join("scripts")
 		result = _copy_scripts(scripts, folder.path_join("scripts"), 0, created, created_folders)
+	# 台本の効果音（sounds/）。同梱の作品は写さない（組み立てた版では res:// を一覧できないため）。
+	var top := DirAccess.open(source_root) if not source_root.is_empty() else null
+	# sounds フォルダ自体がリンクなら写さない（作品の外の音を持ち出さないため）。
+	if result == OK and top != null and not top.is_link("sounds"):
+		result = _copy_scripts(source_root.path_join("sounds"), folder.path_join("sounds"), 0, created, created_folders,
+			ScriptSound.EXTENSIONS, "効果音")
 	if result == OK:
 		result = write_scenario.call(folder.path_join(FILE_NAME), payload)
 	if result != OK:
@@ -113,8 +120,9 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 	return result
 
 
-# require の部品（scripts/ の .lua。下のフォルダは8段まで）を写す。写し元が無ければ何もしない。
-func _copy_scripts(from: String, to: String, depth: int, created: PackedStringArray, folders: PackedStringArray) -> Error:
+# require の部品（scripts/ の .lua）と効果音（sounds/）を、下のフォルダ8段まで写す。写し元が無ければ何もしない。
+func _copy_scripts(from: String, to: String, depth: int, created: PackedStringArray, folders: PackedStringArray,
+		extensions: Array = ["lua"], label := "スクリプトの部品") -> Error:
 	if not DirAccess.dir_exists_absolute(from):
 		return OK
 	# リンク（ショートカットの一種）はたどらない。作品の外の物を写さないため。
@@ -122,21 +130,21 @@ func _copy_scripts(from: String, to: String, depth: int, created: PackedStringAr
 	if here == null:
 		return OK
 	for leaf: String in DirAccess.get_files_at(from):
-		if leaf.get_extension().to_lower() != "lua" or here.is_link(leaf):
+		if leaf.get_extension().to_lower() not in extensions or here.is_link(leaf):
 			continue
 		var result := _make_script_folder(to, folders)
 		if result == OK:
 			created.append(to.path_join(leaf))
 			result = DirAccess.copy_absolute(from.path_join(leaf), to.path_join(leaf))
 		if result != OK:
-			problem = "スクリプトの部品をコピーできませんでした：" + from.path_join(leaf)
+			problem = label + "をコピーできませんでした：" + from.path_join(leaf)
 			return result
 	if depth >= SCRIPT_FOLDER_DEPTH:
 		return OK
 	for leaf: String in DirAccess.get_directories_at(from):
 		if here.is_link(leaf):
 			continue
-		var result := _copy_scripts(from.path_join(leaf), to.path_join(leaf), depth + 1, created, folders)
+		var result := _copy_scripts(from.path_join(leaf), to.path_join(leaf), depth + 1, created, folders, extensions, label)
 		if result != OK:
 			return result
 	return OK
@@ -152,7 +160,7 @@ func _make_script_folder(path: String, folders: PackedStringArray) -> Error:
 		if result == OK:
 			folders.append(path)
 	if result != OK:
-		problem = "スクリプトの部品のフォルダーを作れません：" + path
+		problem = "作品のフォルダーの中に下のフォルダーを作れません：" + path
 	return result
 
 
