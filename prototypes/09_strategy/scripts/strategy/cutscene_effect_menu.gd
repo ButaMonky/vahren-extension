@@ -93,6 +93,11 @@ static func can_open(board: Control) -> bool:
 static func shortcut(board: Control, event: InputEventKey, window: Window) -> bool:
 	if event.get_keycode_with_modifiers() != KEY_E or event.echo or not event.pressed:
 		return false
+	# マウス操作中にポップアップを開くと、解放が元の編集部品に届かなくなる。
+	var guide_drag: Dictionary = board._object_guide._drag
+	if not board._timeline._band_id.is_empty() \
+			or (not guide_drag.is_empty() and guide_drag.get("mode") != "marquee"):
+		return true
 	return open(board, window)
 
 
