@@ -20,6 +20,7 @@ var range_end: Button
 var volume := preload("cutscene_preview_volume.gd").new()
 var lens := preload("cutscene_preview_lens.gd").new()
 var mouse: Control
+var parent_overlay := preload("cutscene_parent_overlay.gd").new()
 var speed_key := Button.new()
 var _transparency := CheckButton.new()
 var _transparency_scene: Dictionary = {}
@@ -78,6 +79,7 @@ func setup(editor: Control) -> void:
 	placement.toggled.connect(func(active: bool) -> void:
 		board._preview_stage.set_placement_guide_visible(active))
 	add_child(placement)
+	parent_overlay.setup(editor, self)
 	mouse = preload("cutscene_preview_mouse.gd").new()
 	mouse.setup(editor, self)
 	_transparency.name = &"StoryPreviewTransparencyToggle"
