@@ -8407,12 +8407,18 @@ func _text_settings(track: Dictionary) -> void:
 	_button(_fields, "台詞をまとめて入力…", _text_paste_dialog.bind(track)).name = &"TextLinesPaste"
 	_color_input("名前の板の色（左揃えのとき）", String(properties.get("name_plate_color", "#00000000")), _edit_text_plate.bind(track)).name = &"TextNamePlate"
 	var faces: Dictionary = track.get("expressions", {})
+	var has_still_png := false
 	for other: Dictionary in shot.get("tracks", []):
 		if other.kind != "portrait":
 			continue
 		var row := _text("表情：" + track_title(other), String(faces.get(other.id, "")), _edit_text_expression.bind(track, String(other.id)))
 		row.name = "TextExpression_" + String(other.id)
 		row.placeholder_text = "空なら変えない"
+		has_still_png = has_still_png or String(other.get("source", "")).get_extension().to_lower() == "png"
+	if has_still_png:
+		var hint := _label("静止PNGの絵は「表情」欄では変わりません。立ち絵の帯を「分割」し、変える区間を選びます。「素材と時間」を開いて「素材を選ぶ…」で差分PNGを選びます。")
+		hint.name = &"TextStillPngExpressionHint"
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var align := _pick("台詞の揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
 	align.name = &"TextAlign"
 	for child: Control in _fields.get_children().slice(extra):
@@ -8773,7 +8779,7 @@ func _text_paste_dialog(track: Dictionary) -> void:
 	var form := VBoxContainer.new()
 	dialog.add_child(form)
 	var help := Label.new()
-	help.text = "@話し手:表情 を行頭に書き、その後は1行に1台詞です。末尾に #voice=ファイル、#nowait（クリックを待たない）を指定できます。選んだテキストの後ろに時間順で並べます。収まらない場合は演出を伸ばします。"
+	help.text = "行頭の @話し手 で話し手を切り替えます。動き素材にある表情は @話し手:表情 で指定します。同じ名前の立ち絵が複数あると、表情は指定できません。静止PNGは立ち絵の帯を分割し、変える区間を選んで「素材と時間」を開き、「素材を選ぶ…」で差分PNGを選びます。\nその後は1行に1台詞です。末尾に #voice=ファイル、#nowait（クリックを待たない）を指定できます。選んだテキストの後ろに時間順で並べます。収まらない場合は演出を伸ばします。"
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	form.add_child(help)
 	var text := TextEdit.new()
