@@ -161,6 +161,11 @@ static func apply(board: Control, command: String) -> void:
 		length_changed = draft.duration - length > EPS
 		if length_changed:
 			draft.duration = length
+		# 終端の目印が小数の誤差で長さをはみ出すと、全体が拒否されるので長さにそろえる。
+		if markers_changed:
+			for marker: Dictionary in draft.markers:
+				if marker.get("kind") != "memo" and absf(marker.time - draft.duration) < EPS:
+					marker.time = draft.duration
 		if skipped_locked:
 			notice = LOCKED_LAYER
 			if length - shortened > EPS:

@@ -68,6 +68,14 @@ func _run() -> void:
 	bare.erase("markers")
 	_cut(board, bare)
 	_check(not board.shot.has("markers") and board.shot.duration == 9.0, "目印の項目を増やさない")
+	# 場面の終端の目印は、小数の誤差があっても拒否しない。
+	for length: float in [10.0, 12.0]:
+		var edge := _scene([{"name":"終端","time":length,"kind":"stop"}])
+		edge.duration = length
+		_cut(board, edge, 0, 105)
+		_check(board.shot.duration < length and board.shot.markers[0].time <= board.shot.duration, "終端の待ち %s" % length)
+		var reopened: Dictionary = JSON.parse_string(JSON.stringify(board.shot))
+		_check(board.Cuts.validate(reopened).is_empty(), "保存して読み直せる %s" % length)
 	board.free()
 	print("切り取りして詰める(#1219) 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
