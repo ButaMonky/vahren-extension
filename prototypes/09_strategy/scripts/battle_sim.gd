@@ -51,6 +51,7 @@ const BattleTimers := preload("res://scripts/battle_timers.gd")
 const BattleSummons := preload("res://scripts/battle_summons.gd")
 const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
 const TestDeathGrants := preload("res://scripts/test_death_grants.gd")
+const ClassicLearn := preload("res://scripts/classic_learn.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const BattleAiScript := preload("res://scripts/battle_ai_script.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
@@ -104,6 +105,9 @@ var _vt_attr_index := {}
 # 原作式の技の Lua の fire（#1496）：「技ID#部品名」→ 登録した部品の番号、作品の技の一覧（skill_part で使う）。
 var _classic_ref_index := {}
 var _classic_skills := {}
+# レベルで覚える技（#2672）。型の番号 → [[レベル, 型の番号], ...]（レベルの小さい順）。戦闘の開始時と型を足した時に作る。
+var _learn_chains := {}
+var _learn_floor := {}   # leader_level の無い隊長のユニット → 兵種の classic_level
 # 原作式の技の部品の番号（C++ の番号）→ 部品の元の欄（絵・色など）。画面（battle_view.gd）が弾の見た目を引く（#1689 の残り）。
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
 #   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
@@ -975,6 +979,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 兵種
 	types.clear()
 	type_ids.clear()
+	_learn_chains.clear()
+	_learn_floor.clear()
 	motion_rigs.clear()
 	area_pulses_enabled = false
 	var type_index := {}
@@ -1018,6 +1024,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	for id in pending_profiles:
 		if not native.set_unit_type_classic_alternates(type_index[id], pending_profiles[id]):
 			_target_warn("兵種 %s のほかの技（classic_skills）を登録できませんでした。1つ目の技だけで戦います。" % id)
+	# 覚える技（#2672）のある兵種は、覚えた後の型もここで作る（型の番号が開始時に決まり、途中保存がそのまま読める）。
+	for id in unit_defs:
+		if unit_defs[id] is Dictionary and unit_defs[id].has("learn") and type_index.has(id):
+			_add_learn_chain(type_index[id], String(id), unit_defs[id], type_index)
 	var catalog := EffectData.effects_v2(p_effects)
 	_late_types.clear()
 	_late_keys.clear()
@@ -1029,6 +1039,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		"skills": stage.get("_battle_transform_skills", {})}
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
 	_death_grants = TestDeathGrants.prepare(self, stage, leader_types)
+	# 編成テストの戦死時付与は、覚えた後の型になった隊長にも効く。
+	for kind: int in _death_grants.keys():
+		for row: Array in _learn_chains.get(kind, []):
+			_death_grants[row[1]] = _death_grants[kind]
 	var status_troops := _status_troop_types(stage["squads"], unit_defs, type_index)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
@@ -1129,11 +1143,12 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			tr_type = int(status_troops[squad_i].get(String(tr["type"]), tr_type))   # 能力を上げる技を当てた写し（#1584）
 			var ranks := Growth.normalize_ranks(tr.get("ranks"), int(tr["count"]), Growth.level_cap(tr_def, growth_rules))
 			for i in int(tr["count"]):
-				troops.append(tr_type)
+				troops.append(_learned_kind(tr_type, int(ranks[i][0])))
 				troop_growth.append([tr_def, int(ranks[i][0]), Growth.rank_bonus(ranks[i]), ranks[i][1], String(tr["type"])])
 		var facing_vector := Vector2(float(s.facing[0]), float(s.facing[1]))
 		# 隊長のレベル分は装備・本人の補正を入れる前の兵種で求める（補正は Equipment.apply で兵種へ入るので二重に足さない）。
 		var leader_def: Dictionary = unit_defs.get(String(s.get("leader", "")), types[leader_types[squad_i]])
+		var leader_kind := _learned_kind(leader_types[squad_i], ClassicShare._level(s.get("leader_level"), leader_def))
 		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules, "person": person,
 			"base_troop": String(s.get("_base_troop", ""))}
 		# 動き方の型（#1813）：部隊の欄 > 隊長の兵種の欄 > 戦闘の欄 > "ex"。
@@ -1141,13 +1156,14 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		var keep_form := MoveStyles.keep_form(s, leader_def, stage)
 		if requested.has(person) and counts[person] == 1:
 			unit_skills.deploy_person(self, person, -1, _person_start_skill(person, s), _leader_passives(s))
-			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
+			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_kind,
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
 				"hold": bool(s.get("hold", false)), "move_style": move_style, "keep_form": keep_form}
 			_reserve_growth[person] = growth_row
 			continue
-		var sid: int = native.add_squad(int(s.team), leader_types[squad_i], Vector2(float(s.x), float(s.y)), facing_vector)
+		var sid: int = native.add_squad(int(s.team), leader_kind, Vector2(float(s.x), float(s.y)), facing_vector)
 		stage_squad_ids[squad_i] = sid
+		_keep_learn_floor(sid, s, leader_def)
 		_record_person(person, sid)
 		if String(s.get("formation", "")) == "line":
 			native.set_squad_formation(sid, 1)
@@ -1239,6 +1255,9 @@ func _grow_classic_summons(first: int) -> void:
 			continue
 		var level := maxi(1, floori(float(_unit_level(caller)) * levels[unit] / 100.0 + 0.5))
 		_set_unit_growth(unit, types[utype[unit]], level, {}, _classic_growth_rules, {})
+	if not _learn_chains.is_empty():
+		for unit in range(first, n):
+			_refresh_learned(unit)
 	# _pull は召喚直後、成長前の最大体力を記録する。続く召喚がない場合も
 	# その刻みから現在値と上限が一致するよう、全員への加算後に一度だけ同期する。
 	hp = native.get_hp()
@@ -1286,6 +1305,7 @@ func _apply_level_ups(raised: Array) -> void:
 		var info: Dictionary = growth.units[unit]
 		if unit < alive.size() and alive[unit] == 1 and native.has_method("set_unit_growth"):
 			_set_unit_growth(unit, info.def, int(info.level), info.personal, growth.rules, info.extra)
+		_refresh_learned(unit)
 	for row: Array in growth.level_ups:
 		if _hooks_collecting() and _hook_levelups.size() < BattleHooks.CARRY_LIMIT:
 			_hook_levelups.append([int(row[0]), int(row[1])])
@@ -1367,7 +1387,10 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 	var squad: int = native.deploy_reserve(row.team, row.leader, destination, row.facing, row.troops, row.form, row.hold)
 	if squad >= 0:
 		_set_move_style(squad, int(row.get("move_style", 0)), bool(row.get("keep_form", false)))
-		_apply_squad_growth(squad, _reserve_growth.get(person, {}))
+		var growth_row: Dictionary = _reserve_growth.get(person, {})
+		if not growth_row.is_empty():
+			_keep_learn_floor(squad, growth_row.squad, growth_row.leader_def)
+		_apply_squad_growth(squad, growth_row)
 		_register_growth(squad, _reserve_growth.get(person, {}))
 		_arrived_reserves[person] = squad
 		stage_squad_ids[row.slot] = squad
@@ -2539,6 +2562,9 @@ func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: Pack
 	var indices := _leader_motion_types(profiles.values(), unit_defs, ids, catalog)
 	for i in keys.size():
 		_scripted_skill_types[keys[i]] = indices[i]
+		# 覚えた後の型になったユニットにも、同じ技の型を引けるようにする（#2672）。
+		for row: Array in _learn_chains.get(keys[i][0], []):
+			_scripted_skill_types[[row[1], keys[i][1]]] = indices[i]
 
 
 # おまかせ戦闘は会話の表示時間を待たず、通常戦闘と同じ刻みに結果を適用する。
@@ -2575,7 +2601,10 @@ func awaken_person(form: Dictionary) -> int:
 	if squads.size() != 1 or kind < 0 or not native.has_method("transform_unit"):
 		return -1
 	var members: PackedInt32Array = squad_members[squads[0]]
-	if members.is_empty() or not native.transform_unit(members[0], kind):
+	if members.is_empty():
+		return -1
+	kind = _learned_kind(kind, _learn_level(members[0]))
+	if not native.transform_unit(members[0], kind):
 		return -1
 	rewind_cut("覚醒")
 	if form.get("persistent") == true and _persistent_awakening_forms.has([form.person, form.unit, form.skill]):
@@ -4557,8 +4586,117 @@ func _type_classic_list(def: Dictionary) -> Array:
 			# 書き換えず、個人補正を反映した型も含めて登録するときに発話を分ける。
 			if id in def.get("_leader_grants", []):
 				classic["leader_grant"] = true
-			out.append({"skill": skill, "classic": classic})
+			out.append({"skill": skill, "classic": classic, "id": id})
 	return out
+
+
+# ---------- レベルで覚える技（#2672） ----------
+func _learn_rows(unit_id: String, def: Dictionary) -> Array:
+	return ClassicLearn.rows(unit_id, def,
+		func(id: String) -> bool: return not _type_classic_list({"classic_skills": [id]}).is_empty(), _target_warn)
+
+
+# 型 base（今の技が entries。[{"id","skill","classic"}]）から、覚えるレベルごとの型を作って鎖にする。
+#   build：覚えた後の技の並び → 型の番号。技の並びが前のレベルと同じなら型は増やさない。
+func _add_chain(base: int, entries: Array, learn_rows: Array, build: Callable) -> void:
+	if learn_rows.is_empty() or _learn_chains.has(base) or not native.has_method(&"switch_skill_profile"):
+		return
+	var by_id := {}
+	for entry: Dictionary in entries:
+		by_id[entry.id] = entry
+	var base_ids := entries.map(func(entry: Dictionary) -> String: return entry.id)
+	var previous := base_ids
+	var chain := [[0, base]]
+	for row: Dictionary in learn_rows:
+		var ids := ClassicLearn.apply(base_ids, learn_rows, row.level)
+		if ids == previous:
+			continue
+		previous = ids
+		var learned: Array = []
+		for id: String in ids:
+			if by_id.has(id):
+				learned.append(by_id[id])
+			else:
+				learned.append_array(_type_classic_list({"classic_skills": [id]}))
+		chain.append([row.level, build.call(learned)])
+	if chain.size() > 1:
+		for link: Array in chain:
+			_learn_chains[link[1]] = chain
+
+
+# 兵種そのままの型（部下・召喚物・補正の無い隊長）の鎖。
+func _add_learn_chain(base: int, id: String, def: Dictionary, type_index: Dictionary) -> void:
+	var path := String(def.get("motion", ""))
+	var rig: Dictionary = def.get("_motion_preview", {})
+	if rig.is_empty() and not path.is_empty():
+		rig = MotionRig.load_file(path)
+	_add_chain(base, _type_classic_list(def), _learn_rows(id, def), _build_learned.bind(id, def, path, rig, type_index, {}))
+
+
+# 覚えた後の技の並び entries の型を1つ足す。1つ目が自分の技、残りはほかの技。
+func _build_learned(entries: Array, id: String, def: Dictionary, path: String, rig: Dictionary, type_index: Dictionary,
+		charge: Dictionary) -> int:
+	var made := def.duplicate()
+	made["classic_skills"] = entries.map(func(entry: Dictionary) -> String: return entry.id)
+	var index := _add_motion_type(id, made, path, rig, entries[0].skill, type_index, {"classic": entries[0].classic})
+	_add_learned_extras(index, entries.slice(1), id, made, path, rig, type_index, charge)
+	return index
+
+
+# 型 index へ、ほかの技と突撃の技を付ける。
+func _add_learned_extras(index: int, more: Array, id: String, def: Dictionary, path: String, rig: Dictionary,
+		type_index: Dictionary, charge: Dictionary) -> void:
+	# 1人に複数の技（#1797）：ほかの技ごとに技の型を作り、使う順に C++ へ渡す。
+	if not more.is_empty() and native.has_method(&"set_unit_type_classic_alternates"):
+		var profiles := PackedInt32Array()
+		for entry: Dictionary in more:
+			profiles.append(_add_motion_type(id, def, path, rig, entry.skill, type_index, {"classic": entry.classic}))
+		if not native.set_unit_type_classic_alternates(index, profiles):
+			_target_warn("ほかの技（leader_classic_more）を登録できませんでした。1つ目の技だけで戦います。")
+	# 突撃（#1929）：突撃の技の型を作り、地形の値と一緒に C++ へ渡す。
+	if not charge.is_empty() and native.has_method(&"set_unit_type_classic_charge"):
+		var profile := _add_motion_type(id, def, path, rig, charge.skill, type_index, {"classic": charge.classic})
+		if not native.set_unit_type_classic_charge(index, profile, _classic_consti(charge.consti)):
+			_target_warn("突撃の技（leader_classic_charge）を登録できませんでした。突撃しません。")
+
+
+# 型 kind のユニットがレベル level で持つべき型。技は増える方向にだけ替える。
+func _learned_kind(kind: int, level: int) -> int:
+	var chain: Array = _learn_chains.get(kind, [])
+	var out := kind
+	var passed := false
+	for link: Array in chain:
+		if passed and level >= int(link[0]):
+			out = int(link[1])
+		passed = passed or int(link[1]) == kind
+	return out
+
+
+func _learn_level(unit: int) -> int:
+	return maxi(_unit_level(unit), int(_learn_floor.get(unit, 1)))
+
+
+# leader_level の無い隊長は、兵種の classic_level で覚えた技を持つ。
+func _keep_learn_floor(sid: int, squad: Dictionary, def: Dictionary) -> void:
+	if _learn_chains.is_empty() or squad.has("leader_level"):
+		return
+	var members: PackedInt32Array = native.get_squad_members(sid)
+	if not members.is_empty():
+		_learn_floor[members[0]] = ClassicShare._level(null, def)
+
+
+# 今のレベルで覚えている技の型へ替える。詠唱・魔力などは保つ（switch_skill_profile）。
+func _refresh_learned(unit: int) -> void:
+	if _learn_chains.is_empty() or winner != -1 or unit >= utype.size() or unit >= alive.size() or alive[unit] == 0:
+		return
+	var kind := _learned_kind(utype[unit], _learn_level(unit))
+	if kind == utype[unit]:
+		return
+	if native.switch_skill_profile(unit, kind):
+		utype[unit] = kind
+		unit_form_changed.emit(unit)
+	else:
+		_target_warn("兵種 %s の覚えた技へ替えられませんでした。" % type_ids[utype[unit]])
 
 
 # 部隊の欄 leader_classic_charge（突撃、#1929）：{"skill": 原作式の技（func charge）, "classic": 解決した部品の組,
@@ -4717,23 +4855,44 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					# 型の姿（段階 S5）：技の付け替え・unit_skills が今の兵種と攻撃の技を型から読む。
 					unit_skills.forms[overrides[key]] = [id, String(squad.get("leader_skill_id", "")) if custom else ""]
 					_name_summon_skill(overrides[key], String(squad.get("leader_skill_id", "")))
-					# 1人に複数の技（#1797）：ほかの技ごとに技の型を作り、使う順に C++ へ渡す。
-					if not more.is_empty() and native.has_method(&"set_unit_type_classic_alternates"):
-						var profiles := PackedInt32Array()
-						for entry: Dictionary in more:
-							profiles.append(_add_motion_type(id, definition, source, rig, entry.skill, type_index, {"classic": entry.classic}))
-						if not native.set_unit_type_classic_alternates(overrides[key], profiles):
-							_target_warn("ほかの技（leader_classic_more）を登録できませんでした。1つ目の技だけで戦います。")
-					# 突撃（#1929）：突撃の技の型を作り、地形の値と一緒に C++ へ渡す。
-					if not charge.is_empty() and native.has_method(&"set_unit_type_classic_charge"):
-						var profile := _add_motion_type(id, definition, source, rig, charge.skill, type_index, {"classic": charge.classic})
-						if not native.set_unit_type_classic_charge(overrides[key], profile, _classic_consti(charge.consti)):
-							_target_warn("突撃の技（leader_classic_charge）を登録できませんでした。突撃しません。")
+					_add_learned_extras(overrides[key], more, id, definition, source, rig, type_index, charge)
+					_add_leader_learn_chain(overrides[key], squad, definition, source, rig, type_index, custom, own, more, charge)
 				else:
 					overrides[key] = index
 			index = overrides[key]
 		result.append(index)
 	return result
+
+
+# 補正や人材の技で作り直した隊長の型の鎖（#2672）。覚えた技はほかの技へ足し、replace は1つ目の技にも当てる。
+func _add_leader_learn_chain(base: int, squad: Dictionary, def: Dictionary, path: String, rig: Dictionary,
+		type_index: Dictionary, custom: bool, own: Array, more: Array, charge: Dictionary) -> void:
+	var id := String(squad.leader)
+	# 台本が指定して撃つ技の型は、覚える技で変えない。
+	if not def.has("learn") or squad.has("script_skill_id"):
+		return
+	var learn_rows := _learn_rows(id, def)
+	if learn_rows.is_empty():
+		return
+	var entries := own
+	if custom:
+		var skill: Dictionary = squad.leader_skill
+		if skill.kind != CombatSkill.Classic.KIND:
+			_target_warn("兵種 %s の隊長の技が原作式でないため、覚える技（learn）は足せません。" % id)
+			return
+		entries = [{"id": String(squad.get("leader_skill_id", "")), "skill": skill, "classic": squad.get("leader_classic", {})}]
+		for entry: Dictionary in more:
+			entries.append(entry.merged({"id": ClassicShare._id_of(entry, _classic_skills)}, true))
+	_add_chain(base, entries, learn_rows, _build_leader_learned.bind(squad, custom, id, def, path, rig, type_index, charge))
+
+
+func _build_leader_learned(entries: Array, squad: Dictionary, custom: bool, id: String, def: Dictionary, path: String,
+		rig: Dictionary, type_index: Dictionary, charge: Dictionary) -> int:
+	var index := _build_learned(entries, id, def, path, rig, type_index, charge)
+	var skill_id := String(entries[0].id) if custom else ""
+	unit_skills.forms[index] = [id, skill_id]
+	_name_summon_skill(index, skill_id)
+	return index
 
 
 static func homing_chain_slot(flags: int) -> int:
@@ -4915,6 +5074,9 @@ func _status_troop_types(squads: Array, unit_defs: Dictionary, type_index: Dicti
 					made[key] = profiles[0]
 					if profiles.size() > 1 and not native.set_unit_type_classic_alternates(profiles[0], profiles.slice(1)):
 						_target_warn("部下の補正後の技を登録できませんでした。")
+				if adjusted.has("learn"):
+					_add_chain(made[key], _type_classic_list(adjusted), _learn_rows(id, adjusted),
+						_build_learned.bind(id, adjusted, path, rig, type_index, {}))
 			row[id] = made[key]
 		out.append(row)
 	return out
@@ -7016,6 +7178,13 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	candidate.dt = dt
 	candidate.types = _checkpoint_start.types.duplicate()
 	candidate.type_ids.assign(_checkpoint_start.type_ids)
+	# 覚える技（#2672）の鎖は開始時の型の分を渡す（後から足す型の分は、足し直すときに入る）。
+	if not _learn_chains.is_empty():
+		candidate._classic_skills = _classic_skills
+		candidate._learn_floor = _learn_floor.duplicate()
+		for kind: int in _learn_chains:
+			if kind < _checkpoint_start.types.size():
+				candidate._learn_chains[kind] = _learn_chains[kind]
 	candidate.effect_ids.assign(effect_ids)
 	candidate.tag_ids.assign(tag_ids)
 	candidate.move_ids.assign(move_ids)
@@ -7091,6 +7260,8 @@ func _install_checkpoint_candidate(candidate) -> void:
 	map = candidate.map
 	map.cover_changed.connect(_on_cover_changed)
 	native = candidate.native
+	if not _learn_chains.is_empty():
+		_learn_chains = candidate._learn_chains
 	_rewound_ticks = candidate._rewound_ticks
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers

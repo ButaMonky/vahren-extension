@@ -114,4 +114,5 @@ static func apply(sim, rules: Dictionary, events: PackedFloat32Array) -> void:
 			continue
 		if sim.native.switch_skill_profile(unit, rule.kind):
 			sim.utype[unit] = rule.kind
+			sim._refresh_learned(unit)
 			sim.unit_form_changed.emit(unit)

@@ -134,6 +134,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | 戦略マップの CPU を変える | `strategy/core.gd` の `cpu_next` | 行動の候補を順に調べて1つ返す形 |
 | **原作式の技の欄を足す** | `classic_skill.gd` の `FIELDS` → `battle_sim.gd` で C++ へ渡す所 → `classic_core.cpp`／`battle_classic.cpp` | 欄の表に1行足すと、エディター・検査・Lua 書き出しに出る。動きは C++ 側に足す |
 | 隊長の型を作り直すときも兵種の技（classic_skills）を持たせる | `scripts/battle_sim.gd` の `_leader_motion_types` | 兵種の欄 classic_skills（#2089） |
+| レベルで覚える技（兵種の欄 learn） | `scripts/classic_learn.gd`（技の並びを決める）、`scripts/battle_sim.gd` の `_add_chain`・`_refresh_learned`（覚えた後の型を作る・替える） | 兵種の learn（#2672） |
 | 技の mp が負なら MP が増え、最大を超えて貯まる | `native/core/battle_core.h` の `vt_mp_enough`・`vt_spend_mp`・`vt_mp_add_capped` | 技の mp・兵種の skill_mp（#2092） |
 | 負の hprec・mprec（行動の回ごとに減り、体力 0 で倒れる） | `native/core/battle_damage.cpp` の `vt_regen` | 兵種の hprec・mprec（#2108） |
 | 原作式の技の pair_next・just_next（発射と同時に出す部品）と next_order の rush 順 | `native/core/classic_core.cpp` の `ClassicRunner::cast`・`spawn_part` | 部品の pair_next・just_next・next_order・rush（#2101） |
