@@ -73,7 +73,11 @@ func run() -> void:
 	var multiply := art.duplicate(true)
 	multiply.blend = "multiply"
 	var other := {"id": "mix", "shot": {"scene_name": "合成", "duration": 4.0, "layer_order": "free", "tracks": [multiply]}}
-	var parent := {"duration": 4.0, "layer_order": "free", "tracks": [], "editor_scenes": [entry, other]}
+	var blue := entry.duplicate(true)
+	blue.id = "blue"
+	blue.shot.scene_name = "背景色"
+	blue.shot.scene_settings = {"background": "#0000ff"}
+	var parent := {"duration": 4.0, "layer_order": "free", "tracks": [], "editor_scenes": [entry, other, blue]}
 	_board = Board.new()
 	root.add_child(_board)
 	_board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -113,6 +117,10 @@ func run() -> void:
 	_board._navigation.enter(_board, other)
 	await _settle()
 	check(toggle.visible and toggle.disabled, "非通常合成では押せない")
+	_board._navigation.back_to(_board, 0)
+	_board._navigation.enter(_board, blue)
+	await _settle()
+	check(toggle.disabled, "背景色を決めたシーンでは押せない")
 	_board.free()
 	DirAccess.remove_absolute(file)
 	print("transparency: ", passed, " passed, ", failed, " failed")

@@ -155,7 +155,9 @@ func _refresh_transparency_scope(force := false) -> void:
 
 func _is_simple_png_scene(shot: Dictionary) -> bool:
 	var tracks: Array = shot.get("tracks", [])
-	if tracks.is_empty():
+	# 背景色や解像度を決めたシーンは、黒い下地を省くと背景色や枠の覆いまで消えるので対象外。
+	var settings: Dictionary = shot.get("scene_settings", {})
+	if tracks.is_empty() or settings.has("background") or settings.has("width") or settings.has("height"):
 		return false
 	for band: Dictionary in tracks:
 		var heading: Dictionary = band.get("heading", {})
