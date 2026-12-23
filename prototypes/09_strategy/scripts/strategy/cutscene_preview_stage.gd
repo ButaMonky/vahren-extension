@@ -2,6 +2,8 @@
 extends ColorRect
 
 var grid := preload("cutscene_xy_grid.gd").new()
+# カメラ制御の格子・編集視点の図・クリッピングの視覚化（#1563）。
+var camera_guides := preload("cutscene_camera_view_guides.gd").new()
 var _clip := Control.new()
 var _canvas: Control
 var _placement_guide := PlacementGuide.new()
@@ -17,6 +19,9 @@ func mount(canvas: Control) -> void:
 	_clip.add_child(canvas)
 	_clip.add_child(grid)
 	grid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_clip.add_child(camera_guides)
+	camera_guides.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	camera_guides.hide()
 	_clip.add_child(_placement_guide)
 	_placement_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	resized.connect(sync_clip)

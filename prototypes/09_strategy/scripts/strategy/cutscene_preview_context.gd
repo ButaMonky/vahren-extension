@@ -63,6 +63,11 @@ static func open(hovered: Control, board: Variant) -> bool:
 				_switch(menu, label, guide.show_rotation, guide.toggle_rotation)
 			"音量レベルメーターの表示(プレビュー)":
 				_switch(menu, label, board._status.meter.visible, layout._toggle_view.bind(layout.LEVEL_METER))
+			"グリッド(カメラ制御)の表示", "編集視点(カメラ制御)表示", "クリッピングオブジェクトの視覚化":
+				var guides: Control = stage.camera_guides
+				guides.setup(board)
+				var which: String = preload("cutscene_main_menu.gd").CAMERA_GUIDES[label]
+				_switch(menu, label, preload("cutscene_main_menu.gd").camera_guide_shown(board, label), guides.toggle.bind(which))
 			"クリップボードにイメージをコピー", "クリップボードにイメージをコピー(背景透過)":
 				var export := preload("cutscene_export_menu.gd")
 				_action(menu, label, export.available(board, label), export.apply.bind(board, label))

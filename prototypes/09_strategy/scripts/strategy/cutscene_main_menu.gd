@@ -47,6 +47,11 @@ var actions := {}
 const PREVIEW_SIZES := {"WindowSize": 0, "25%": 25, "50%": 50, "100%": 100, "200%": 200, "300%": 300, "400%": 400, "800%": 800}
 
 
+# 表示＞カメラ制御の格子・編集視点・クリッピングの視覚化（プレビューの右クリックと同じ切り替え）。
+const CAMERA_GUIDES := {"グリッド(カメラ制御)の表示": "grid", "編集視点(カメラ制御)表示": "view",
+	"クリッピングオブジェクトの視覚化": "clipping"}
+
+
 # 実機の項目番号は起動状態で異なるため表示名で操作を対応付ける。
 func setup(editor: Control) -> void:
 	board = editor
@@ -58,6 +63,9 @@ func setup(editor: Control) -> void:
 		AUX_BARS: _toggle_aux_bars,
 		"グリッド(XY軸)の表示": func(): board._preview_stage.grid.toggle(board),
 		"回転アンカーの表示": func(): board._object_guide.toggle_rotation(),
+		"グリッド(カメラ制御)の表示": _toggle_camera_guide.bind("grid"),
+		"編集視点(カメラ制御)表示": _toggle_camera_guide.bind("view"),
+		"クリッピングオブジェクトの視覚化": _toggle_camera_guide.bind("clipping"),
 		"グリッド(BPM)の表示": _toggle_tempo,
 		"現在のシーンのグリッド(BPM)を設定": _tempo_settings,
 		"現在のフレームに" + BlankMenu.MEDIA: _add_current.bind(BlankMenu.MEDIA),
@@ -191,7 +199,8 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 			menu.add_submenu_node_item(label, child)
 		elif PREVIEW_SIZES.has(label):
 			menu.add_radio_check_item(label, command)
-		elif label in ["グリッド(XY軸)の表示", "回転アンカーの表示", "音声波形の表示", "グリッド(BPM)の表示", ANCHOR_LOCK] or SWITCHES.has(label):
+		elif label in ["グリッド(XY軸)の表示", "回転アンカーの表示", "音声波形の表示", "グリッド(BPM)の表示", ANCHOR_LOCK] \
+				or CAMERA_GUIDES.has(label) or SWITCHES.has(label):
 			menu.add_check_item(label, command)
 		else:
 			menu.add_item(label, command)
@@ -330,6 +339,8 @@ func _refresh(menu: PopupMenu) -> void:
 			menu.set_item_checked(i, board._preview_stage.grid.visible)
 		if command == "回転アンカーの表示":
 			menu.set_item_checked(i, board._object_guide.show_rotation)
+		if CAMERA_GUIDES.has(command):
+			menu.set_item_checked(i, camera_guide_shown(board, command))
 		if command == "音声波形の表示":
 			menu.set_item_checked(i, board._timeline.show_waveform)
 
@@ -530,3 +541,22 @@ func _waveform() -> void:
 
 func _curve_settings() -> void:
 	board._curve_panel.curve_presets.open_settings()
+
+
+# カメラ制御の格子などの表示を切り替える。
+func _toggle_camera_guide(which: String) -> void:
+	board._preview_stage.camera_guides.setup(board)
+	board._preview_stage.camera_guides.toggle(which)
+
+
+# 表示＞の項目のチェック（出しているか）。
+static func camera_guide_shown(editor: Control, label: String) -> bool:
+	var guides: Control = editor._preview_stage.camera_guides
+	match String(CAMERA_GUIDES.get(label, "")):
+		"grid":
+			return guides.show_grid
+		"view":
+			return guides.show_view
+		"clipping":
+			return guides.show_clipping
+	return false

@@ -1510,6 +1510,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	if not camera_depths.is_empty():
 		_sort_camera_targets(result, camera_depths, shot)
 	_find_clip_masks(shot, result, groups, cameras, camera_depths)
+	# 編集画面の「グリッド(カメラ制御)」「編集視点」が、下見と同じカメラを描くために読む（カメラ制御がある時だけ）。
+	if not cameras.is_empty():
+		result["camera_states"] = cameras.map(func(camera: Dictionary) -> Dictionary: return camera.state)
 	_apply_audio_controls(shot, at, duration, clock, timing, result)
 	return result
 
