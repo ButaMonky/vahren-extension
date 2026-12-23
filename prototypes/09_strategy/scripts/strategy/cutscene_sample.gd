@@ -2206,8 +2206,9 @@ static func _active_cameras(shot: Dictionary, at: float, duration: float, clock:
 		var aim: Variant = _layer_anchor(shot, int(pose.target_layer), at, duration, clock, timing)
 		if aim is Vector3:
 			target += aim
-		# カメラ制御に付けたカメラの効果（手ぶれ・目標中心回転・目標サイズ固定視野角）も掛ける。
-		camera.state = CameraControl.state(pose, target, camera.track, float(camera.age))
+		# カメラ制御に付けたカメラの効果（手ぶれ・目標中心回転・目標サイズ固定視野角）とスクリプト制御も掛ける。
+		camera.state = CameraControl.state(pose, target, camera.track, float(camera.age),
+			{"shot": shot, "layer": camera.layer, "length": _key_horizon(camera.track)})
 	return cameras
 
 

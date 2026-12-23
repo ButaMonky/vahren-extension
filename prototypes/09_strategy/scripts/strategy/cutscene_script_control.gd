@@ -418,6 +418,8 @@ function run_script_control(id, values)
     local vars, track_vars, filters = o.vars or {}, o.track_vars or {}, o.filters or {}
     local clock_now, frame_max, layer_max = number_of(o.clock), o.frame_max, o.layer_max
     local option_values = o.option_values or {}
+    -- カメラ制御の帯の文（#2673 段階6g）：今のカメラの値。書き戻し（setoption）はここへ混ぜ、cam_written を立てる。
+    local cam_now, cam_written = option_values.camera_param, false
     local anchor_info = o.anchor_info or {}
     o.anchor_info = nil
     o.vars, o.track_vars, o.filters, o.clock, o.frame_max, o.layer_max = nil, nil, nil, nil, nil, nil
@@ -649,7 +651,14 @@ function run_script_control(id, values)
         elseif name == "draw_state" then
             opts.draw_state = truthy(a)
         elseif name == "camera_param" then
-            if type(a) == "table" then opts.camera_param = a end
+            if type(a) ~= "table" then return end
+            if not cam_now then opts.camera_param = a; return end
+            -- 数でない・無限の項目だけ無視する。
+            for key in pairs(cam_now) do
+                local v = a[key]
+                if type(v) == "number" and v == v and v ~= huge and v ~= -huge then cam_now[key] = v end
+            end
+            cam_written = true
         end
         -- camera_focus と知らない名前は何もしない。
     end
@@ -673,6 +682,7 @@ function run_script_control(id, values)
         if name == "multi_object" then return in_multi end
         if name == "enable_camera" or name == "clipping_upper_object" then return option_values[name] == true end
         if name == "camera_param" then
+            if cam_now then return copy(cam_now) end
             return opts.camera_param or
                 {x = 0, y = 0, z = -1000, tx = 0, ty = 0, tz = 0, ux = 0, uy = 1, uz = 0, rx = 0, ry = 0, rz = 0, d = 1000}
         end
@@ -1579,6 +1589,16 @@ function run_script_control(id, values)
         o.putpixeldata = function() return false end
     end
 
+    -- カメラ制御の帯には物の絵が無い。描く・読み込む・効果・画素・shader は何もしない。
+    if cam_now then
+        local function no() return false end
+        local function zeros() return 0, 0, 0, 0 end
+        o.draw, o.drawpoly, o.effect, o.pixelshader, o.computeshader = noop, noop, noop, no, no
+        o.load, o.copybuffer, o.clearbuffer, o.putpixeldata = no, no, no, no
+        o.pixeloption, o.getpixel, o.putpixel, o.copypixel = noop, zeros, noop, noop
+        o.getpixeldata = function() return nil, 0, 0 end
+    end
+
     local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk},
         {__index = library, __metatable = false})
     -- ---- require("名前")（#2673 段階6a）：作品のフォルダの scripts/名前.lua を、この文と同じ囲いで動かす ----
@@ -1788,7 +1808,7 @@ function run_script_control(id, values)
         return n
     end
     -- テキストの <?…?> の中では何もしない。
-    if option_values.no_pixels then o.setanchor = noop end
+    if option_values.no_pixels or cam_now then o.setanchor = noop end
 
     set_environment(chunk, 1, environment)
     over_limit = false
@@ -1819,6 +1839,7 @@ function run_script_control(id, values)
     end
     local aspect = tonumber(o.aspect)
     if aspect ~= nil and aspect == aspect and aspect ~= base_aspect then result.aspect = aspect end
+    if cam_written then result.camera_param = cam_now end
     return result
 end
 """
@@ -1877,6 +1898,66 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 	return extra
 
 
+# カメラ制御の帯に付けたスクリプト制御（#2673 段階6g）。camera は cutscene_camera_control.gd の state の途中の値
+# （eye・target・up・roll・focal）で、文が obj.setoption("camera_param", …) で書き戻した分だけ書き換える。
+# scene は {"shot", "layer", "length"}（空でよい）。文の誤り・命令数の上限では何も変えない。
+static func apply_camera(item: Dictionary, camera: Dictionary, track: Dictionary, age: float, seed: int,
+		scene: Dictionary) -> void:
+	var options: Variant = item.get("filter_options", {})
+	var source := str(options.get("スクリプト", "")) if options is Dictionary else ""
+	if source.strip_edges().is_empty():
+		return
+	var eye: Vector3 = camera.eye
+	var target: Vector3 = camera.target
+	var up: Vector3 = camera.up
+	# Lua に渡す辞書なので鍵は文字。上の向きは、文の中では y の符号が反対（既定 0,1,0）。
+	var now := {"x": eye.x, "y": eye.y, "z": eye.z, "tx": target.x, "ty": target.y, "tz": target.z,
+		"ux": up.x, "uy": -up.y, "uz": up.z, "rx": 0.0, "ry": 0.0, "rz": float(camera.roll), "d": float(camera.focal)}
+	var start := float(track.get("start", 0.0))
+	var context := {"start": start, "layer": int(scene.get("layer", 0)), "filters": track.get("attached_effects", []),
+		"options": {"camera_param": now, "frame_key": "%d|%s" % [roundi((start + age) * 10000.0), str(track.get("id", ""))]}}
+	if scene.get("shot") is Dictionary:
+		context["shot"] = scene.get("shot")
+	# 文の obj.x・obj.y は 0（values_of は画面の中心を原点にする）。
+	var values := values_of({"x": SCREEN.x * 0.5, "y": SCREEN.y * 0.5}, age, float(scene.get("length", 0.0)), seed, context)
+	if item.has("script_values"):
+		values["script_values"] = item["script_values"]
+	_begin_audio(context)
+	var result := run(source, values)
+	ScriptAudio.finish()
+	var problem := str(result.get("problem", ""))
+	if not problem.is_empty():
+		_log_once(_camera_problems, "カメラ制御のスクリプト：" + problem, "@error")
+		return
+	var written: Variant = result.get("camera_param")
+	if not written is Dictionary:
+		return
+	if float(written.get("rx", 0.0)) != 0.0 or float(written.get("ry", 0.0)) != 0.0:
+		_log_once(_camera_problems, "カメラの rx・ry は使いません（目標点 tx・ty・tz で向きを変えてください）", "@warn")
+	camera.eye = _camera_point(written, ["x", "y", "z"])
+	camera.target = _camera_point(written, ["tx", "ty", "tz"])
+	var turned := _camera_point(written, ["ux", "uy", "uz"])
+	turned.y = -turned.y
+	if turned.length() > 1e-6:
+		camera.up = turned
+	camera.roll = clampf(float(written.get("rz", camera.roll)), -CAMERA_LIMIT, CAMERA_LIMIT)
+	var lens := float(written.get("d", camera.focal))
+	if lens > 0.0:
+		# 焦点距離は 1 以上（0 に近いと後ろのカメラ効果で無限大や NaN になるため）。
+		camera.focal = clampf(lens, 1.0, CAMERA_LIMIT)
+
+
+# 大きすぎる数は Vector3（単精度）で無限になるので、範囲に収める。
+const CAMERA_LIMIT := 10000000.0
+
+
+static func _camera_point(values: Dictionary, keys: Array) -> Vector3:
+	var point := Vector3.ZERO
+	for i in 3:
+		point[i] = clampf(float(values.get(keys[i], 0.0)), -CAMERA_LIMIT, CAMERA_LIMIT)
+	return point
+
+
 # 自作の場面切替の文（#2673 段階6f）。obj は前の場面の絵（画面の大きさ、中央）、framebuffer は後の場面の絵。
 # 返す値は {"script_draw"（後の場面の上に描く中身。cutscene_script_render.gd）, "effects"（前の場面に掛けるフィルタ効果）}。
 # 文の誤りは空の辞書を返して、ログを1回出す。
@@ -1928,9 +2009,16 @@ static var _scene_problems := {}
 
 
 static func _log_scene_problem(problem: String) -> void:
-	if not _scene_problems.has(problem) and _scene_problems.size() < 100:
-		_scene_problems[problem] = true
-		_print_line("@error", "シーンチェンジのスクリプト：" + problem)
+	_log_once(_scene_problems, "シーンチェンジのスクリプト：" + problem, "@error")
+
+
+static var _camera_problems := {}
+
+
+static func _log_once(seen: Dictionary, text: String, level: String) -> void:
+	if not seen.has(text) and seen.size() < 100:
+		seen[text] = true
+		_print_line(level, text)
 
 
 # getaudio の audiobuffer 用に、今の場面と場面の時刻を渡す。frame_key（「時刻×10000|帯の id」）の時刻は
