@@ -8781,6 +8781,8 @@ func _text_paste_dialog(track: Dictionary) -> void:
 	var help := Label.new()
 	help.text = "行頭の @話し手 で話し手を切り替えます。動き素材にある表情は @話し手:表情 で指定します。同じ名前の立ち絵が複数あると、表情は指定できません。静止PNGは立ち絵の帯を分割し、変える区間を選んで「素材と時間」を開き、「素材を選ぶ…」で差分PNGを選びます。\nその後は1行に1台詞です。末尾に #voice=ファイル、#nowait（クリックを待たない）を指定できます。選んだテキストの後ろに時間順で並べます。収まらない場合は演出を伸ばします。"
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# 幅を決めないと初回の高さが幅0で測られ、「適用」が画面の外へ出る。
+	help.custom_minimum_size.x = 640
 	form.add_child(help)
 	var text := TextEdit.new()
 	text.name = &"TextPasteText"
