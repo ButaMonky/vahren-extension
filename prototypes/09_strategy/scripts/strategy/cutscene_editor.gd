@@ -6,6 +6,7 @@ signal history_changed
 
 const Cuts := preload("cutscene_sample.gd")
 const Clock := preload("cutscene_clock.gd")
+const MarkerAuto := preload("cutscene_marker_auto.gd")
 const Motion := preload("cutscene_motion.gd")
 const MovementMenu := preload("cutscene_movement_menu.gd")
 const Terms := preload("res://scripts/editor/editor_terms.gd")
@@ -261,6 +262,7 @@ var _timeline_actions := HFlowContainer.new()
 var _marker_list: OptionButton
 var _marker_kind: OptionButton
 var _marker_wait: SpinBox
+var _marker_auto: MarkerAuto
 var _marker_name: LineEdit
 var _marker_seconds: SpinBox
 var _marker_frames: SpinBox
@@ -3847,6 +3849,8 @@ func _make_marker_controls(parent: Control) -> void:
 	_marker_wait = _add_time_pair(waits, Clock.DEFAULT_WAIT, 0.0, 60.0, _change_marker_wait, 0.1,
 		&"TimelineMarkerPreviewWait")
 	_marker_wait.tooltip_text = TEXT_PREVIEW_WAIT_HELP
+	_marker_auto = MarkerAuto.new()
+	_marker_auto.setup(self, content)
 	_skip_waits = CheckBox.new()
 	_skip_waits.name = &"TimelineSkipWaits"
 	_skip_waits.text = TEXT_SKIP_WAIT
@@ -3908,7 +3912,8 @@ func _refresh_markers() -> void:
 		var marker: Dictionary = markers[index]
 		# #1203：止まるクリック待ちと、通り過ぎる目印を文字で見分ける（色だけに頼らない）。
 		var stop: bool = marker.get("kind") == Clock.KIND_STOP
-		_marker_list.add_item("%.3f秒　%s　%s" % [float(marker.time), "［止まる・クリック待ち］" if stop else "［通過］", marker.name])
+		_marker_list.add_item("%.3f秒　%s　%s" % [float(marker.time), "［止まる・クリック待ち］" if stop else "［通過］", marker.name]
+			+ MarkerAuto.list_suffix(marker))
 		var row := _marker_list.item_count - 1
 		_marker_list.set_item_tooltip(row, "再生がここで止まり、クリックを待ちます。" if stop else "再生は止まらずに通り過ぎます（目印だけ）。")
 		_marker_list.set_item_metadata(row, index)
@@ -3936,6 +3941,7 @@ func _refresh_markers() -> void:
 	_set_time_pair_editable(_marker_wait, is_stop)
 	_marker_wait.set_value_no_signal(current.get("preview_wait", Clock.DEFAULT_WAIT))
 	_sync_frames(_marker_wait)
+	_marker_auto.sync(current)
 	var at := float(current.get("time", 0.0))
 	_marker_name.text = String(current.get("name", ""))
 	_marker_seconds.set_value_no_signal(at)
@@ -4084,6 +4090,8 @@ func _change_marker_kind(index: int) -> void:
 	marker.kind = Clock.KIND_STOP if is_stop else Clock.KIND_LABEL
 	if not is_stop:
 		marker.erase("preview_wait")
+		marker.erase("auto")
+		marker.erase("auto_wait")
 	_markers_changed(TEXT_MARKER_KIND, before)
 
 

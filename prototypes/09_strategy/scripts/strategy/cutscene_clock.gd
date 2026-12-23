@@ -8,6 +8,7 @@ const KIND_LABEL := "label"
 const KIND_MEMO := "memo"
 const KIND_STOP := "stop"
 const DEFAULT_WAIT := 1.0
+const DEFAULT_AUTO_WAIT := 3.0
 const SAME_STOP := 1.0 / 120.0
 
 
@@ -147,6 +148,9 @@ static func merge_stop(first: Dictionary, second: Dictionary) -> Dictionary:
 	for key: String in ["text", "index", "choice"]:
 		if other.has(key) and not merged.has(key):
 			merged[key] = other[key]
+	if other.get("auto", false) and not merged.get("auto", false):
+		merged.auto = true
+		merged.auto_wait = other.get("auto_wait", DEFAULT_AUTO_WAIT)
 	if first.has("messages") or second.has("messages"):
 		merged.messages = first.get("messages", []) + second.get("messages", [])
 	return merged

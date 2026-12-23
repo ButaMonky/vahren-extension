@@ -749,6 +749,11 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 				var wait: Variant = marker.get("preview_wait", 1.0)
 				if not _num(wait) or float(wait) < 0.0 or float(wait) > 60.0:
 					return "目印「%s」の下見の待ち時間は0〜60秒で指定してください。" % name
+				if not marker.get("auto", false) is bool:
+					return "目印「%s」の「自動で進む」は true か false で指定してください。" % name
+				var auto_wait: Variant = marker.get("auto_wait", 3.0)
+				if not _num(auto_wait) or float(auto_wait) < 0.0 or float(auto_wait) > 60.0:
+					return "目印「%s」の自動で進むまでの秒数は0〜60秒で指定してください。" % name
 				if stops.has(float(time)):
 					return "同じ時刻にクリック待ちは1つだけ置けます。"
 				stops[float(time)] = true

@@ -241,6 +241,10 @@ func _merge(first: Dictionary, second: Dictionary) -> Dictionary:
 # 描画が使う配置の道筋と同じ書式で、親の待ち時刻と保存用の印を作る。
 func _place(local: Dictionary, path: Array, source: Array) -> Dictionary:
 	var marker := local.duplicate()
+	# #1196：自動で進むのは親の場面の目印だけ（子の待ちは #1141）。
+	if not path.is_empty():
+		marker.erase("auto")
+		marker.erase("auto_wait")
 	var key := _key(local, path, source)
 	marker.keys = [key]
 	# 同じ名前の目印は保存時に時刻で照合し、再生中の解除は個々の目印に対応させる。
