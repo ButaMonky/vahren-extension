@@ -99,8 +99,9 @@ static func handles(track: Dictionary) -> bool:
 # 返すのは描く層の並び {"figure", "pose"（物の値に重ねる値）, "effects"（フィルタの並び）}。1つ目は物そのものに使い、
 # 2つ目からは（雲・水面の重ねた層）採時が同じ物の写しとして後ろに足す。age・length は秒、seed は物ごとの乱数の種。
 # position_at は物の帯の時刻（秒）→ その時の位置（舞台の点）。ライン(移動軌跡)が通った道をたどるのに使う。
+# fps はシーンのフレームレート（コマで数える所は AviUtl2 と同じくシーンのコマで数える）。
 static func prepare(track: Dictionary, pose: Dictionary, age: float, length: float, seed: int,
-		position_at := Callable()) -> Array:
+		position_at := Callable(), fps := FPS) -> Array:
 	var source: Dictionary = track.frame_source
 	var type := String(source.type)
 	var options: Dictionary = source.get("options", {}) if source.get("options") is Dictionary else {}
@@ -136,7 +137,7 @@ static func prepare(track: Dictionary, pose: Dictionary, age: float, length: flo
 			layers.append(_layer(base.type, size, tint, [_filter("ぼかし", {"filter_11_01": size / 3.0})]))
 		"custom_rain":
 			# 細長い棒（四角を右から切る）をぼかし、上下の端を境界ぼかしで薄くする。長さは速さで伸びる。
-			var size := _v(values, "custom_rain_length") * (SCREEN.y * absf(_v(values, "custom_rain_speed")) / FPS + 1.0)
+			var size := _v(values, "custom_rain_length") * (SCREEN.y * absf(_v(values, "custom_rain_speed")) / fps + 1.0)
 			layers.append(_layer("四角形", size, tint, [_filter("クリッピング", {"filter_07_04": maxf(size - 2.0, 0.0)}),
 				_filter("ぼかし", {"filter_11_01": 3.0}), _filter("境界ぼかし", {"effect_16_01": size / 2.0, "effect_16_02": -100.0})]))
 		"custom_sector":
@@ -156,9 +157,9 @@ static func prepare(track: Dictionary, pose: Dictionary, age: float, length: flo
 				"line": floorf(_v(values, "custom_polygon_width")), "fill": bool(options.get("簡易塗り潰し", false))}
 			layers.append(layer)
 		"custom_lens":
-			layers.append_array(_lens_layers(values, options, tint, pose, age))
+			layers.append_array(_lens_layers(values, options, tint, pose, age, fps))
 		"custom_flare":
-			layers.append_array(_flare_layers(values, tint, pose, age))
+			layers.append_array(_flare_layers(values, tint, pose, age, fps))
 		"custom_wave":
 			# 音声波形表示：音の今の所の大きさを列ごとの棒にした絵を作り、そのまま置く。
 			var size := Vector2(_v(values, "custom_wave_width"), _v(values, "custom_wave_height"))
@@ -181,7 +182,7 @@ static func prepare(track: Dictionary, pose: Dictionary, age: float, length: flo
 		"custom_debris":
 			layers.append(_debris_layer(values, options, tint, age))
 		"custom_trail":
-			layers.append_array(_trail_layers(values, options, tint, age, length, position_at))
+			layers.append_array(_trail_layers(values, options, tint, age, length, position_at, fps))
 		"custom_cloud":
 			layers.append_array(_cloud_layers(values, tint, placement))
 		"custom_water":
@@ -222,15 +223,15 @@ static func _streak_layer(size: float, tint: Color, count: float, speed: float, 
 
 
 # 点滅：コマごとの決まった乱数で、光芒・虹輪・光輪の明るさを揺らす（点滅 0 なら揺れない）。
-static func _blink(blink: float, age: float, seed: int) -> float:
-	return clampf(rand(0, 100, seed, floori(age * FPS + 1e-6)) / 100.0 + 1.0 - blink, 0.0, 1.0)
+static func _blink(blink: float, age: float, seed: int, fps := FPS) -> float:
+	return clampf(rand(0, 100, seed, floori(age * fps + 1e-6)) / 100.0 + 1.0 - blink, 0.0, 1.0)
 
 
 # レンズフレア：光の芯・光芒・虹輪・光輪の4層。どれも加算で重ねる（光輪ｽｸﾘｰﾝ合成なら虹輪と光輪はスクリーン）。
-static func _lens_layers(values: Dictionary, options: Dictionary, tint: Color, pose: Dictionary, age: float) -> Array:
+static func _lens_layers(values: Dictionary, options: Dictionary, tint: Color, pose: Dictionary, age: float, fps := FPS) -> Array:
 	var size := _v(values, "custom_lens_size")
 	var bright := maxf(float(pose.get("opacity", 1.0)) * 1.5 - 0.5, 0.0)
-	var flicker := _blink(_v(values, "custom_lens_blink"), age, 0)
+	var flicker := _blink(_v(values, "custom_lens_blink"), age, 0, fps)
 	var glow := _v(values, "custom_lens_zoom")
 	var result := [_core_layer(size / 5.0 * glow * bright, tint, size / 5.0 * glow * bright)]
 	if _v(values, "custom_lens_count") > 0.0:
@@ -275,10 +276,10 @@ static func _lens_layers(values: Dictionary, options: Dictionary, tint: Color, p
 
 
 # フレア：光の芯・光芒・水平光芒の3層を加算で重ねる。
-static func _flare_layers(values: Dictionary, tint: Color, pose: Dictionary, age: float) -> Array:
+static func _flare_layers(values: Dictionary, tint: Color, pose: Dictionary, age: float, fps := FPS) -> Array:
 	var size := _v(values, "custom_flare_size")
 	var bright := maxf(float(pose.get("opacity", 1.0)) * 1.5 - 0.5, 0.0)
-	var flicker := _blink(_v(values, "custom_flare_blink"), age, 0)
+	var flicker := _blink(_v(values, "custom_flare_blink"), age, 0, fps)
 	var result := [_core_layer(size / 5.0, tint, size / 5.0 * bright)]
 	if _v(values, "custom_flare_count") > 0.0:
 		var streak := size * 2.0 * _v(values, "custom_flare_length") / 100.0
@@ -319,7 +320,7 @@ static func _debris_layer(values: Dictionary, options: Dictionary, tint: Color, 
 
 # ライン(移動軌跡)：物が通った道に丸を一定の間隔で押して線にし、今の位置に動く向きへ向けた先端の形を置く。
 static func _trail_layers(values: Dictionary, options: Dictionary, tint: Color, age: float, length: float,
-		position_at: Callable) -> Array:
+		position_at: Callable, fps := FPS) -> Array:
 	if not position_at.is_valid():
 		return []
 	var width := _v(values, "custom_trail_width")
@@ -329,7 +330,7 @@ static func _trail_layers(values: Dictionary, options: Dictionary, tint: Color, 
 	# 0 秒から1コマずつ位置をたどり、通った長さ step ごとに丸を置く。固定速度なら長さから時刻を決める。
 	var fixed := _v(values, "custom_trail_speed")
 	var until := length if fixed > 0.0 else age
-	var reach := age * FPS * fixed if fixed > 0.0 else INF
+	var reach := age * fps * fixed if fixed > 0.0 else INF
 	var stamps := PackedVector2Array()
 	var last: Vector2 = position_at.call(0.0)
 	var travelled := 0.0
@@ -338,9 +339,9 @@ static func _trail_layers(values: Dictionary, options: Dictionary, tint: Color, 
 	var tip_time := age
 	var frame := 0
 	stamps.append(last - here)
-	while float(frame) / FPS < until:
+	while float(frame) / fps < until:
 		frame += 1
-		var t := minf(float(frame) / FPS, until)
+		var t := minf(float(frame) / fps, until)
 		var next: Vector2 = position_at.call(t)
 		var segment := next.distance_to(last)
 		var walked := 0.0
@@ -370,8 +371,8 @@ static func _trail_layers(values: Dictionary, options: Dictionary, tint: Color, 
 		var back := tip_time
 		var ahead := tip_time
 		while back > 0.0 or ahead < length:
-			back = maxf(back - 0.5 / FPS, 0.0)
-			ahead = minf(ahead + 0.5 / FPS, length)
+			back = maxf(back - 0.5 / fps, 0.0)
+			ahead = minf(ahead + 0.5 / fps, length)
 			var gap: Vector2 = position_at.call(back) - position_at.call(ahead)
 			if gap.length() >= 16.0:
 				heading = atan2(gap.x, gap.y)
