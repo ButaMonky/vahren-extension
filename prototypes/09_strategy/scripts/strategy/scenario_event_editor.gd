@@ -93,6 +93,7 @@ var _play_button: Button
 var _play_scene_button: Button
 var _add_scene_button: Button
 var _duplicate_scene_button: Button
+var _copy_scene_event_button: Button
 var _delete_scene_button: Button
 var _settings_toggle: Button
 var _settings_panel: ScrollContainer
@@ -195,6 +196,8 @@ func _ready() -> void:
 	_add_scene_button = _button(create, "場面を足す", func(): add_node(String(_new_kind.get_selected_metadata())))
 	_duplicate_scene_button = _button(nav, "場面を複製", duplicate_scene)
 	_duplicate_scene_button.name = &"StoryDuplicateScene"
+	_copy_scene_event_button = _button(nav, "別イベントへ複製…", _offer_copy_scene_to_event)
+	_copy_scene_event_button.name = &"StoryCopySceneToEvent"
 	_delete_scene_button = _button(nav, "この場面を削除…", _confirm_delete)
 	_button(nav, "最近削除した場面…", open_deleted_scenes).name = &"StoryRecentDeletedScenes"
 	var detail := HSplitContainer.new()
@@ -384,6 +387,7 @@ func select_node(i: int) -> void:
 	node_index = i if i >= 0 and i < nodes.size() else -1
 	_play_scene_button.disabled = node_index < 0
 	_duplicate_scene_button.disabled = node_index < 0
+	_copy_scene_event_button.disabled = _node().get("kind") != "shot" or scenario.get("events", []).size() < 2
 	_delete_scene_button.disabled = node_index < 0
 	_fill_node_list()
 	_rebuild()
@@ -913,6 +917,107 @@ func duplicate_scene() -> void:
 	if not entrances.is_empty():
 		notice += "元の場面へは %s から進みます。" % "・".join(entrances)
 	_status.text = notice + "複製を使うには、前の場面の［クリック後］や［選んだ先］などの行き先を複製に変えてください。"
+
+
+# #1217：1場面だけを別イベントへ複製。進行先も、共用素材の参照先も付け替えない。
+func _offer_copy_scene_to_event() -> void:
+	var origin := _event()
+	var original := _node()
+	if original.get("kind") != "shot" or not original.get("shot") is Dictionary \
+			or is_instance_valid(_preview) or get_node_or_null(^"StoryCopySceneDialog") != null:
+		return
+	var owner := scenario
+	var available := {}
+	var dialog := ConfirmationDialog.new()
+	dialog.name = &"StoryCopySceneDialog"
+	dialog.title = "場面を別のイベントへ複製"
+	dialog.ok_button_text = "複製"
+	dialog.dialog_hide_on_ok = false
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 440
+	dialog.add_child(box)
+	var hint := _label(box, "同じ作品のコピー先を選びます。素材と参照先は共用し、コピーはどの場面にもつなぎません。")
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var targets := ItemList.new()
+	targets.name = &"StoryCopySceneTargets"
+	targets.custom_minimum_size.y = 160
+	box.add_child(targets)
+	for event: Dictionary in owner.events:
+		if is_same(event, origin):
+			continue
+		var id := String(event.get("id", ""))
+		if id.is_empty() or _copy_scene_event_index(owner, id) < 0:
+			continue
+		available[id] = event
+		targets.add_item("%s  [%s]" % [event.get("name", id), id])
+		targets.set_item_metadata(targets.item_count - 1, id)
+	var problem := _label(box, "")
+	problem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if targets.item_count == 0:
+		problem.text = "同じ作品に別のコピー先イベントがありません。"
+	dialog.get_ok_button().disabled = true
+	targets.item_selected.connect(func(_i: int) -> void: dialog.get_ok_button().disabled = false)
+	dialog.confirmed.connect(func() -> void:
+		var selected := targets.get_selected_items()
+		if selected.size() != 1:
+			return
+		var id := String(targets.get_item_metadata(selected[0]))
+		var why := _copy_scene_to_existing_event(owner, origin, original, id, available[id])
+		if not why.is_empty():
+			problem.text = why
+			return
+		dialog.hide()
+		dialog.queue_free())
+	dialog.popup_centered()
+	targets.grab_focus()
+
+
+func _copy_scene_event_index(owner: Dictionary, id: String) -> int:
+	var result := -1
+	for i in owner.events.size():
+		if owner.events[i].get("id") != id:
+			continue
+		if result >= 0:
+			return -1
+		result = i
+	return result
+
+
+func _copy_scene_to_existing_event(owner: Dictionary, origin: Dictionary, original: Dictionary,
+		target_id: String, expected: Dictionary) -> String:
+	if not is_same(owner, scenario) or not is_same(origin, _event()) or not is_same(original, _node()) \
+			or original.get("kind") != "shot" or not original.get("shot") is Dictionary:
+		return "元の場面が変わりました。閉じてから、もう一度選んでください。"
+	var origin_id := String(origin.get("id", ""))
+	if origin_id.is_empty() or target_id.is_empty() or origin_id == target_id \
+			or _copy_scene_event_index(owner, origin_id) != event_index:
+		return "元と異なる、同じ作品のイベントを選んでください。"
+	var target_index := _copy_scene_event_index(owner, target_id)
+	if target_index < 0 or not is_same(owner.events[target_index], expected) or not expected.get("nodes") is Array:
+		return "コピー先を特定できません。閉じてから、もう一度選んでください。"
+	var reserved: Array = expected.nodes.duplicate()
+	for node: Variant in reserved:
+		if not node is Dictionary or not node.get("id") is String:
+			return "コピー先の場面IDを確認してください。"
+	reserved.append({"id": String(original.id)})
+	var fresh := _new_id("shot", reserved)
+	# 未解決だった既存の行き先や参照に、偶然つながるIDは使わない。
+	if not _entrances(expected, fresh).is_empty() or not Composition.referrer(owner, target_id, fresh).is_empty():
+		return "コピー予定の場面IDが既存の未解決の行き先や参照に使われています。先に参照を確認してください。"
+	var shot: Dictionary = original.shot.duplicate(true)
+	var before := Composition.resolve(original.shot, owner, {"event": origin_id, "node": original.id})
+	var after := Composition.resolve(shot, owner, {"event": target_id, "node": fresh})
+	if not before.problem.is_empty() or not after.problem.is_empty() or before.shot != after.shot:
+		return "同じ参照先で演出を開けません。元の場面の子演出と参照先を確認してください。"
+	# コピーするのは演出の中身だけ。次の場面は作者が決める。
+	var title := "%s（複製）" % original.get("title", original.id)
+	expected.nodes.append({"id": fresh, "kind": "shot", "title": title, "next": "", "shot": shot})
+	select_event(target_index, expected.nodes.size() - 1)
+	_changed()
+	_status.text = "「%s」を未接続で複製しました。必要なら前の場面の行き先と、この場面の［次の場面］を設定してください。" % title
+	return ""
 
 
 # #1191：この場面へ進む入口を「場面名の［欄の名前］」の形で並べる。イベントの最初の場面なら先頭に書く。
