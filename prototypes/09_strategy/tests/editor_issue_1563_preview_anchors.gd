@@ -333,8 +333,8 @@ func _section_moves() -> void:
 	_drag(middle, middle + _delta(Vector2(-60, 25)), false, false, true)
 	_guide.set("snap_enabled", snapping)
 	_check(absf(float(track.keys.x[0][1]) - 540.0) < 0.5 and absf(float(track.keys.x[1][1]) - 840.0) < 0.5
-		and absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[0][1]) - 825.0) < 0.5
-		and absf(float(track.keys.y[1][1]) - 725.0) < 0.5 and track.keys.x.size() == 3 and _history() == count + 1,
+		and absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[0][1]) - (825.0 - LIFT)) < 0.5
+		and absf(float(track.keys.y[1][1]) - (725.0 - LIFT)) < 0.5 and track.keys.x.size() == 3 and _history() == count + 1,
 		"Ctrl を押して枠をつかむと、本体と同じく全部の中間点に同じ量を足す")
 	_work.undo_edit()
 	_check(_shot == before, "Ctrl＋枠のドラッグも元に戻せる")
