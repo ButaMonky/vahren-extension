@@ -339,7 +339,7 @@ func _press(event: InputEventMouseButton) -> void:
 		var box := _box_at(event.position, hits)
 		if not box.is_empty() and event.ctrl_pressed and not event.alt_pressed:
 			# AviUtl2 の解析（PR #2539）：Ctrl を押して区間の枠をつかむと、その物の本体をつかんだ扱いになる。
-			_drag = {"mode": "move", "click_id": box.id}
+			_drag = {"mode": "move", "click_id": box.id, "box": box}
 			target = _item(box.id)
 		elif not box.is_empty():
 			# 区間の枠（AviUtl2 の緑・赤・白の破線）をつかむと、その中間点の X・Y を動かす。
@@ -360,7 +360,9 @@ func _press(event: InputEventMouseButton) -> void:
 				return
 			# 同じ所の短い再クリックで奥の物を選ぶ。Alt は AviUtl2 の拡大・中心の操作に使うので順送りしない。
 			var cycle := not event.alt_pressed and _last_click.distance_to(event.position) <= 4.0 / _pixel_scale()
-			var click_id := hits[(hits.find(_primary) + 1) % hits.size()] if cycle else closest
+			# 順送りは選択に左右されない順にする（選択中を優先すると、同じ位置の3枚目に届かない）。
+			var ring := _bodies_by_pick(event.position, false)
+			var click_id := ring[(ring.find(_primary) + 1) % ring.size()] if cycle else closest
 			# AviUtl2 と同じく、つかむ順の先頭（中心が押した所に近い物）をつかむ。選んでいれば選んだ物がいっしょに動く。
 			var grabbed := closest
 			if not selected.has(grabbed):
@@ -585,10 +587,10 @@ func _release(point: Vector2) -> void:
 			if box.has_area() and box.encloses(_bounds(item.quad)) and not ids.has(item.id):
 				ids.append(item.id)
 		selection_changed.emit(ids, ids[-1] if not ids.is_empty() else "")
-	elif _drag.mode == "move" and not _drag.editing:
+	elif _drag.mode == "move" and not _drag.editing and not _drag.has("box"):
 		var id: String = _drag.click_id
 		selection_changed.emit(PackedStringArray([id]), id)
-	elif _drag.mode == "section":
+	elif _drag.mode == "section" or (_drag.has("box") and not _drag.editing):
 		# 枠を押して離すと、その中間点から始まる区間に切り替える（再生位置は変えない）。
 		var box: Dictionary = _drag.box
 		section_pin = {"id": box.id, "time": float(box.time), "playhead": preview_time}
@@ -897,14 +899,14 @@ func _pick_score(point: Vector2, quad: PackedVector2Array) -> float:
 
 # 押した所にある物の本体を、つかむ順に並べる（AviUtl2 2.1.21a の解析）。区間の枠と同じ _pick_score が
 # 小さい物を先にし、同じ値なら選んでいる物、それでも同じなら手前に描いた物を先にする。
-func _bodies_by_pick(point: Vector2) -> PackedStringArray:
+func _bodies_by_pick(point: Vector2, prefer_selected := true) -> PackedStringArray:
 	var hits := hit_test(point)
 	var order: Array[Dictionary] = []
 	for i in hits.size():
 		var quad: PackedVector2Array = _item(hits[i]).get("quad", PackedVector2Array())
 		var score := _pick_score(point, quad) if quad.size() == 4 else INF
 		order.append({"id": hits[i], "score": score, "layer": i})
-	order.sort_custom(_body_pick_before)
+	order.sort_custom(_body_pick_before.bind(prefer_selected))
 	var sorted := PackedStringArray()
 	for entry: Dictionary in order:
 		sorted.append(entry.id)
@@ -912,10 +914,10 @@ func _bodies_by_pick(point: Vector2) -> PackedStringArray:
 
 
 # _bodies_by_pick の並べ方。a を b より先につかむなら true。
-func _body_pick_before(a: Dictionary, b: Dictionary) -> bool:
+func _body_pick_before(a: Dictionary, b: Dictionary, prefer_selected := true) -> bool:
 	if absf(float(a.score) - float(b.score)) > PICK_TIE:
 		return float(a.score) < float(b.score)
-	if selected.has(a.id) != selected.has(b.id):
+	if prefer_selected and selected.has(a.id) != selected.has(b.id):
 		return selected.has(a.id)
 	return int(a.layer) < int(b.layer)
 
