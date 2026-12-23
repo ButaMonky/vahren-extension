@@ -13,6 +13,7 @@ const Fields := preload("cutscene_filter_fields.gd")
 const Lights := preload("cutscene_camera_lights.gd")
 # カメラ制御に付けて効くカメラの効果。
 const EFFECT_TITLES := ["手ぶれ", "目標中心回転", "目標サイズ固定視野角"]
+const SCRIPT_TITLE := "スクリプト制御"
 const STAGE := Vector2(1920, 1080)
 const MID := STAGE * 0.5
 # 項目（名前・最小・最大・きざみ・単位）。名前は AviUtl2 の項目名。2.1.21a の並び。既存の深度ぼけと視野角の読込範囲は維持。
@@ -75,16 +76,24 @@ static func world_of(stage_point: Vector2, z: float) -> Vector3:
 
 
 # カメラの位置・向き・焦点距離。target は目標点（目標レイヤーを反映した後の点）。
-# track を渡すと、カメラ制御に付けたカメラの効果（手ぶれ・目標中心回転・目標サイズ固定視野角）を age 秒の値で掛ける。
-static func state(pose: Dictionary, target: Vector3, track := {}, age := 0.0) -> Dictionary:
+# track を渡すと、カメラ制御に付けたカメラの効果（手ぶれ・目標中心回転・目標サイズ固定視野角）と
+# スクリプト制御（#2673 段階6g）を age 秒の値で、上から順に掛ける。
+# scene はスクリプト制御の文に渡す場面の情報 {"shot": 作品, "layer": 段の番号, "length": 帯の長さ}（空なら 60・1920×1080）。
+static func state(pose: Dictionary, target: Vector3, track := {}, age := 0.0, scene := {}) -> Dictionary:
 	var camera := {"eye": Vector3(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)), float(pose.get("z", -1024.0))),
 		"target": target, "up": Vector3(0, -1, 0), "roll": float(pose.get("tilt", 0.0)), "focal": focal(float(pose.get("fov", 0.0)))}
 	var items: Variant = track.get("attached_effects", [])
 	if items is Array:
 		var seed := hash(str(track.get("split_group", track.get("id", ""))))
 		for item: Variant in items:
-			if item is Dictionary and item.get("enabled") == true and str(item.get("filter_name")) in EFFECT_TITLES:
+			if not item is Dictionary or item.get("enabled") != true:
+				continue
+			var title := str(item.get("filter_name"))
+			if title in EFFECT_TITLES:
 				_effect(camera, item, age, seed)
+			elif title == SCRIPT_TITLE:
+				# 循環を避けるため、要る時に読む。
+				load("res://scripts/strategy/cutscene_script_control.gd").apply_camera(item, camera, track, age, seed, scene)
 	var oriented := _orient(camera)
 	# カメラ制御に付けた光源（無ければ空）。対象の物に光を当てる段を足すのに使う。
 	oriented.lighting = Lights.gather(track)

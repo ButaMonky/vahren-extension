@@ -15,7 +15,9 @@ func _run() -> void:
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 	var expected := [["カメラ制御", ["平行光源(カメラ制御)", "スポット光源(カメラ制御)", "点光源(カメラ制御)",
-		"環境光(カメラ制御)", "ライトブルーム(カメラ制御)"]], ["カメラ効果", ["手ぶれ", "目標中心回転", "目標サイズ固定視野角"]]]
+		"環境光(カメラ制御)", "ライトブルーム(カメラ制御)"]], ["カメラ効果", ["手ぶれ", "目標中心回転", "目標サイズ固定視野角",
+		# 実機に無い自前の項目（#2673 段階6g、作者の決定）。実機の3項目の後ろに並ぶ。
+		"スクリプト制御"]]]
 	for extent in [Vector2i(1920,1080), Vector2i(1366,768)]:
 		root.size = extent
 		root.content_scale_size = extent

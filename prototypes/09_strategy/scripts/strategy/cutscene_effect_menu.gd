@@ -45,7 +45,8 @@ static func _items(track: Dictionary, visual: Array, snapshots := {}) -> Array:
 				var lights: Array = entry[1].filter(func(label): return label not in image_only)
 				tree.append([entry[0], lights])
 			elif entry is Array and entry[0] == "カメラ効果":
-				tree.append(entry)
+				# 手ぶれなどと同じ場所に、カメラの動きを自分で書けるスクリプト制御を並べる（#2673 段階6g）。
+				tree.append([entry[0], entry[1] + ["スクリプト制御"]])
 	elif tree.is_empty():
 		tree = _branch(BAND_MENU, FILTER)
 	var extended := Alias.extend(tree, snapshots)
