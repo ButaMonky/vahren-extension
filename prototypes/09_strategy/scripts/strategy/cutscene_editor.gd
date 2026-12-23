@@ -156,6 +156,9 @@ var _pointer_gesture := 0
 var _playing := false
 # 主下見の再生速度。編集中だけの設定で、作品にも本番にも持ち込まない（#1210）。
 var preview_speed := 1.0
+# 下見の繰り返しと、フレーム範囲選択を再生範囲にするか（#1186）。どちらも作品には保存しない。
+var preview_repeat := false
+var preview_in_range := true
 var _play_start := -1.0
 const ListPanel := preload("res://scripts/strategy/cutscene_list_panel.gd")
 var _scenes := ListPanel.new()
@@ -4297,6 +4300,9 @@ func _toggle() -> void:
 		pause()
 		ObjectSelection.follow(self, time)
 		return
+	var span := _preview_span()
+	if span.y > 0.0 and (time < span.x - 0.000001 or time >= span.y - 1.0 / _timeline.FPS - 0.000001):
+		seek(span.x)
 	var track := _wav_cold_preview_track()
 	if not track.is_empty():
 		var key := Rig.image_path(Canvas.SOURCE_BASE, String(track.source))
@@ -4369,8 +4375,15 @@ func _set_playing(enabled: bool) -> void:
 func _process(delta: float) -> void:
 	var was_waiting := bool(_preview_clock.waiting)
 	# 速度は作品の時刻にだけ掛け、クリック待ちの秒数は実時間のまま数える。
-	Clock.advance(_preview_clock, _preview_stops, float(shot.duration),
-		delta if was_waiting else delta * preview_speed)
+	var step := delta if was_waiting else delta * preview_speed
+	var span := _preview_span()
+	if not was_waiting and span.y > 0.0 and _preview_clock.t + step >= span.y - 0.000001 \
+			and not (_preview_clock.next_stop < _preview_stops.size() and _preview_stops[_preview_clock.next_stop] < span.y):
+		# 終了の時刻は描かない。範囲外の字幕や音を一度も出さずに、折り返すか止める。
+		# 帯の終わりの待ちは終了のわずか手前にあるので、上の条件で先に止まる。
+		_leave_preview_span(span)
+		return
+	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), step)
 	time = _preview_clock.t
 	if not _preview_hold.is_empty() and _preview_clock.waiting:
 		_preview_hold.left = float(_preview_hold.left) - delta
@@ -4381,6 +4394,11 @@ func _process(delta: float) -> void:
 			and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
 		_release_preview_wait()
 		time = _preview_clock.t
+	# 選択肢の行き先などで範囲の外へ出たら、描く前に折り返すか止める。
+	if span.y > 0.0 and not _preview_clock.waiting and (time < span.x - 0.000001 or time >= span.y) \
+			and not (_preview_clock.finished and span.y >= float(shot.duration) and not preview_repeat):
+		_leave_preview_span(span)
+		return
 	if _preview_clock.finished:
 		_set_playing(false)
 	elif _preview_clock.waiting:
@@ -4394,6 +4412,25 @@ func _process(delta: float) -> void:
 		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
 		_follow_playhead()
 	_render_time()
+
+
+func _leave_preview_span(span: Vector2) -> void:
+	if preview_repeat:
+		seek(span.x)
+		_follow_playhead()
+	else:
+		seek(maxf(span.x, span.y - 1.0 / _timeline.FPS))
+		pause()
+
+
+# 下見で流す区間 [x, y)。範囲も繰り返しも指定が無ければ y は -1（今までどおり最後まで）。
+func _preview_span() -> Vector2:
+	var duration := float(shot.get("duration", 0.0))
+	var frames: RefCounted = _timeline.frame_range
+	if preview_in_range and frames.anchor >= 0:
+		return Vector2(frames.endpoint(_timeline, true) / float(_timeline.FPS),
+			minf(duration, (frames.endpoint(_timeline, false) + 1) / float(_timeline.FPS)))
+	return Vector2(0.0, duration) if preview_repeat else Vector2(0.0, -1.0)
 
 
 # 1倍以外では音を作品の時刻に合わせられないため、下見の音を止めて画面に「無音」と出す。
