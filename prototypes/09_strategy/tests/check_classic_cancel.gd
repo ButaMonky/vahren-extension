@@ -20,6 +20,10 @@ func _initialize() -> void:
 	if _check(ClassDB.class_has_method("BattleNative", "get_classic_shot_looks"), "戦闘ライブラリが原作式の技に対応している"):
 		data = Loader.load_all()
 		_slide_battle()
+		_check(_hurt("") > 0.0, "相殺の印が無い弾は敵に当たる")
+		for tag in ["ch_shield", "ch_blade"]:
+			var hurt := _hurt(tag)
+			_check(hurt == 0.0, "%s：武器の印が合う弾どうしは相殺する（減った体力 %.0f）" % [tag, hurt])
 	print("check_classic_cancel: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -97,3 +101,43 @@ func _slide_battle() -> void:
 	_check(not saved.is_empty() and reload.restore_checkpoint(saved), "版35を読み戻せる（%s）" % reload.checkpoint_problem)
 	_check(sim.native.get_positions()[runner].x > start_x + 0.5, "slide_stamp：撃ち手が前へ滑って留まる（%.2f → %.2f）" %
 		[start_x, sim.native.get_positions()[runner].x])
+
+
+# #2767 武器の印は 2^24 を超える整数。C++ へ丸めずに渡り、offset の相手と合うことを戦闘で確かめる。
+#   tag が空なら相殺なし。向かい合う2人から同じ刻みに弾を撃ち、減った体力の合計を返す。
+func _hurt(tag: String) -> float:
+	var units: Dictionary = data.units.duplicate(true)
+	units["cc_gun"] = data.units.soldier.merged({"name": "撃ち手", "hp": 1000, "atk": 0, "def": 0, "speed": 0.0}, true)
+	var map := Map.new()
+	map.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
+	var squads := [
+		{"team": 0, "leader": "cc_gun", "x": 6, "y": 8, "facing": [1, 0], "hold": true, "troops": []},
+		{"team": 1, "leader": "cc_gun", "x": 12, "y": 8, "facing": [-1, 0], "hold": true, "troops": []},
+	]
+	var stage := {"_owners": ["cc_a", "cc_b"], "_attack_team": 0, "squads": squads, "_growth_rules": Growth.rules_with(NO_LEVEL)}
+	var rules: Dictionary = data.rules.duplicate(true)
+	rules["time_limit_sec"] = 300
+	var sim := Sim.new()
+	sim.setup(map, stage, units, rules, 43, [], EffectData.effects_v2(data.effects), data.move_types)
+	sim.set_auto(0, false)
+	sim.set_auto(1, false)
+	var shot := {"func": "missile", "str": {"type": "fix", "pct": 100}, "range": 320, "speed": 8, "w": 32, "h": 32, "time": 60}
+	var breaker := shot.duplicate()
+	var target := shot.duplicate()
+	if not tag.is_empty():
+		breaker["offset"] = [tag]
+		target["offset"] = "on"
+		target["offset_attr"] = tag
+	var first: int = sim.squad_leader[sim.stage_squad_ids[0]]
+	var second: int = sim.squad_leader[sim.stage_squad_ids[1]]
+	var a: int = sim.native.add_classic_part(Classic.native_part(breaker, {}))
+	var b: int = sim.native.add_classic_part(Classic.native_part(target, {}))
+	sim.native.fire_classic_part(a, first, second, -1)
+	sim.native.fire_classic_part(b, second, first, -1)
+	sim.classic_enabled = true
+	for i in 45:
+		sim.step()
+	var lost := 0.0
+	for hp: float in sim.native.get_hp():
+		lost += 1000.0 - hp
+	return lost
