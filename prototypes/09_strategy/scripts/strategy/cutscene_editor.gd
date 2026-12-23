@@ -4383,7 +4383,7 @@ func _process(delta: float) -> void:
 			_follow_playhead()
 		_play.text = "続ける"
 		_play.tooltip_text = TEXT_RESUME_WAIT + "\n" + ("クリックするまでこの位置で待ちます。" \
-			if _manual_preview_wait_at_stop() else TEXT_PREVIEW_WAIT_HELP
+			if _manual_preview_wait_at_stop() else TEXT_PREVIEW_WAIT_HELP)
 	else:
 		_play.text = "Ⅱ"
 		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
