@@ -22,5 +22,10 @@
 - 既存：main_menu 96、preview_context 315、scrub_menu 238、popup_shortcut_hints 101、layer_view_menu 62、popup_style 24、app_menu 46、file_menu 26、media_menu 37、playback_menu 11、monitor_volume 315、export_menu 30、camera_control 66、object_switches 53 はすべて成功。
 - editor_issue_1563_menu_settings（1件「オブジェクト追加メニューの設定 の項目数 150」）と editor_cutscene_camera_path（「再生すると通常の画角に戻る」ほか）は、変更前の prototypes-02-09（3b4f2c9）でも同じく失敗する。
 
+## 分かっている限り（再レビューで承認、直すのは後で）
+- フィルタオブジェクト・シーンチェンジ・画像合成の子画面の中で組になったクリッピングオブジェクトは、枠が出ない（一番上の描画面の組だけを読むため）。
+- 線は選択の取っ手より上に描くので、右下の上から見た図が取っ手に重なることがある（クリックは通る）。
+- 子画面に分かれる作品で、目標レイヤーを使うカメラ制御の格子は、子画面の中の絵と少しずれることがある。
+
 ## 残り
 - 「レイアウトを作成」（cutscene_panel_layout.gd の担当の確認が先）。
