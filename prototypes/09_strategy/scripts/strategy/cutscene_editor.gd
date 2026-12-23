@@ -700,6 +700,17 @@ class Timeline extends Control:
 		var current: Dictionary = workbench._wav_drop_seed
 		if current.is_empty() or current.source != data.source or current.mtime != data.mtime or current.size != data.size:
 			return
+		# 選択や素材が変わった場合、未開始の古い窓は読み込まない。
+		if data.generation != _wav_view_generation:
+			return
+		var track_index := KeyTools.track_index(workbench.shot, data.track)
+		if track_index < 0:
+			return
+		var track: Dictionary = workbench.shot.tracks[track_index]
+		if track.get("kind") != "audio" or track.has("clear_audio_buffer") \
+				or WavPrepared.resolved(String(track.get("source", ""))) != current.source \
+				or not _wav_track_can_request(track, current):
+			return
 		var worker := Thread.new()
 		if worker.start(_wav_reader.prepare.bind(current.source, data.view, current, Callable(), false)) == OK:
 			_wav_view_running = data
