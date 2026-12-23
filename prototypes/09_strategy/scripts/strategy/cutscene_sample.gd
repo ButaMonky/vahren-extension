@@ -1006,6 +1006,12 @@ static func _composition_problem(track: Dictionary, depth: int, count: Array[int
 		return "入れ子の繰り返しはチェックで指定してください。"
 	if track.has("loop_end") and (not _num(track.loop_end) or float(track.loop_end) <= 0.0):
 		return "入れ子の繰り返しの終点を確認してください。"
+	if track.has("cast"):
+		if not track.has("shot_ref"):
+			return "出演者の差し替えは、演出を参照する帯にだけ付けられます。"
+		var cast: Variant = track.cast
+		if not cast is Dictionary or not cast.get("from") is String or not cast.get("source") is String:
+			return "出演者の差し替えは、差し替える立ち絵と代わりの素材を指定してください。"
 	if track.has("shot") == track.has("shot_ref"):
 		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
 	if track.has("shot"):

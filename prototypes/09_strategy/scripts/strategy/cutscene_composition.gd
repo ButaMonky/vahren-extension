@@ -1,6 +1,7 @@
 # 同じ戦略作品の演出をイベントIDと場面IDで参照し、再生用の台本を組み立てる。
 extends RefCounted
 
+const Cast := preload("cutscene_cast.gd")
 const Cuts := preload("cutscene_sample.gd")
 # #1178：上限を超えた台本を数え直すときに、たどるトラックの数の限り。
 const MEASURE_BUDGET := 65536
@@ -77,6 +78,7 @@ static func reference_replacement_problem(shot: Dictionary, project: Dictionary,
 		owner = parent.shot
 	var candidate := track.duplicate()
 	candidate.erase("shot_ref")
+	candidate.erase("cast")
 	candidate.shot = child
 	var problem := Cuts.validate({"duration": owner.duration, "tracks": [candidate]})
 	if not problem.is_empty():
@@ -469,6 +471,8 @@ static func _expand(shot: Dictionary, indexed: Dictionary, active: Dictionary, l
 			else:
 				track.erase("playback_reference")
 			track.erase("shot_ref")
+			# #1185：差し替えは子へ掛け終えたので、展開した帯には残さない。
+			track.erase("cast")
 			track["shot"] = child
 		output.tracks.append(track)
 	return output
@@ -498,6 +502,9 @@ static func _expand_track(track: Dictionary, indexed: Dictionary, active: Dictio
 	if limit.has("stack"):
 		limit.stack.append({"key": target, "path": [], "tracks": []})
 	var result := _expand(entry.shot, indexed, active, limit, depth)
+	# #1185：写した子の帯だけを差し替える（元の場面と孫の場面は変えない）。
+	if limit.problem.is_empty() and track.get("cast") is Dictionary:
+		Cast.apply(result.tracks, track.cast)
 	if limit.has("stack") and limit.problem.is_empty():
 		limit.stack.pop_back()
 	active.erase(target)

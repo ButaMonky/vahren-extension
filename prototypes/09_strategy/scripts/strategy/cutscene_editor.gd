@@ -11704,6 +11704,7 @@ func _composition_settings(track: Dictionary) -> void:
 	if track.has("shot_ref"):
 		_label("参照する演出　" + _composition_label(track)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_button(_fields, "参照先を選び直す…", _choose_composition.bind(track)).name = "StoryCompositionChange"
+		preload("cutscene_cast.gd").add_settings(self, track)
 	elif track.has("shot"):
 		_button(_fields, "シーンを開く…", _open_embedded_scene.bind(track)).name = &"StoryCompositionOpen"
 		if _repair_track_path.size() > 1 and _repair_track_path[0] == track.id:
