@@ -28,6 +28,7 @@ const MediaMenu := preload("cutscene_media_menu.gd")
 const AppMenu := preload("cutscene_app_menu.gd")
 const FileMenu := preload("cutscene_file_menu.gd")
 const ExportMenu := preload("cutscene_export_menu.gd")
+const LayoutPresets := preload("cutscene_layout_presets.gd")
 const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
 const REFERENCED_SCENE := "オブジェクトが参照しているシーンに移動"
 const NEXT_VISIT := "次のシーンに進む(表示履歴)"
@@ -135,6 +136,7 @@ func setup(editor: Control) -> void:
 		actions[label] = FileMenu.apply.bind(board, label)
 	for label: String in ExportMenu.labels():
 		actions[label] = ExportMenu.apply.bind(board, label)
+	actions[LayoutPresets.CREATE] = func(): LayoutPresets.ask_name(board, actions)
 	for label: String in HEIGHT_STEP:
 		actions[label] = _height.bind(HEIGHT_STEP[label])
 	for label: String in SWITCHES:
@@ -196,6 +198,10 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 		elif not children.is_empty():
 			var child := PopupMenu.new()
 			_fill(child, children)
+			# 表示＞レイアウト：保存した名前と削除を、開くたびに足す。
+			if children.any(func(item: Array) -> bool: return item[0] == LayoutPresets.CREATE):
+				child.name = &"StoryLayoutMenu"
+				LayoutPresets.install(child, board, actions)
 			menu.add_submenu_node_item(label, child)
 		elif PREVIEW_SIZES.has(label):
 			menu.add_radio_check_item(label, command)
