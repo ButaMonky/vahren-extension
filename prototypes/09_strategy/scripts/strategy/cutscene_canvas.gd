@@ -90,8 +90,8 @@ var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
 var _audio_monos: Dictionary[Variant, AudioEffectStereoEnhance] = {}
 # Settings sliders affect only game presentation, not authoring previews.
 var apply_player_audio_settings := false
-# 下見を1倍以外で流すあいだは音を鳴らさない（#1210）。
-var preview_silent := false
+# 下見の再生速度（#1210）。動画の進みを合わせ、1倍以外では音を鳴らさない。
+var preview_speed := 1.0
 const PLAYER_AUDIO_SETTINGS := {"music": "bgm_volume", "sfx": "se_volume", "voice": "voice_volume"}
 var _preview_hidden := {}
 var _preview_muted := {}
@@ -451,7 +451,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 	if clock.has("scene"):
 		_collect_dialogue_frames(frame, _dialogue_frames)
 	_apply_frame(frame, _composition_resolution(frame.count))
-	_sync_audio([] if preview_silent else sounds, at, rewind)
+	_sync_audio(sounds if is_equal_approx(preview_speed, 1.0) else [], at, rewind)
 	if not playing and not _inside_composition and ScriptShader.deferred_count() != deferred and is_inside_tree() \
 			and not get_tree().process_frame.is_connected(_resample_shaders):
 		get_tree().process_frame.connect(_resample_shaders, CONNECT_ONE_SHOT)

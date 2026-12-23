@@ -97,6 +97,10 @@ func art(frame: Dictionary, playing: bool) -> Dictionary:
 		player.play()
 	player.loop = bool(video.get("loop", false))
 	var rate := float(video.get("rate", 1.0))
+	# 下見の速度を変えているあいだは、.ogv の再生器もその速さで進める（#1210）。
+	var host_speed: Variant = _host.get("preview_speed")
+	if host_speed != null:
+		rate *= float(host_speed)
 	if playing and rate > 0.0:
 		player.speed_scale = rate
 		player.paused = false

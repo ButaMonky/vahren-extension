@@ -4399,9 +4399,8 @@ func _process(delta: float) -> void:
 # 1倍以外では音を作品の時刻に合わせられないため、下見の音を止めて画面に「無音」と出す。
 func set_preview_speed(value: float) -> void:
 	preview_speed = value
-	var silent := not is_equal_approx(value, 1.0)
-	_canvas.preview_silent = silent
-	_scene_player.surface.preview_silent = silent
+	_canvas.preview_speed = value
+	_scene_player.surface.preview_speed = value
 	_preview_row.sync_speed(value)
 	if not shot.is_empty():
 		_render_time()
