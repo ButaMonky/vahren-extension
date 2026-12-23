@@ -4507,6 +4507,11 @@ func _new_track(kind: String, source := "", model := {}) -> Dictionary:
 	if kind == "text":
 		track.properties.text_size = 40.0
 		track.text_style = {"anchor":0, "plain_default":true}
+	elif kind == "portrait":
+		# AviUtl2 の画像ファイルと同じく、新しく置く立ち絵は画面（シーンの枠）の中央に出す。
+		# 一枚絵は絵の中央が基準点なので、絵の真ん中が画面の真ん中に来る。
+		track.properties.x = Cuts.STAGE_SIZE.x * 0.5
+		track.properties.y = Cuts.STAGE_SIZE.y * 0.5
 	return track
 
 
@@ -4974,7 +4979,8 @@ func _stage_psd_layers(model: Dictionary, layers: Array, origin: Vector2) -> boo
 				return false
 		else:
 			var rect: Rect2i = layer.rect
-			var pad := Vector2(maxi(1, rect.size.x) * 0.5, maxi(1, rect.size.y))
+			# 一枚絵の立ち絵は絵の中央が基準点なので、レイヤーの四角の中央を X・Y にする。
+			var pad := Vector2(maxi(1, rect.size.x), maxi(1, rect.size.y)) * 0.5
 			var anchor := origin + Vector2(rect.position) + pad
 			band.properties = {"x": anchor.x, "y": anchor.y, "scale": 1.0, "opacity": opacity}
 			if layer.clipped:
