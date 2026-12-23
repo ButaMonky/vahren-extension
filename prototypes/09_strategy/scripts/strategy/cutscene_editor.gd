@@ -7859,16 +7859,61 @@ func _edit_property_row(value: float, id: String, prop: String) -> void:
 	var sampled: float = _property_at(track, prop, schema[prop], _property_sample_time(track))
 	var limits := _property_row_range(track, prop, sampled)
 	var before := _edit_view() if _group_view.is_empty() else _group_view
+	var shown := value
 	value = _panel_input(track, prop, value)
 	# 図形で隠すのエッジ高さは初期値だけ1.0。入力後は実機保存の上限に合わせる。
 	if prop in ["filter_39_08", "filter_40_08"]:
 		value = minf(value, 0.3)
 	_write_playhead_number(track, prop, clampf(value, limits[0], limits[1]), at, keys, index)
-	_changed("項目の値を調整", before)
+	# 複数の帯を選んでいれば、同じ種類の帯にも同じ値を書く（AviUtl2 の説明書どおり。履歴は1回）。
+	var others := _write_selected_numbers(track, prop, shown)
+	_changed("選んだ帯の値をまとめて調整" if others > 0 else "項目の値を調整", before)
 	if prop == channel:
 		_property_details_dirty = true
 		if _group_view.is_empty():
 			_refresh_property_details.call_deferred()
+
+
+# 複数選択の一括変更で書く相手：選んだ帯のうち、今の帯と同じ種類で、同じ項目を持ち、施錠・保護されていない帯。
+func _selected_number_targets(current: Dictionary, prop: String) -> Array[Dictionary]:
+	var targets: Array[Dictionary] = []
+	if _band_selection.size() < 2 or not _band_selection.has(current.get("id", "")):
+		return targets
+	for track: Dictionary in shot.tracks:
+		if track.id == current.id or not _band_selection.has(track.id) or track.kind != current.kind \
+				or not _can_edit_target(track):
+			continue
+		if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
+			continue
+		if Cuts.MASK_CHANNELS.has(prop) and not track.get("mask") is Dictionary:
+			continue
+		targets.append(track)
+	return targets
+
+
+# 設定欄に入れた数（表示の値）を、ほかの選んだ帯にもそれぞれの再生位置のキーへ書く。書いた本数を返す。
+# キーがあって再生位置にキーが無い帯は、今の帯と同じ決まり（自動キーが入なら足す、切なら書かない）に従う。
+func _write_selected_numbers(current: Dictionary, prop: String, shown: float) -> int:
+	var written := 0
+	for track: Dictionary in _selected_number_targets(current, prop):
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		var at := _key_time(track)
+		var index := _camera_key_at(keys, at)
+		if not _can_write_number(track, keys, index):
+			continue
+		var schema: Dictionary = Cuts.settings_for(track)
+		var sampled: float = _property_at(track, prop, schema[prop], _property_sample_time(track))
+		var limits := _property_row_range(track, prop, sampled)
+		var value := _panel_input(track, prop, shown)
+		if prop in ["filter_39_08", "filter_40_08"]:
+			value = minf(value, 0.3)
+		value = clampf(value, limits[0], limits[1])
+		if keys.is_empty() and Cuts.MASK_CHANNELS.has(prop):
+			track.mask[prop.trim_prefix("mask_")] = value
+		else:
+			_write_playhead_number(track, prop, value, at, keys, index)
+		written += 1
+	return written
 
 
 # 入力を終えたら詳細欄も同じキーに追従させる。
