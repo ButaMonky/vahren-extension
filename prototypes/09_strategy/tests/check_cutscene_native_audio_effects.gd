@@ -573,5 +573,7 @@ func _check(ok: bool, label: String) -> bool:
 
 # 試験集計と終了コードを返す。
 func _finish() -> void:
+	# 止めた音の再生部品は音のスレッドが手放すまで少し残る。待たずに終わると「漏れ」の警告で CI が失敗する。
+	await create_timer(0.5).timeout
 	print("check_cutscene_native_audio_effects: 成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed > 0))
