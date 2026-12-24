@@ -18,7 +18,7 @@ static func kind_for(title: String, as_effect := false) -> String:
 		return ""
 	if title == "シーンチェンジ" or title.ends_with("(シーンチェンジ)"):
 		return "" if as_effect else TRANSITION
-	if title in ["音量フェード", "モノラル化", "音量調整"]:
+	if title in ["音量フェード", "モノラル化", "音量調整", "エコー", "残響", "音の高さ"]:
 		return AUDIO_EFFECT if as_effect else AUDIO
 	if as_effect:
 		return EFFECT

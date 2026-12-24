@@ -61,7 +61,9 @@ func _run() -> void:
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
-	var audio := [["音声効果", ["音量フェード", "モノラル化", "音量調整"]]]
+	var audio := [["音声効果", ["音量フェード", "モノラル化", "音量調整",
+		# 実機に無い自前の音の効果（#1389、作者の決定）。
+		"エコー", "残響", "音の高さ"]]]
 	for extent in [Vector2i(1920,1080), Vector2i(1366,768)]:
 		root.size = extent
 		root.content_scale_size = extent
@@ -107,7 +109,7 @@ func _run() -> void:
 	await _settle()
 	board.select_track(1)
 	await _settle()
-	var expected := [["会話",[["声",["音量調整"]]]],["音声効果",["音量フェード"]]]
+	var expected := [["会話",[["声",["音量調整"]]]],["音声効果",["音量フェード","エコー","残響","音の高さ"]]]
 	var custom := await _open(board, 1)
 	_check(_tree(_sub(custom, FILTER)) == expected, "表示順・二階層・非表示を反映")
 	custom.hide()
@@ -117,7 +119,7 @@ func _run() -> void:
 		dialog = Order.open(board, "object")
 		await _settle()
 		for row in dialog.rows.get_children():
-			if row.get_child(1).text in ["音量フェード", "音量調整"]:
+			if row.get_child(1).text in ["音量フェード", "音量調整", "エコー", "残響", "音の高さ"]:
 				row.get_child(0).button_pressed = not hidden
 		dialog.confirmed.emit()
 		await _settle()

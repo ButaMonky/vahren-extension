@@ -3742,6 +3742,7 @@ func seek(seconds: float) -> void:
 			var pick := clampi(int(Choice.filled_properties(track.get("properties", {})).preview_pick), 0, track.items.size() - 1)
 			elapsed_waits[i] += ChoicePlay.selected_seconds(track, pick)
 	_preview_clock = Clock.preview_at(_preview_stops, elapsed_waits, duration, time)
+	_preview_audio_seek = true
 	_render_time()
 
 
@@ -3759,7 +3760,8 @@ func _render_time() -> void:
 		"play_loops": _playing and _preview_clock.waiting}
 	_histogram.timing = clock
 	_sync_script_sound()
-	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
+	_canvas.seek(time, _playing and not _preview_clock.waiting, clock, _preview_audio_seek)
+	_preview_audio_seek = false
 	if _scene_player.is_visible_in_tree():
 		_scene_player.sync_frame(clock)
 	_sync_preview_choice()
@@ -4281,8 +4283,13 @@ func _finish_preview_hold() -> void:
 	var target := Clock.label_time(shot, goto) if not goto.is_empty() else -1.0
 	if target >= 0.0:
 		Clock.jump(_preview_clock, _preview_stops, target)
+		_preview_audio_seek = true
 	else:
 		Clock.release(_preview_clock)
+
+
+# 次の採時は時刻を指定した移動なので、音の響きを残さない。
+var _preview_audio_seek := false
 
 
 # 下見で選択画面に止まっているあいだ、カーソル（または選んだ項目）を舞台に出す。
@@ -7253,6 +7260,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		return
 	var no_key: Array = Cuts.no_key_channels(track.kind)
 	var movable := Cuts.channels_for(track)
+	if track.get("filter_name", "") in Cuts.AudioEffects.FIXED_TITLES:
+		no_key = no_key + filter_rows
 	# 文字列の設定は、専用の欄（本文・色・画像など）で編集する。
 	var dedicated: Array = ["text", "align", "name_plate_color"] if track.kind == "text" \
 		else (["color", "border_color", "image"] if track.kind == "message_window" else [])
@@ -7397,6 +7406,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 
 
 # X/Y だけは固定値の直接入力から隣の直接入力に移れる。
+	if track.get("filter_name", "") in Cuts.AudioEffects.FIXED_TITLES:
+		rows.add_child(Cuts.AudioEffects.note(track.filter_name))
+
 func _fixed_xy_tab(event: InputEvent, source: PropertySlider, id: String, prop: String) -> void:
 	if not event is InputEventKey or event.keycode != KEY_TAB or not event.pressed or event.echo \
 			or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
