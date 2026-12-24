@@ -18,6 +18,6 @@ C++ の地図切替（`Battle::switch_map`）は前の地図の移動の命令�
 - check_battle_ai_script 76/0、check_durable_map_switch 37/0、check_battle_checkpoint 26/0、check_issue_2770_switch_classic 18/0、
   check_battle_event_entry 74/0、check_gimmick_person_march 83/0
 
-## 残り
+## レビュー後の追加
 - 台本の説明 BATTLE-AI-SCRIPT.md の入口の表に、切替で取り消された移動は on_arrive・on_move_timeout を呼ばないことを追記した。
 - レビューの指摘で、人の操作に変わった軍の部隊は戻さない（_check_moves と同じ決まり）ようにした。
