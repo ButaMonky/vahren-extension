@@ -488,6 +488,9 @@ func seek(time: float, playing := false, clock := {}, seek_audio := false) -> vo
 		# カメラ等は他の帯へ戻れるよう、絵を決める前に外す。参照の帯は音を残す。
 		document.tracks = shot.get("tracks", []).filter(func(track: Dictionary) -> bool:
 			return track.kind == Cuts.COMPOSITION or not _preview_hidden.has(track.id))
+		# 目を閉じた帯にも付いていけるようにし、目を閉じたGPU粒子は立ち絵を消さない。
+		document.link_tracks = shot.get("tracks", []).filter(func(track: Dictionary) -> bool:
+			return track.kind != Cuts.GPU_PARTICLE or not _preview_hidden.has(track.id))
 	var sounds: Array = []
 	_sample_count = 0
 	ScriptShader.forget(get_instance_id())
@@ -1160,13 +1163,13 @@ func _sync_gpu_bands(frames: Array) -> bool:
 		var input := [frame.source, frame.track.gpu]
 		if not link.is_empty():
 			# 付いていく先の帯の動き・絵と、帯の時刻が変わったときだけ粒を作り直す（パーティクル拡張②④）。
-			input.append_array([link.target, frame.track.start, frame.track.end, frame.track.get("key_start"),
+			input.append_array([link.target, link.get("follow", {}), frame.track.start, frame.track.end, frame.track.get("key_start"),
 				frame.track.get("keys", {}), frame.track.get("properties", {})])
 		if entry.input != input:
 			entry.input = input.duplicate(true)
 			var settings: Dictionary = frame.track.gpu
 			var texture := _texture(frame.source) if not frame.source.is_empty() else null
-			entry.linked = {} if link.is_empty() else Cuts.gpu_linked(frame.track, link.target)
+			entry.linked = {} if link.is_empty() else Cuts.gpu_linked(frame.track, link.target, link.get("follow", {}))
 			if not entry.linked.is_empty():
 				settings = entry.linked.gpu
 				if entry.linked.object:
@@ -1175,6 +1178,8 @@ func _sync_gpu_bands(frames: Array) -> bool:
 			entry.problem = linked_problem if not linked_problem.is_empty() \
 				else particles.setup(settings, texture, _texture, _gpu_font)
 			var wipe: Sprite2D = entry.wipe
+			# 付いていく指定を外した帯に、前の写しの位置を残さない。
+			wipe.position = Vector2.ZERO
 			wipe.texture = particles.source_texture
 			wipe.visible = entry.problem.is_empty() and not particles.config.emitter.get("wipe", {}).is_empty()
 			wipe.material = particles.wipe_material() if wipe.visible else null
@@ -2639,7 +2644,11 @@ func _refresh_frame() -> void:
 				# 舞台の物から出す帯の「消えていく写し」は、立ち絵を描かなくなってから、人物の今の位置に描く。
 				var link: Dictionary = frame.get("gpu_link", {})
 				entry.wipe.modulate.a = opacity * float(link.get("target_opacity", 1.0)) if link.get("hiding", false) else 0.0
-				entry.wipe.position = entry.node.emitter_offset(float(frame.offset))
+				# 写しは人物の位置に置く（帯の元の道筋でずらした分は含めない）。
+				var shift := Vector2.ZERO
+				if not linked.own_keys.is_empty():
+					shift = Cuts.Gpu.path_at(linked.own_keys, float(frame.offset))[0]
+				entry.wipe.position = entry.node.emitter_offset(float(frame.offset)) - shift
 	if _composition_layer != null:
 		var view := _stage_view()
 		_composition_layer.position = view.origin

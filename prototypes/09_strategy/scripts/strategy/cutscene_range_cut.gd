@@ -98,6 +98,10 @@ static func apply(board: Control, command: String) -> void:
 			linked[item.followup.parent] = true
 		if item.has("bone_emitter"):
 			linked[item.bone_emitter.portrait] = true
+		if item.get("kind") == Cuts.GPU_PARTICLE:
+			var link := Cuts.gpu_link_ids(item)
+			linked[link.object] = true
+			linked[link.attach] = true
 	var serial := 0
 	var skipped_locked := false
 	for source: Dictionary in draft.tracks:
@@ -109,7 +113,7 @@ static func apply(board: Control, command: String) -> void:
 		if source.start < end - EPS:
 			if source.start < first - EPS or source.end > end + EPS:
 				if linked.has(source.id) or source.has("followup"):
-					board._show_track_status("粒子の連鎖や発生元に使う帯は分割できません。")
+					board._show_track_status("粒子の連鎖や発生元、GPU粒子の参照先に使う帯は分割できません。")
 					return
 			for edge: float in [first, end]:
 				if edge <= part.start + EPS or edge >= part.end - EPS:

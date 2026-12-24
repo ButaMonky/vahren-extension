@@ -38,6 +38,10 @@ static func plan(board: Control, at: float, selection: Dictionary, focus: int) -
 		reserved[track.get("split_group", track.id)] = true
 		if ids.has(track.get("bone_emitter", {}).get("portrait", "")):
 			return {"problem": "粒子の発生に使う立ち絵は、粒子帯で骨の指定を外してから分割してください。"}
+		if track.get("kind") == Cuts.GPU_PARTICLE:
+			var link := Cuts.gpu_link_ids(track)
+			if ids.has(link.object) or ids.has(link.attach):
+				return {"problem": "GPU粒子が使う帯は、発生源と付いていく先を外してから分割してください。"}
 		if ids.has(track.get("followup", {}).get("parent", "")) or (ids.has(track.id) and track.has("followup")):
 			return {"problem": "粒子連鎖で使う帯は、連鎖の設定を外してから分割してください。"}
 		var group := Groups.group_of(track)

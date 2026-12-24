@@ -338,6 +338,8 @@ static func split_track(shot: Dictionary, index: int, at: float, new_id: String)
 		return {"shot": {}, "problem": "粒子連鎖で使う帯は、連鎖の設定を外してから分割してください。"}
 	if bone_emitter_uses(shot, original.id):
 		return {"shot": {}, "problem": "粒子の発生に使う立ち絵は、粒子帯で骨の指定を外してから分割してください。"}
+	if gpu_link_uses(shot, original.id):
+		return {"shot": {}, "problem": "GPU粒子が使う帯は、発生源と付いていく先を外してから分割してください。"}
 	var halves := split_parts(original, at, new_id)
 	var left := halves[0]
 	var right := halves[1]
@@ -1574,7 +1576,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				items.append(copy)
 	for entry: Dictionary in composites:
 		_add_composite(shot, entry, groups, clock, result, cameras, camera_depths)
-	_hide_wiped_objects(shot, at, result)
+	_hide_wiped_objects(shot, at, duration, clock, wait_onsets, result)
 	if has_followup:
 		_sample_followups(shot, at, result, origins, clock, timeline)
 	if camera_shake != Vector2.ZERO:
@@ -1817,6 +1819,7 @@ static func _active_composites(shot: Dictionary, at: float, duration: float, tim
 		entry.span = span
 		entry.shot = inner.shot
 		entry.shot["sound_scene"] = shot.get("sound_scene", shot)
+		entry.shot["link_tracks"] = _link_tracks(shot)
 		entry.members = inner.members
 		result.append(entry)
 	return result
@@ -1956,10 +1959,13 @@ static func _filter_object_split(shot: Dictionary, at: float, duration: float, c
 				lower.append(track)
 	var inner := shot.duplicate()
 	inner.tracks = upper
+	# GPU粒子の発生源・付いていく先は、分ける前の台本の帯から探す。
+	inner.link_tracks = _link_tracks(shot)
 	# 子画面の中のスクリプトの getaudio は、元の場面の音の帯を読む（子画面には音の帯が無いため）。
 	inner.sound_scene = shot.get("sound_scene", shot)
 	var outer := shot.duplicate()
 	outer.tracks = lower
+	outer.link_tracks = _link_tracks(shot)
 	var compositions: Array[Dictionary] = []
 	if not buffer_reader(chosen).is_empty():
 		compositions.append(_layer_composition(chosen.id, inner, at, _reader_filters(chosen, chosen_time, clock)))
@@ -2036,7 +2042,7 @@ static func _add_previous_object(shot: Dictionary, track: Dictionary, at: float,
 				filters.append(item)
 	var slot: int = result.compositions.size()
 	result.compositions.append({"id": track.id, "shot": {"duration": shot.get("duration", 0.0), "layer_order": "free", "tracks": tracks,
-		"sound_scene": shot.get("sound_scene", shot)},
+		"sound_scene": shot.get("sound_scene", shot), "link_tracks": _link_tracks(shot)},
 		"time": at, "opacity": clampf(float(pose.get("opacity", 1.0)), 0.0, 1.0), "mask": {}, "blend": track.get("blend", "normal"),
 		"placement": composition_placement(pose), "outline": {}, "filters": filters, "silent": true})
 	result.order.append({"kind": COMPOSITION, "slot": slot, "id": track.id})
@@ -2754,6 +2760,19 @@ static func gpu_link_ids(track: Dictionary) -> Dictionary:
 	return {"object": source, "attach": follow, "is_object": emitter is Dictionary and emitter.get("kind") == "object"}
 
 
+# 参照先を探す帯の一覧。子画面に分けた台本は、分ける前の帯の一覧を link_tracks に持つ。
+static func _link_tracks(shot: Dictionary) -> Array:
+	return shot.get("link_tracks", shot.get("tracks", []))
+
+
+# 一覧から ID の帯を探す。無ければ空の辞書。
+static func _find_track(tracks: Array, id: String) -> Dictionary:
+	for track: Dictionary in tracks:
+		if track.get("id") == id:
+			return track
+	return {}
+
+
 # 台本の検査：参照する帯が同じ場面にあり、自分自身でなく、付いていける種類かを確かめる。
 static func _gpu_link_problem(track: Dictionary, by_id: Dictionary) -> String:
 	var ids := gpu_link_ids(track)
@@ -2796,23 +2815,24 @@ static func gpu_object_problem(track: Dictionary, target: Dictionary) -> String:
 
 
 # 再生の1コマ：GPU粒子の帯が参照する帯を、描く側（canvas）が粒を作り直すときに使えるよう付ける。
+# target は発生源の絵（object）か付いていく先、follow は object の帯が別に指定した付いていく先。
 static func _gpu_link_frame(shot: Dictionary, track: Dictionary, frame: Dictionary) -> void:
 	var ids := gpu_link_ids(track)
 	var id: String = ids.object if ids.is_object else ids.attach
 	if id.is_empty() and not ids.is_object:
 		return
-	var target := {}
-	for other: Dictionary in shot.get("tracks", []):
-		if other.get("id") == id:
-			target = other
-			break
-	frame["gpu_link"] = {"target": target, "target_opacity": 1.0, "hiding": false}
+	var tracks := _link_tracks(shot)
+	var link := {"target": _find_track(tracks, id), "target_opacity": 1.0, "hiding": false}
+	if ids.is_object and not String(ids.attach).is_empty():
+		link["follow"] = _find_track(tracks, ids.attach)
+	frame["gpu_link"] = link
 
 
 # ワイプが始まった後は、発生源の立ち絵を描かない（GPU帯の中の「消えていく写し」が代わりに描く）。
 # 帯が終わった後も、付ける先の人物は消えたままにする。写しの不透明度に、立ち絵のその時の不透明度を渡す。
-static func _hide_wiped_objects(shot: Dictionary, at: float, result: Dictionary) -> void:
-	var tracks: Array = shot.get("tracks", [])
+static func _hide_wiped_objects(shot: Dictionary, at: float, duration: float, clock: Dictionary, waits: Dictionary,
+		result: Dictionary) -> void:
+	var tracks := _link_tracks(shot)
 	for track: Dictionary in tracks:
 		if track.get("kind") != GPU_PARTICLE or not track.get("gpu") is Dictionary:
 			continue
@@ -2821,36 +2841,65 @@ static func _hide_wiped_objects(shot: Dictionary, at: float, result: Dictionary)
 		var wipe: Variant = emitter.get("wipe", {}) if emitter is Dictionary else {}
 		if not ids.is_object or String(ids.object).is_empty() or not wipe is Dictionary or wipe.is_empty():
 			continue
-		if at < maxf(float(track.start), key_origin(track) + float(wipe.get("start", 0.0))):
-			continue
-		var target := {}
-		for other: Dictionary in tracks:
-			if other.get("id") == ids.object:
-				target = other
-				break
+		var target := _find_track(tracks, ids.object)
 		if not gpu_object_problem(track, target).is_empty():
 			continue
-		var target_opacity := 1.0
+		var band := {}
+		for frame: Dictionary in result.gpu_particles:
+			if frame.id == track.id and frame.has("gpu_link"):
+				band = frame
+		# ワイプが進む時刻（待ち・時間制御を適用した帯の中の秒）で判定し、写しと立ち絵の切り替えをそろえる。
+		var offset: float = band.offset if not band.is_empty() \
+			else _gpu_band_offset(shot, track, at, duration, clock, waits)
+		if offset < float(wipe.get("start", 0.0)):
+			continue
+		# 立ち絵が別の子画面にあるときは、帯の値から不透明度を読む。
+		var age := at - key_origin(target)
+		var target_opacity := clampf(float(_track_pose(target, age).get("opacity", 1.0)), 0.0, 1.0)
 		for portrait: Dictionary in result.portraits:
 			if portrait.id == ids.object:
-				target_opacity = clampf(float(portrait.pose.get("opacity", 1.0)), 0.0, 1.0)
+				# 同じ人物にワイプが2本あっても、隠す前の不透明度を使う。
+				if not portrait.has("opacity_before_particles"):
+					portrait["opacity_before_particles"] = clampf(float(portrait.pose.get("opacity", 1.0)), 0.0, 1.0)
+				target_opacity = portrait.opacity_before_particles
 				portrait.pose.opacity = 0.0
 				portrait["hidden_by_particles"] = track.id
-		for band: Dictionary in result.gpu_particles:
-			if band.id == track.id and band.has("gpu_link"):
-				band.gpu_link.target_opacity = target_opacity
-				band.gpu_link.hiding = true
+		if not band.is_empty():
+			band.gpu_link.target_opacity = target_opacity
+			band.gpu_link.hiding = true
 
 
-# 付いていく先の帯の動き（その帯自身のキーだけ）を、GPU帯の時間の範囲で調べて position_keys に直す。
-# 帯の基準＝GPU帯の開始時の付ける先の姿勢。object の発生源は付ける先の回転・拡大も帯に掛ける（絵の形に重ねる）。
+# この場面に描く帯が無いとき（帯の終了後・別の子画面）の、GPU帯の中の時刻。始まる前は -INF。
+static func _gpu_band_offset(shot: Dictionary, track: Dictionary, at: float, duration: float, clock: Dictionary,
+		waits: Dictionary) -> float:
+	var whole := shot.duplicate()
+	whole.tracks = _link_tracks(shot)
+	var start := float(track.start)
+	var position := at if at >= start else float(waits.get(track.id, at))
+	var timing := ObjectControl.time_controls(whole)
+	if not timing.is_empty() and _time_controlled(track):
+		position = ObjectControl.map_time(timing, Layers.of(whole, track), at, duration)
+	if position < start:
+		return -INF
+	return Motion.key_time(track, position, clock) - key_origin(track)
+
+
+# 付いていく先の帯の動き（その帯自身のキーだけ）を、GPU帯の時間の範囲で調べ、帯の元の道筋に足して position_keys にする。
+# 帯の基準＝GPU帯の開始時の付ける先の姿勢。object の発生源は絵の帯の回転・拡大も帯に掛ける（絵の形に重ねる）。
+# follow は object の帯に別の付いていく先があるときの帯（位置だけそちらに従う）。
 # 戻り値：gpu（粒を作る設定）、anchor（帯の原点を置く舞台の行列。帯自身の回転・拡大より外側）、
-# object（絵の左上を原点にするか）、source（発生源の PNG）、problem（帯の問題）。
-static func gpu_linked(track: Dictionary, target: Dictionary) -> Dictionary:
+# object（絵の左上を原点にするか）、source（発生源の PNG）、own_keys（帯の元の道筋）、problem（帯の問題）。
+static func gpu_linked(track: Dictionary, target: Dictionary, follow := {}) -> Dictionary:
 	var gpu: Dictionary = track.get("gpu", {}).duplicate(true)
 	var ids := gpu_link_ids(track)
+	var own_keys: Array = gpu.get("position_keys", []) if gpu.get("position_keys") is Array else []
 	var out := {"gpu": gpu, "anchor": Transform2D.IDENTITY, "object": bool(ids.is_object), "source": "",
-		"problem": gpu_object_problem(track, target)}
+		"own_keys": own_keys, "problem": gpu_object_problem(track, target)}
+	var mover := target
+	if ids.is_object and not String(ids.attach).is_empty() and ids.attach != target.get("id"):
+		mover = follow
+	if out.problem.is_empty() and not String(ids.attach).is_empty() and mover.is_empty():
+		out.problem = "付いていく先の帯「%s」が、この場面の同じ範囲にありません。" % ids.attach
 	if not out.problem.is_empty() or target.is_empty():
 		return out
 	if ids.is_object:
@@ -2861,35 +2910,52 @@ static func gpu_linked(track: Dictionary, target: Dictionary) -> Dictionary:
 		offset = Vector2(float(attach.get("x", 0.0)), float(attach.get("y", 0.0)))
 	var start := float(track.start)
 	var end := float(track.end)
-	var base := _track_pose(target, start - key_origin(target))
+	var base := _track_pose(mover, start - key_origin(mover))
 	var base_point := Vector2(float(base.get("x", 0.0)), float(base.get("y", 0.0)))
 	var target_linear := Transform2D.IDENTITY
 	if ids.is_object:
-		target_linear = Transform2D(deg_to_rad(float(base.get("rotation", 0.0))), Vector2.ONE * float(base.get("scale", 1.0)), 0.0, Vector2.ZERO)
+		var shape := _track_pose(target, start - key_origin(target))
+		target_linear = Transform2D(deg_to_rad(float(shape.get("rotation", 0.0))), Vector2.ONE * float(shape.get("scale", 1.0)), 0.0, Vector2.ZERO)
 	out.anchor = Transform2D(target_linear.x, target_linear.y, base_point + offset)
 	# 舞台の動き → 帯の単位：付ける先（object のとき）と帯自身の、開始時の回転・拡大を戻す。
 	var own := _track_pose(track, start - key_origin(track))
 	var band_linear := Transform2D(deg_to_rad(float(own.get("rotation", 0.0))), Vector2.ONE * float(own.get("scale", 1.0)), 0.0, Vector2.ZERO)
 	var linear := target_linear * band_linear
 	if absf(linear.determinant()) < 1e-6:
-		gpu["position_keys"] = []
 		return out
 	var to_band := linear.affine_inverse()
-	var span := maxf(end - start, 0.0)
-	var count := mini(int(ceilf(span / GPU_ATTACH_STEP)) + 1, Gpu.MAX_KEYS)
 	var keys := []
-	var previous := -INF
-	for i in count:
-		var t := start + (span * float(i) / float(count - 1) if count > 1 else 0.0)
-		var local := t - key_origin(track)
-		if local < 0.0 or local <= previous or local > 36000.0:
-			continue
-		var pose := _track_pose(target, t - key_origin(target))
+	for local: float in _gpu_path_times(start - key_origin(track), end - key_origin(track), own_keys):
+		var pose := _track_pose(mover, local + key_origin(track) - key_origin(mover))
 		var moved := to_band.basis_xform(Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0))) - base_point)
+		if not own_keys.is_empty():
+			moved += Gpu.path_at(own_keys, local)[0]
 		keys.append([local, clampf(moved.x, -100000.0, 100000.0), clampf(moved.y, -100000.0, 100000.0)])
-		previous = local
 	gpu["position_keys"] = keys
 	return out
+
+
+# 付いていく道筋を調べる時刻（帯の中の秒）：1/30 秒ごとの時刻と、帯の元の道筋のキーの時刻。MAX_KEYS 個まで。
+static func _gpu_path_times(first: float, last: float, own_keys: Array) -> Array[float]:
+	var span := maxf(last - first, 0.0)
+	var count := mini(int(ceilf(span / GPU_ATTACH_STEP)) + 1, maxi(2, Gpu.MAX_KEYS - own_keys.size()))
+	var all: Array[float] = []
+	for i in count:
+		all.append(first + (span * float(i) / float(count - 1) if count > 1 else 0.0))
+	for key: Array in own_keys:
+		all.append(float(key[0]))
+	all.sort()
+	var times: Array[float] = []
+	for t: float in all:
+		if t >= 0.0 and t <= 36000.0 and (times.is_empty() or t - times.back() > 1e-6):
+			times.append(t)
+	if times.size() <= Gpu.MAX_KEYS:
+		return times
+	# 元の道筋のキーが多くて収まらないときは、全体を同じ間隔で調べ直す。
+	var even: Array[float] = []
+	for i in Gpu.MAX_KEYS:
+		even.append(lerpf(times[0], times.back(), float(i) / float(Gpu.MAX_KEYS - 1)))
+	return even
 
 
 # この立ち絵を消すと発生元が失われるため、先に使用中の粒子帯を確認する。

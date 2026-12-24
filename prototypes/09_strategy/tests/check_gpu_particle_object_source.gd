@@ -6,7 +6,16 @@ extends SceneTree
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const Gpu := preload("res://scripts/strategy/cutscene_gpu_particles.gd")
 const Presets := preload("res://scripts/strategy/cutscene_gpu_presets.gd")
+const Split := preload("res://scripts/strategy/cutscene_band_split.gd")
+const Clipboard := preload("res://scripts/strategy/cutscene_band_clipboard.gd")
+const ObjectControl := preload("res://scripts/strategy/cutscene_object_control.gd")
 const FIGURE := "res://assets/chips/knight_0.png"
+
+
+# 分割の下調べに必要なだけの、編集画面の代わり。
+class FakeBoard extends Control:
+	const TRACK_MIN_LENGTH := 0.1
+	var shot := {}
 
 var passed := 0
 var failed := 0
@@ -18,6 +27,13 @@ func _initialize() -> void:
 	_check_wipe_hides_portrait()
 	_check_old_scripts()
 	_check_preset()
+	_check_split()
+	_check_original_path()
+	_check_wipe_clock()
+	_check_object_with_attach()
+	_check_copy()
+	_check_two_wipes()
+	_check_sub_screens()
 	print("GPU粒子の舞台の物と付いていく先　成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed else 0)
 
@@ -176,6 +192,120 @@ func _check_preset() -> void:
 	var made := node.setup(settings, load(FIGURE))
 	_check(made.is_empty() and node.count > 0, "見本は立ち絵の絵から粒を作れる（%d個）%s" % [node.count, made])
 	node.free()
+
+
+# GPU粒子が使う帯は、骨・粒子の連鎖と同じく分割できない。
+func _check_split() -> void:
+	for gpu: Dictionary in [{"attach": {"target": "hero"}}, {"emitter": {"kind": "object", "target": "hero"}}]:
+		var scene := _scene(gpu)
+		var split := Cuts.split_track(scene, 0, 2.0, "half")
+		_check(split.shot.is_empty() and String(split.problem).contains("GPU粒子"), "参照される帯は分割しない：" + str(split.problem))
+		var board := FakeBoard.new()
+		board.shot = scene
+		var plan := Split.plan(board, 2.0, {"hero": true}, 0)
+		_check(String(plan.problem).contains("GPU粒子"), "まとめた分割も弾く：" + str(plan.problem))
+		board.free()
+	var free_split := Cuts.split_track(_scene({"attach": {"target": "hero"}}), 1, 2.0, "half")
+	_check(free_split.problem.is_empty(), "参照する側の GPU粒子の帯は分割できる：" + str(free_split.problem))
+
+
+# 付いていく道筋は、帯の元の道筋（見本の雪の y=-600 など）に足す。
+func _check_original_path() -> void:
+	var scene := _scene({"attach": {"target": "hero"}, "position_keys": [[0.0, 0.0, -600.0], [1.0, 100.0, -600.0]]})
+	scene.tracks[0].keys = {"x": [[1.0, 0.0, "linear"], [3.0, 300.0, "linear"]]}
+	var linked := Cuts.gpu_linked(scene.tracks[1], scene.tracks[0])
+	var keys: Array = linked.gpu.position_keys
+	_check(is_equal_approx(float(keys[0][2]), -600.0) and is_zero_approx(float(keys[0][1])), "始まりは元の道筋：%s" % str(keys[0]))
+	var half: Vector2 = Gpu.path_at(keys, 0.5)[0]
+	_check(half.is_equal_approx(Vector2(125.0, -600.0)), "途中は元の道筋と付ける先の合計：%s" % str(half))
+	_check(is_equal_approx(float(keys.back()[1]), 400.0) and is_equal_approx(float(keys.back()[2]), -600.0),
+		"終わりは元の端の値＋付ける先：%s" % str(keys.back()))
+	_check(Gpu.validate(linked.gpu).is_empty(), "合計した道筋も検査を通る：" + Gpu.validate(linked.gpu))
+	var many := []
+	for i in Gpu.MAX_KEYS:
+		many.append([i * 0.007, 0.0, 1.0])
+	scene.tracks[1].gpu.position_keys = many
+	var full := Cuts.gpu_linked(scene.tracks[1], scene.tracks[0])
+	_check(full.gpu.position_keys.size() <= Gpu.MAX_KEYS and Gpu.validate(full.gpu).is_empty(), "元のキーが多くても上限内")
+
+
+# 立ち絵を隠すかは、時間制御を適用した帯の時刻で決める。
+func _check_wipe_clock() -> void:
+	var scene := _scene({"behavior": "explode", "emitter": {"kind": "object", "target": "hero",
+		"wipe": {"start": 0.2, "duration": 1.2}}})
+	for i in scene.tracks.size():
+		scene.tracks[i].layer = i + 1
+	var control := {"kind": ObjectControl.TIME_CONTROL, "id": "clock", "start": 0.0, "end": 4.0, "layer": 0,
+		"properties": {"position": 0.5 * ObjectControl.FPS}}
+	scene.tracks.push_front(control)
+	var held := Cuts.sample(scene, 2.5)
+	_check(_hero(held).pose.opacity == 1.0, "時間制御で帯がワイプ前なら立ち絵を描く")
+	control.properties.position = 2.0 * ObjectControl.FPS
+	var ahead := Cuts.sample(scene, 1.1)
+	_check(_hero(ahead).pose.opacity == 0.0 and ahead.gpu_particles[0].gpu_link.hiding, "帯がワイプ中なら立ち絵を隠す")
+
+
+# object の発生源でも、attach.target があれば位置はそちらに付く。
+func _check_object_with_attach() -> void:
+	var scene := _scene({"emitter": {"kind": "object", "target": "hero"}, "attach": {"target": "guide"}})
+	scene.tracks.append({"kind": "portrait", "id": "guide", "start": 0.0, "end": 4.0, "source": FIGURE,
+		"properties": {"x": 100.0, "y": 200.0, "scale": 1.0},
+		"keys": {"x": [[1.0, 100.0, "linear"], [3.0, 400.0, "linear"]]}})
+	var frame: Dictionary = Cuts.sample(scene, 2.0).gpu_particles[0]
+	_check(frame.gpu_link.target.id == "hero" and frame.gpu_link.follow.id == "guide", "絵と付ける先の両方が付く")
+	var linked := Cuts.gpu_linked(frame.track, frame.gpu_link.target, frame.gpu_link.follow)
+	_check(linked.source == FIGURE and linked.anchor.origin.is_equal_approx(Vector2(100.0, 200.0))
+		and is_equal_approx(linked.anchor.x.x, 6.0) and is_equal_approx(float(linked.gpu.position_keys.back()[1]), 50.0),
+		"位置は attach の帯、絵と拡大は object の帯：%s %s" % [str(linked.anchor), str(linked.gpu.position_keys.back())])
+	_check(not Cuts.gpu_linked(frame.track, frame.gpu_link.target).problem.is_empty(), "付ける先が見つからなければ帯の問題")
+	var lost := Cuts.gpu_linked(_scene({"attach": {"target": "gone"}}).tracks[1], {})
+	_check(String(lost.problem).contains("gone"), "付いていく先が無ければ帯の問題：" + str(lost.problem))
+
+
+# 複製・貼り付けは参照を新しい帯へ付け替える。
+func _check_copy() -> void:
+	var scene := _scene({"emitter": {"kind": "object", "target": "hero"}, "attach": {"target": "hero"}})
+	var both := Clipboard.duplicate_bands(scene, {"hero": true, "dust": true}, "dust", true)
+	_check(both.problem.is_empty(), "複製できる：" + str(both.problem))
+	var copy := Cuts._find_track(both.shot.tracks, both.primary)
+	_check(copy.gpu.emitter.target != "hero" and both.ids.has(copy.gpu.emitter.target)
+		and copy.gpu.attach.target == copy.gpu.emitter.target, "一緒に複製した帯を指す")
+	var alone := Clipboard.duplicate_bands(scene, {"dust": true}, "dust", true)
+	copy = Cuts._find_track(alone.shot.tracks, alone.primary)
+	_check(copy.gpu.emitter.target == "hero" and copy.gpu.attach.target == "hero", "同じ場面の参照先は元のまま")
+	var other := {"duration": 4.0, "layer_order": "free", "tracks": []}
+	var pasted := Clipboard.paste(other, Clipboard.capture(scene, {"dust": true}), 0.0, false)
+	_check(pasted.problem.is_empty(), "別の場面へ貼れる：" + str(pasted.problem))
+	if pasted.problem.is_empty():
+		copy = pasted.shot.tracks[0]
+		_check(copy.gpu.emitter.target == "" and not copy.gpu.has("attach"), "別の場面では参照を外す")
+	_check(scene.tracks[1].gpu.emitter.target == "hero", "元の帯は変えない")
+
+
+# 同じ人物にワイプが2本あっても、隠す前の不透明度を使う。
+func _check_two_wipes() -> void:
+	var gpu := {"behavior": "explode", "emitter": {"kind": "object", "target": "hero", "wipe": {"duration": 1.0}}}
+	var scene := _scene(gpu)
+	scene.tracks[0].properties.opacity = 0.8
+	var second: Dictionary = scene.tracks[1].duplicate(true)
+	second.id = "dust2"
+	scene.tracks.append(second)
+	var bands: Array = Cuts.sample(scene, 1.5).gpu_particles
+	_check(bands.size() == 2 and is_equal_approx(bands[1].gpu_link.target_opacity, 0.8), "2本目も 0.8 を受け取る")
+
+
+# 画像合成で帯と付ける先が別の子画面に分かれても、見つけて立ち絵を隠す。
+func _check_sub_screens() -> void:
+	var scene := _scene({"behavior": "explode", "emitter": {"kind": "object", "target": "hero", "wipe": {"duration": 1.0}}})
+	scene.tracks[0].layer = 1
+	scene.tracks[1].layer = 3
+	scene.tracks.insert(1, {"kind": Cuts.IMAGE_COMPOSITE, "id": "merge", "start": 0.0, "end": 4.0, "layer": 2})
+	var outer := Cuts.sample(scene, 1.5)
+	_check(outer.compositions.size() == 1 and outer.gpu_particles.is_empty(), "帯は子画面に分かれる")
+	_check(_hero(outer).pose.opacity == 0.0, "別の子画面の帯のワイプでも立ち絵を隠す")
+	var inner := Cuts.sample(outer.compositions[0].shot, 1.5)
+	var link: Dictionary = inner.gpu_particles[0].gpu_link
+	_check(link.target.get("id") == "hero" and link.hiding, "子画面から元の台本の立ち絵を見つける")
 
 
 func _check(ok: bool, label: String) -> bool:

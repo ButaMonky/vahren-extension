@@ -629,7 +629,11 @@ func emitter_offset(t: float) -> Vector2:
 
 # 発生源の位置（キーの道筋）と、その速さ。
 func _emitter_at(t: float) -> Array:
-	var keys: Array = config.position_keys
+	return path_at(config.position_keys, t)
+
+
+# 道筋 [時刻, x, y] の、時刻 t の位置と速さ（間は直線、外側は端の値）。付いていく帯が元の道筋を読むのにも使う。
+static func path_at(keys: Array, t: float) -> Array:
 	if keys.is_empty():
 		return [Vector2.ZERO, Vector2.ZERO]
 	var prev: Array = keys[0]

@@ -103,6 +103,8 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 					band.get("bone_emitter", {}).get("portrait", "")]:
 				if not ref.is_empty() and not names.has(ref):
 					return {"problem": "別の場面へは参照先の帯「%s」も一緒にコピーしてください。" % ref}
+	if not same_scene:
+		_drop_gpu_links(copies, names)
 	var ids := {}
 	var first := INF
 	_remap_references(copies, names)
@@ -169,6 +171,26 @@ static func _remap_references(copies: Array[Dictionary], names: Dictionary) -> v
 			track.followup.parent = names[track.followup.parent]
 		if track.has("bone_emitter") and names.has(track.bone_emitter.portrait):
 			track.bone_emitter.portrait = names[track.bone_emitter.portrait]
+		if track.get("kind") == Cuts.GPU_PARTICLE:
+			var emitter: Dictionary = track.gpu.get("emitter", {})
+			if names.has(emitter.get("target", "")):
+				emitter.target = names[emitter.target]
+			var attach: Dictionary = track.gpu.get("attach", {})
+			if names.has(attach.get("target", "")):
+				attach.target = names[attach.target]
+
+
+# 別の場面へ貼るとき、一緒にコピーしなかった帯への GPU粒子の参照は外す（発生源は選び直す）。
+static func _drop_gpu_links(copies: Array[Dictionary], names: Dictionary) -> void:
+	for track: Dictionary in copies:
+		if track.get("kind") != Cuts.GPU_PARTICLE:
+			continue
+		var emitter: Dictionary = track.gpu.get("emitter", {})
+		if emitter.has("target") and not names.has(emitter.target):
+			emitter.target = ""
+		var attach: Dictionary = track.gpu.get("attach", {})
+		if not attach.is_empty() and not names.has(attach.get("target", "")):
+			track.gpu.erase("attach")
 
 
 # 元の段の直下に同じ時刻で挿入する。鍵付きも含め、クリップボードは変更しない。
