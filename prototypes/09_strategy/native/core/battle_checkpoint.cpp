@@ -905,6 +905,55 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	return writer.valid ? std::move(writer.bytes) : std::vector<uint8_t>{};
 }
 
+// 途中保存に入らない、登録した型・状態の欄を from から to へ写す（先頭から型 count 個、状態 effects 個。並びは同じ前提）。
+// restore_checkpoint（今の値を残す）と adopt_registered（地図切替の後の読み戻しで作る新しい計算、#2817）で同じ欄を使う。
+void Battle::keep_registered(const Battle &from, size_t count, size_t effects) {
+	Battle &to = *this;
+	// 保存しない対象選び・補助の技・目印は、登録し直した今の値を残す。
+	for (size_t i = 0; i < count; i++) {
+		to.types[i].target = from.types[i].target;
+		// 範囲の当たり・回復が対象の指定を使うか（#1792）も型の記録に入らないので、登録した今の値を残す。
+		to.types[i].target_enabled = from.types[i].target_enabled;
+		to.types[i].ally_buff = from.types[i].ally_buff;
+		// friendly_fire も型の記録に入らないので、登録した今の値を残す（以前は復元で 0 に戻っていた）。
+		to.types[i].friendly_fire = from.types[i].friendly_fire;
+		// 新方式の能力・技の欄も型の記録に入らないので、登録した今の値を残す。
+		to.types[i].vt = from.types[i].vt;
+		// 動き方の欄（#1813）も型の記録に入らないので、登録した今の値を残す。
+		to.types[i].move_tuning = from.types[i].move_tuning;
+		// 原作式の技の番号と距離も型の記録に入らないので、登録した今の値を残す（#1493）。
+		to.types[i].classic_skill = from.types[i].classic_skill;
+		to.types[i].classic_range_min = from.types[i].classic_range_min;
+		to.types[i].classic_check = from.types[i].classic_check;
+		to.types[i].classic_summon_max = from.types[i].classic_summon_max;
+		to.types[i].classic_summon_max_set = from.types[i].classic_summon_max_set;
+		to.types[i].test_special_target = from.types[i].test_special_target;
+		// 1人に複数の技（#1797）と gun_delay（#1824）も型の記録に入らないので、登録した今の値を残す
+		//   （以前は復元でほかの技が消えていた。#1824 の試験で見つけた）。
+		to.types[i].classic_alternates = from.types[i].classic_alternates;
+		to.types[i].classic_gun_key = from.types[i].classic_gun_key;
+		to.types[i].classic_gun_delay = from.types[i].classic_gun_delay;
+		to.types[i].classic_opening_summon = from.types[i].classic_opening_summon;
+		// 突撃（#1929）も型の記録に入らないので、登録した今の値を残す。
+		to.types[i].classic_charge = from.types[i].classic_charge;
+		to.types[i].classic_consti = from.types[i].classic_consti;
+		// 押し合いの半径（#1990）も型の記録に入らないので、登録した今の値を残す。
+		to.types[i].press_radius = from.types[i].press_radius;
+		// 逃げる（#1992）も型の記録に入らないので、登録した今の値を残す。
+		to.types[i].retreat_at = from.types[i].retreat_at;
+		to.types[i].retreat_speed = from.types[i].retreat_speed;
+		// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
+		to.types[i].notify_cast = from.types[i].notify_cast;
+		// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す
+		//   （以前は復元で false に戻り、欄 summon の技が C++ の今の道で出ていた。段階 S2 で見つけた）。
+		to.types[i].summon_wave.deferred = from.types[i].summon_wave.deferred;
+		// 軍の作戦で使う兵の強さ（兵種の strength）も型の記録に入らないので、登録した今の値を残す（#2817 のレビューで見つけた）。
+		to.types[i].army_strength = from.types[i].army_strength;
+	}
+	// 踏みとどまる（合図 HA）は状態の記録に入らないので、登録した今の値を残す。
+	for (size_t i = 0; i < effects; i++) to.effect_defs[i].endure = from.effect_defs[i].endure;
+}
+
 bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	if (data == nullptr || size < 16 || size > MAX_BYTES) return false;
 	const size_t payload_size = size - sizeof(uint64_t);
@@ -940,47 +989,8 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		if (!before.valid || !after.valid || before.bytes != after.bytes) return false;
 		// 保存の後に足した型は、今の型をそのまま後ろに並べる（保存の状態のユニットはまだ使っていない）。
 		for (size_t i = saved_types; i < types.size(); i++) candidate.types.push_back(types[i]);
-		// 保存しない対象選び・補助の技・目印は、登録し直した今の値を残す（型の並びは上で一致を確かめた）。
-		for (size_t i = 0; i < types.size(); i++) {
-			candidate.types[i].target = types[i].target;
-			// 範囲の当たり・回復が対象の指定を使うか（#1792）も型の記録に入らないので、登録した今の値を残す。
-			candidate.types[i].target_enabled = types[i].target_enabled;
-			candidate.types[i].ally_buff = types[i].ally_buff;
-			// friendly_fire も型の記録に入らないので、登録した今の値を残す（以前は復元で 0 に戻っていた）。
-			candidate.types[i].friendly_fire = types[i].friendly_fire;
-			// 新方式の能力・技の欄も型の記録に入らないので、登録した今の値を残す。
-			candidate.types[i].vt = types[i].vt;
-			// 動き方の欄（#1813）も型の記録に入らないので、登録した今の値を残す。
-			candidate.types[i].move_tuning = types[i].move_tuning;
-			// 原作式の技の番号と距離も型の記録に入らないので、登録した今の値を残す（#1493）。
-			candidate.types[i].classic_skill = types[i].classic_skill;
-			candidate.types[i].classic_range_min = types[i].classic_range_min;
-			candidate.types[i].classic_check = types[i].classic_check;
-			candidate.types[i].classic_summon_max = types[i].classic_summon_max;
-			candidate.types[i].classic_summon_max_set = types[i].classic_summon_max_set;
-			candidate.types[i].test_special_target = types[i].test_special_target;
-			// 1人に複数の技（#1797）と gun_delay（#1824）も型の記録に入らないので、登録した今の値を残す
-			//   （以前は復元でほかの技が消えていた。#1824 の試験で見つけた）。
-			candidate.types[i].classic_alternates = types[i].classic_alternates;
-			candidate.types[i].classic_gun_key = types[i].classic_gun_key;
-			candidate.types[i].classic_gun_delay = types[i].classic_gun_delay;
-			candidate.types[i].classic_opening_summon = types[i].classic_opening_summon;
-			// 突撃（#1929）も型の記録に入らないので、登録した今の値を残す。
-			candidate.types[i].classic_charge = types[i].classic_charge;
-			candidate.types[i].classic_consti = types[i].classic_consti;
-			// 押し合いの半径（#1990）も型の記録に入らないので、登録した今の値を残す。
-			candidate.types[i].press_radius = types[i].press_radius;
-			// 逃げる（#1992）も型の記録に入らないので、登録した今の値を残す。
-			candidate.types[i].retreat_at = types[i].retreat_at;
-			candidate.types[i].retreat_speed = types[i].retreat_speed;
-			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
-			candidate.types[i].notify_cast = types[i].notify_cast;
-			// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す
-			//   （以前は復元で false に戻り、欄 summon の技が C++ の今の道で出ていた。段階 S2 で見つけた）。
-			candidate.types[i].summon_wave.deferred = types[i].summon_wave.deferred;
-		}
-		// 踏みとどまる（合図 HA）は状態の記録に入らないので、登録した今の値を残す（状態の並びは上で一致を確かめた）。
-		for (size_t i = 0; i < effect_defs.size(); i++) candidate.effect_defs[i].endure = effect_defs[i].endure;
+		// 保存しない対象選び・補助の技・目印などは、登録し直した今の値を残す（型と状態の並びは上で一致を確かめた）。
+		candidate.keep_registered(*this, types.size(), effect_defs.size());
 		// 登録した部品は今の表を使い、その後ろに保存した Lua の部品を並べ直す（#1496）。
 		candidate.classic_book = classic_book;
 		candidate.classic_book.parts.resize(classic_fixed_parts());
@@ -1058,6 +1068,16 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	BattleCheckpoint::rebuild(candidate);
 	*this = std::move(candidate);
 	return true;
+}
+
+// 地図切替の後の途中保存を読むとき（#2817）、開始時の状態から作った新しい計算 this へ、今の戦闘 from が登録した
+// 途中保存に入らない型・状態の欄と、規則の新方式の欄・動き方の調整値を写す。型と状態は this にある数だけ
+// （開始時の並びは今の並びの先頭と同じ）。原作式の技の表（classic_book）は写さない（呼び出しを繰り返して作る、#2770）。
+void Battle::adopt_registered(const Battle &from) {
+	keep_registered(from, std::min(types.size(), from.types.size()), std::min(effect_defs.size(), from.effect_defs.size()));
+	rules.vt = from.rules.vt;
+	move_params = from.move_params;
+	// 目印（target_marks）は写さない。新しい計算の _register_target_select が登録し直す。
 }
 
 } // namespace vx

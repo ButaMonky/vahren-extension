@@ -140,6 +140,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("checksum"), &BattleNative::checksum);
 	ClassDB::bind_method(D_METHOD("capture_checkpoint"), &BattleNative::capture_checkpoint);
 	ClassDB::bind_method(D_METHOD("restore_checkpoint", "data"), &BattleNative::restore_checkpoint);
+	ClassDB::bind_method(D_METHOD("adopt_registered_from", "other"), &BattleNative::adopt_registered_from);
 	ClassDB::bind_method(D_METHOD("unit_count"), &BattleNative::unit_count);
 	ClassDB::bind_method(D_METHOD("squad_count"), &BattleNative::squad_count);
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
@@ -358,6 +359,14 @@ PackedByteArray BattleNative::capture_checkpoint() const {
 
 bool BattleNative::restore_checkpoint(const PackedByteArray &data) {
 	return battle.restore_checkpoint(data.ptr(), static_cast<size_t>(data.size()));
+}
+
+// 地図切替の後の途中保存を読むとき（#2817）：other（今の戦闘の BattleNative）が登録した、途中保存に入らない欄を写す。
+bool BattleNative::adopt_registered_from(Object *other) {
+	BattleNative *from = Object::cast_to<BattleNative>(other);
+	if (from == nullptr || from == this) return false;
+	battle.adopt_registered(from->battle);
+	return true;
 }
 
 PackedVector2Array BattleNative::find_path(Vector2i start, Vector2i goal, bool fly) {
