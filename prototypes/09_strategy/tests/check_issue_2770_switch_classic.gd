@@ -63,12 +63,17 @@ func _shots(sim: Sim) -> int:
 	return sim.native.get_classic_shots().size() / 8
 
 
+# 読み戻した時点に無かった番号の弾（新しく撃った弾）が出るか。
 func _fired(sim: Sim, ticks := 400) -> bool:
+	var before := {}
+	for id: int in sim.native.get_classic_shot_ids():
+		before[id] = true
 	for tick in ticks:
 		sim.step()
 		var shots: PackedFloat32Array = sim.native.get_classic_shots()
+		var ids: PackedInt32Array = sim.native.get_classic_shot_ids()
 		for i in range(0, shots.size(), 8):
-			if int(shots[i + 5]) == WIDTH:
+			if int(shots[i + 5]) == WIDTH and i / 8 < ids.size() and not before.has(ids[i / 8]):
 				return true
 	return false
 
@@ -84,7 +89,7 @@ func _check_switch(combat: String) -> void:
 		sim.step()
 	if not _check(sim.map_switches == 1, "%s 地図を切り替えた" % combat):
 		return
-	# 弾が無い時点の保存（読み戻した後に技が外れていないか）。
+	# 弾が少ない時点の保存（読み戻した後に技が外れていないか。vt では弾が残り続けることがある）。
 	var quiet_ticks := 0
 	while _shots(sim) > 0 and quiet_ticks < 400:
 		sim.step()
@@ -101,7 +106,7 @@ func _check_switch(combat: String) -> void:
 		"%s 弾が飛んでいる保存を読み戻す %s" % [combat, other.checkpoint_problem])
 	_check(_shots(other) == _shots(sim), "%s 読み戻した弾の数 %d/%d" % [combat, _shots(other), _shots(sim)])
 	_check(not quiet.is_empty() and empty.restore_checkpoint(quiet),
-		"%s 弾の無い保存を読み戻す %s" % [combat, empty.checkpoint_problem])
+		"%s 弾の少ない時点の保存を読み戻す %s" % [combat, empty.checkpoint_problem])
 	_check(empty.map_switches == 1 or empty._checkpoint_route.size() == 1, "%s 切替後の地図で再開" % combat)
 	_check(_fired(empty), "%s 読み戻した戦闘で同じ技を撃つ" % combat)
 	_check(_fired(other), "%s 弾の保存から再開しても撃ち続ける" % combat)

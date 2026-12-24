@@ -7190,6 +7190,8 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 		if index < _checkpoint_start.types.size():
 			candidate.motion_rigs[index] = motion_rigs[index]
 	candidate._scripted_skill_types = _scripted_skill_types.duplicate()
+	# gun_delay の名前の番号（#1824）。足し直す型が同じ名前に同じ番号を使うよう、今の表を渡す（#2770）。
+	candidate._gun_keys = _gun_keys.duplicate()
 	candidate.awakening_types = awakening_types.duplicate()
 	candidate.awakening_keeps_bonuses = awakening_keeps_bonuses
 	candidate._awakening_bonuses_by_person = _awakening_bonuses_by_person
