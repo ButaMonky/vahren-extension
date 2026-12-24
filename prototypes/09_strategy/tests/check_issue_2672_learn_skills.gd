@@ -236,6 +236,9 @@ func _check_checkpoint(combat: String) -> void:
 		sim.step()
 	var saved := sim.capture_checkpoint()
 	_check(not saved.is_empty() and other.restore_checkpoint(saved), "%s 途中保存を読み戻す %s" % [combat, other.checkpoint_problem])
+	var hero_unit: int = other.native.get_squad_members(other.stage_squad_ids[0])[0]
+	_check(other.learned_skills(hero_unit) == [{"id": "new", "name": "試験弾23"}]
+		and other.replaced_skills(hero_unit) == [{"id": "old", "name": "試験弾13"}], "%s 再開後も覚えた技を出す（#2786）" % combat)
 	_check(_held(other, 0) == ["new"] and other.utype[0] == sim.utype[0], "%s 読み戻しても同じ技" % combat)
 	_check(_fired(other, 0).has(NEW), "%s 読み戻した戦闘で撃つ" % combat)
 

@@ -7206,6 +7206,9 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 		for kind: int in _learn_chains:
 			if kind < _checkpoint_start.types.size():
 				candidate._learn_chains[kind] = _learn_chains[kind]
+		for kind: int in _learn_diff:
+			if kind < _checkpoint_start.types.size():
+				candidate._learn_diff[kind] = _learn_diff[kind]
 	candidate.effect_ids.assign(effect_ids)
 	candidate.tag_ids.assign(tag_ids)
 	candidate.move_ids.assign(move_ids)
@@ -7283,6 +7286,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	native = candidate.native
 	if not _learn_chains.is_empty():
 		_learn_chains = candidate._learn_chains
+	_learn_diff = candidate._learn_diff
 	_rewound_ticks = candidate._rewound_ticks
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers
