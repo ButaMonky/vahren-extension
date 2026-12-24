@@ -42,7 +42,7 @@ const Gpu := preload("cutscene_gpu_particles.gd")
 const GPU_ATTACH_KINDS := ["portrait", "frame_clip", "text", "particle", "composition"]
 # 付いていく先の動きを調べる間隔（秒）。キーが MAX_KEYS を超えるときは間隔を広げる。
 const GPU_ATTACH_STEP := 1.0 / 30.0
-const GPU_OBJECT_PROBLEM := "骨の付いた人物などは、まだ発生源に選べません。一枚絵（PNG）の立ち絵を選んでください。"
+const GPU_OBJECT_PROBLEM := "部隊・動画などは、まだ発生源に選べません。一枚絵（PNG）かボーンの人物（.json）の立ち絵を選んでください。"
 const PARTICLE_SPACES := {"camera": "演出カメラ", "screen": "画面に固定", "battle": "戦場の地点・マス"}
 const CAMERA_SHAKE := "camera_shake"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
@@ -2800,7 +2800,7 @@ static func gpu_link_uses(shot: Dictionary, id: String) -> bool:
 		return ids.object == id or ids.attach == id)
 
 
-# 発生源にできる物か（今回は一枚絵の立ち絵だけ）。問題が無ければ空の文字。
+# 発生源にできる物か（一枚絵かボーンの人物の立ち絵）。問題が無ければ空の文字。
 static func gpu_object_problem(track: Dictionary, target: Dictionary) -> String:
 	if not gpu_link_ids(track).is_object:
 		return ""
@@ -2809,7 +2809,7 @@ static func gpu_object_problem(track: Dictionary, target: Dictionary) -> String:
 	if target.is_empty():
 		return "発生源の帯「%s」がありません。" % gpu_link_ids(track).object
 	var source := String(target.get("source", ""))
-	if target.get("kind") != "portrait" or target.has("troop") or source.get_extension().to_lower() != "png":
+	if target.get("kind") != "portrait" or target.has("troop") or source.get_extension().to_lower() not in ["png", "json"]:
 		return GPU_OBJECT_PROBLEM
 	return ""
 
@@ -2888,7 +2888,8 @@ static func _gpu_band_offset(shot: Dictionary, track: Dictionary, at: float, dur
 # 帯の基準＝GPU帯の開始時の付ける先の姿勢。object の発生源は絵の帯の回転・拡大も帯に掛ける（絵の形に重ねる）。
 # follow は object の帯に別の付いていく先があるときの帯（位置だけそちらに従う）。
 # 戻り値：gpu（粒を作る設定）、anchor（帯の原点を置く舞台の行列。帯自身の回転・拡大より外側）、
-# object（絵の左上を原点にするか）、source（発生源の PNG）、own_keys（帯の元の道筋）、problem（帯の問題）。
+# object（絵の左上を原点にするか）、source（発生源の PNG かボーンの人物の文書）、own_keys（帯の元の道筋）、problem（帯の問題）。
+# object の帯には figure（帯の開始時の発生源の1コマ：source・pose・offset）も付ける。ボーンの人物の絵を作るのに使う。
 static func gpu_linked(track: Dictionary, target: Dictionary, follow := {}) -> Dictionary:
 	var gpu: Dictionary = track.get("gpu", {}).duplicate(true)
 	var ids := gpu_link_ids(track)
@@ -2915,6 +2916,7 @@ static func gpu_linked(track: Dictionary, target: Dictionary, follow := {}) -> D
 	var target_linear := Transform2D.IDENTITY
 	if ids.is_object:
 		var shape := _track_pose(target, start - key_origin(target))
+		out["figure"] = {"source": out.source, "pose": shape, "offset": start - key_origin(target)}
 		target_linear = Transform2D(deg_to_rad(float(shape.get("rotation", 0.0))), Vector2.ONE * float(shape.get("scale", 1.0)), 0.0, Vector2.ZERO)
 	out.anchor = Transform2D(target_linear.x, target_linear.y, base_point + offset)
 	# 舞台の動き → 帯の単位：付ける先（object のとき）と帯自身の、開始時の回転・拡大を戻す。

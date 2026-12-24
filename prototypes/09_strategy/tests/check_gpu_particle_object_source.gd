@@ -10,6 +10,7 @@ const Split := preload("res://scripts/strategy/cutscene_band_split.gd")
 const Clipboard := preload("res://scripts/strategy/cutscene_band_clipboard.gd")
 const ObjectControl := preload("res://scripts/strategy/cutscene_object_control.gd")
 const FIGURE := "res://assets/chips/knight_0.png"
+const BONE := "res://library/共通/motions/temae_yarare_sample/motion.json"
 
 
 # 分割の下調べに必要なだけの、編集画面の代わり。
@@ -46,7 +47,7 @@ func _scene(gpu: Dictionary, portrait_source := FIGURE) -> Dictionary:
 		{"kind": Cuts.GPU_PARTICLE, "id": "dust", "start": 1.0, "end": 3.0, "gpu": gpu}]}
 
 
-# 合格試験1：object＋target・attach の正常／自分自身・存在しない帯・骨の人物で問題文。
+# 合格試験1：object＋target・attach の正常／自分自身・存在しない帯で問題文。ボーンの人物は通る。
 func _check_validate() -> void:
 	var object := {"behavior": "explode", "emitter": {"kind": "object", "target": "hero", "step": 2,
 		"wipe": {"angle": 0, "start": 0.2, "duration": 1.2, "feather": 0.1}}}
@@ -71,11 +72,18 @@ func _check_validate() -> void:
 	_check(not problem.is_empty(), "attach に使えない項目があれば問題文：" + problem)
 	problem = Gpu.validate({"children": {"attach": {"target": "hero"}}})
 	_check(not problem.is_empty(), "子の粒には付いていく先を書けない：" + problem)
-	# 骨の付いた人物は台本としては保存でき、帯の問題として出す（他の帯は描き続ける）。
-	var bone := _scene(object, "actor.json")
-	_check(Cuts.validate(bone).is_empty(), "骨の人物を選んでも台本全体は壊さない")
+	# ボーンの人物（.json）も一枚絵と同じように発生源にできる。
+	var bone := _scene(object, BONE)
+	_check(Cuts.validate(bone).is_empty(), "ボーンの人物を発生源にした台本を保存できる：" + Cuts.validate(bone))
 	problem = Cuts.gpu_object_problem(bone.tracks[1], bone.tracks[0])
-	_check(problem.begins_with("骨の付いた人物などは、まだ発生源に選べません"), "骨の人物で帯の問題文：" + problem)
+	_check(problem.is_empty(), "ボーンの人物は問題なし：" + problem)
+	bone.tracks[0].keys = {"clip": [[0.0, "slam"]], "x": [[1.0, 600.0, "linear"], [3.0, 900.0, "linear"]]}
+	var figure: Dictionary = Cuts.gpu_linked(bone.tracks[1], bone.tracks[0]).get("figure", {})
+	_check(figure.get("source") == BONE and is_equal_approx(float(figure.get("offset", -1.0)), 1.0)
+		and figure.get("pose", {}).get("clip") == "slam" and is_equal_approx(float(figure.pose.get("x", 0.0)), 600.0),
+		"gpu_linked が帯の開始時の人物の1コマを返す：" + str([figure.get("source"), figure.get("offset")]))
+	var video := _scene(object, "movie.ogv")
+	_check(Cuts.gpu_object_problem(video.tracks[1], video.tracks[0]) == Cuts.GPU_OBJECT_PROBLEM, "動画は帯の問題文")
 	var troop := _scene(object)
 	troop.tracks[0].troop = {}
 	_check(Cuts.gpu_object_problem(troop.tracks[1], troop.tracks[0]) == Cuts.GPU_OBJECT_PROBLEM, "部隊も帯の問題文")
@@ -154,9 +162,12 @@ func _check_wipe_hides_portrait() -> void:
 	# ワイプが無いときは立ち絵はそのまま（不透明度のキーでフェードする）。
 	var plain := _scene({"behavior": "continuous", "emitter": {"kind": "object", "target": "hero", "step": 2}})
 	_check(_hero(Cuts.sample(plain, 2.0)).pose.opacity == 1.0, "ワイプが無ければ立ち絵は描かれる")
-	# 骨の人物を選んだ帯は写しを描けないので、人物も消さない。
-	var bone := _scene(gpu, "actor.json")
-	_check(_hero(Cuts.sample(bone, 2.0)).pose.opacity == 1.0, "発生源に使えない人物は消さない")
+	# ボーンの人物も、ワイプ中は立ち絵を描かない。
+	var bone := _scene(gpu, BONE)
+	_check(_hero(Cuts.sample(bone, 2.0)).pose.opacity == 0.0, "ボーンの人物もワイプ中は描かない")
+	# 使えない素材（動画）を選んだ帯は写しを描けないので、人物も消さない。
+	var video := _scene(gpu, "movie.ogv")
+	_check(_hero(Cuts.sample(video, 2.0)).pose.opacity == 1.0, "発生源に使えない人物は消さない")
 
 
 # 立ち絵の1コマ。
