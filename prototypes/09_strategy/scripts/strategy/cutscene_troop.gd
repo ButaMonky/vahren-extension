@@ -134,9 +134,9 @@ static func _holds(track: Dictionary, from: float, to: float) -> bool:
 	return true
 
 
-# 描くための値を frame に付ける。position は帯の位置を読んだ台本の時刻。
+# 描くための値を frame に付ける。position は帯の位置を読んだ時刻、script_time は時間制御を掛ける前の台本の時刻。
 # クリック待ちで台本の時刻が止まっている間は歩かず、止まっているときの動きだけが経過時間で続く。
-static func apply(frame: Dictionary, track: Dictionary, position: float, clock: Dictionary) -> void:
+static func apply(frame: Dictionary, track: Dictionary, position: float, script_time: float, clock: Dictionary) -> void:
 	if not track.has("troop"):
 		return
 	var found := state(track, position)
@@ -149,11 +149,12 @@ static func apply(frame: Dictionary, track: Dictionary, position: float, clock: 
 			# 本番で目印へ飛んだ後の e には飛ぶ前との差が入るので、先に取り除く。
 			if clock.has("scene_time"):
 				elapsed = Clock.elapsed_at(clock.stops, clock.waits, float(clock.scene_time))
-			var waited := elapsed - Clock.BirthTimeline.new(clock).elapsed_on_arrival(position)
+			var waited := elapsed - Clock.BirthTimeline.new(clock).elapsed_on_arrival(script_time)
 			if waited > 0.000001:
 				found.moving = false
+			# 足の動きは帯の時刻に、クリック待ちで止まっていた秒数を足して進める。
 			seconds = Motion.key_time({"run_during_wait": true, "start": track.get("start", 0.0),
-				"key_start": origin}, position, clock) - origin
+				"key_start": origin}, script_time, clock) - script_time + position - origin
 	_attach(frame, track, found, seconds)
 	# 残像とモーションブラーの絵も、それぞれの時刻の並びで描く。
 	for ghost: Dictionary in frame.get("trails", []):

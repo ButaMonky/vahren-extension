@@ -87,6 +87,20 @@ func _initialize() -> void:
 	var plain := walking()
 	plain.erase("troop")
 	check(not Cuts.sample(shot(plain), 1.5).portraits[0].has("troop"), "troop 無しは今まで通り")
+	# 時間制御（半速）が掛かっていても、待ちが無ければ歩く。
+	var slow := {"id": "p1", "kind": "portrait", "layer": 2, "start": 0.0, "end": 10.0, "source": SAMPLE,
+		"properties": {"clip": "idle", "x": 100.0, "y": 500.0}, "keys": {"x": [[0.0, 100.0], [10.0, 1100.0]]},
+		"troop": Troop.DEFAULTS.duplicate()}
+	var control := {"id": "tc", "kind": Cuts.TIME_CONTROL_OBJECT, "layer": 1, "start": 0.0, "end": 10.0,
+		"properties": {"position": 0.0}, "keys": {"position": [[0.0, 0.0], [10.0, 300.0]]}}
+	var timed_shot := {"duration": 10.0, "layer_order": "free", "tracks": [control, slow], "markers": []}
+	var free: Dictionary = Cuts.sample(timed_shot, 2.0, false)
+	var clocked: Dictionary = Cuts.sample(timed_shot, 2.0, false, null, {"e": 2.0,
+		"stops": PackedFloat64Array(), "waits": PackedFloat64Array()})
+	var a: Dictionary = free.portraits[0]
+	var b: Dictionary = clocked.portraits[0]
+	check(a.troop.moving and b.troop.moving and is_equal_approx(a.troop_seconds, b.troop_seconds),
+		"時間制御の下でも、時計の有り無しで同じ歩き %s %s" % [a.troop_seconds, b.troop_seconds])
 	print("部隊の帯の計算　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 

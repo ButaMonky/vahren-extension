@@ -1342,6 +1342,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [GROUP_CONTROL, AUDIO_GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT, IMAGE_COMPOSITE] or composited.has(track.id):
 			continue
 		var position := at if at >= start else float(wait_onsets.get(track.id, at))
+		var script_time := position  # 時間制御を掛ける前の台本の時刻
 		var timed := not timing.is_empty() and _time_controlled(track)
 		if timed:
 			position = ObjectControl.map_time(timing, Layers.of(shot, track), at, duration)
@@ -1514,7 +1515,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 						result["has_portrait_trails"] = true
 				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, own_bands):
 					result["has_portrait_trails"] = true
-				Troop.apply(frame, track, travel, clock)
+				Troop.apply(frame, track, travel, script_time, clock)
 			elif kind == "text":
 				_sample_text(track, frame, key_time, clock, position, result, own_bands, shot)
 			elif kind == PARTICLE:
