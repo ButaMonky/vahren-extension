@@ -470,6 +470,7 @@ class ClassicShotLayer extends Node2D:
 		var next: PackedFloat32Array = sim.native.get_classic_shots()
 		hitbox_axes = sim.native.get_classic_hitbox_axes() if not next.is_empty() and sim.native.has_method("get_classic_hitbox_axes") else {}
 		var quiet := _last_tick < 0 or tick < _last_tick or replaced_at_same_tick   # 始め・巻き戻しでは光と揺れを出さない
+		var fresh_after_switch := _last_tick < 0 and map_generation is int and int(map_generation) > 0   # #2724（下の命中の光）
 		if tick < _last_tick or replaced_at_same_tick:
 			tracker.reset()
 			flashes.clear()
@@ -505,8 +506,13 @@ class ClassicShotLayer extends Node2D:
 				var frames := int(look.shake)
 				if frames > 0 and _shake_visible(next, row):
 					shake.start(frames, randf(), ClassicLooks.shake_power_of(look))
+		# 地図の切替で作り直したばかりの表示（#2724）：前の地図の命中の光は出さないが、切替の後に新しい地図で
+		#   当たった命中（地図の世代が今と同じ）は1回だけ出す。巻き戻しでは今までどおり何も出さない。
+		if not quiet or fresh_after_switch:
 			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
 			for hit: Array in sim.classic_hit_flashes:
+				if quiet and (hit.size() < 3 or hit[2] != map_generation):
+					continue
 				var unit := int(hit[0])
 				var part := int(hit[1])
 				var look := style_of(part)
