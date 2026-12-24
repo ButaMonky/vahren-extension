@@ -162,6 +162,29 @@ static void pitch_process(ma_node *node, const float **in, ma_uint32 *nin, float
 
 static ma_node_vtable pitch_vtable = {pitch_process, nullptr, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING};
 
+// ---------- 演出用のエコー ----------
+// ma_delay_node は「大きさ」が元の音にも掛かるので、元の音はそのまま出して遅れた音だけを足す（#1389）。
+struct EchoNode {
+	ma_node_base base;
+	std::vector<float> history;
+	size_t at = 0;
+	float feedback = 0.0f, wet = 0.0f, dry = 1.0f;
+};
+
+static void echo_process(ma_node *node, const float **in, ma_uint32 *nin, float **out, ma_uint32 *nout) {
+	EchoNode *e = (EchoNode *)node;
+	for (ma_uint32 i = 0; i < *nout * CH; i++) {
+		const float source = in[0][i];
+		const float delayed = e->history[e->at];
+		out[0][i] = source * e->dry + delayed * e->wet;
+		e->history[e->at] = source + delayed * e->feedback;
+		if (++e->at >= e->history.size()) e->at = 0;
+	}
+	(void)nin;
+}
+
+static ma_node_vtable echo_vtable = {echo_process, nullptr, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING};
+
 // ---------- エフェクトの部品 ----------
 struct FxNode {
 	std::string type;
@@ -171,6 +194,7 @@ struct FxNode {
 	ma_delay_node delay;
 	std::unique_ptr<ma_reverb_node> reverb;
 	PitchNode *pitch = nullptr;
+	EchoNode *echo = nullptr;
 	EnvNode *gain = nullptr;
 	ma_node *node = nullptr;
 };
@@ -295,11 +319,37 @@ static void free_fx(FxNode *x) {
 	else if (x->type == "hpf") ma_hpf_node_uninit(&x->hpf, nullptr);
 	else if (x->type == "echo") ma_delay_node_uninit(&x->delay, nullptr);
 	else if (x->type == "reverb") ma_reverb_node_uninit(x->reverb.get(), nullptr);
+	else if (x->type == "chain_echo" && x->echo) {
+		ma_node_uninit(&x->echo->base, nullptr);
+		delete x->echo;
+	}
 	else if (x->type == "pitch" && x->pitch) {
 		ma_node_uninit(&x->pitch->base, nullptr);
 		delete x->pitch;
 	} else if (x->type == "gain") free_env(x->gain);
 	delete x;
+}
+
+static FxNode *make_chain_echo(ma_node_graph *g, ma_uint32 sr, const Effect &f) {
+	EchoNode *e = new EchoNode();
+	e->history.assign((size_t)std::max(1.0, P(f, "delay", 0.3) * sr) * CH, 0.0f);
+	e->feedback = (float)P(f, "feedback", 0.4);
+	e->wet = (float)P(f, "wet", 0.5);
+	e->dry = (float)P(f, "dry", 1.0);
+	ma_uint32 ch[1] = {CH};
+	ma_node_config config = ma_node_config_init();
+	config.vtable = &echo_vtable;
+	config.pInputChannels = ch;
+	config.pOutputChannels = ch;
+	if (ma_node_init(g, &config, nullptr, &e->base) != MA_SUCCESS) {
+		delete e;
+		return nullptr;
+	}
+	FxNode *x = new FxNode();
+	x->type = "chain_echo";
+	x->echo = e;
+	x->node = (ma_node *)&e->base;
+	return x;
 }
 
 // 同時再生する帯で遅延の履歴を共有せず、メモリの総量を制限する。
@@ -365,9 +415,19 @@ bool AudioEffectChain::init(int sample_rate, const std::vector<Effect> &effects)
 	next->source_ready = true;
 	ma_node *previous = &next->source;
 	for (const auto &effect : effects) {
-		auto *node = make_fx(&next->graph, (ma_uint32)sample_rate, effect);
+		auto *node = effect.type == "echo" ? make_chain_echo(&next->graph, (ma_uint32)sample_rate, effect)
+				: make_fx(&next->graph, (ma_uint32)sample_rate, effect);
 		if (!node) return false;
 		next->effects.push_back(node);
+		if (effect.type == "reverb") {
+			// ma_reverb_node_init は設定の値を使わないので、作った後で入れる。dry は中で2倍になる。
+			verblib *reverb = &node->reverb->reverb;
+			verblib_set_room_size(reverb, (float)P(effect, "room", 0.7));
+			verblib_set_damping(reverb, (float)P(effect, "damping", 0.5));
+			verblib_set_width(reverb, (float)P(effect, "width", 1.0));
+			verblib_set_wet(reverb, (float)P(effect, "wet", 0.3));
+			verblib_set_dry(reverb, (float)P(effect, "dry", 1.0) * 0.5f);
+		}
 		if (node->pitch) {
 			for (ma_uint32 channel = 0; channel < CH; ++channel) {
 				node->pitch->inb[channel].resize(State::block_frames);

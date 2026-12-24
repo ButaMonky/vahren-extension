@@ -64,6 +64,7 @@ func _run() -> void:
 		await _check_source_change()
 		await _check_tail_after_source()
 		await _check_reverb()
+		await _check_original_volume()
 		await _check_pitch()
 		await _check_order_and_mix()
 		await _check_repeat()
@@ -190,7 +191,7 @@ func _check_seek_and_stop() -> void:
 # 鳴っている途中で停止しても、残るフェードが効果を通らずに出力されないことを調べる。
 func _check_stop_output() -> void:
 	var track := _track("fx", _burst)
-	track.attached_effects = [_effect_item("エコー", [0.25, 60.0, 0.0])]
+	track.attached_effects = [_effect_item("エコー", [0.25, 60.0, 80.0])]
 	await _prepare(_shot([track]))
 	var buses := AudioServer.bus_count
 	_canvas.seek(0.0, true)
@@ -235,6 +236,37 @@ func _check_reverb() -> void:
 	var pcm: PackedVector2Array = await _take_pcm(0.42)
 	var tail := _peak(pcm, 0.16, 0.27)
 	_check(tail > 0.002, "リバーブが元の音の後ろに残響を作る (振幅 %.5f)" % tail)
+
+
+func _render_effects(effects: Array) -> PackedVector2Array:
+	var track := _track("fx", _burst)
+	if not effects.is_empty():
+		track.attached_effects = effects
+	await _prepare(_shot([track]))
+	_canvas.seek(0.0, true)
+	return await _take_pcm(0.42)
+
+
+# 「大きさ」や「くり返し」を変えても元の音は同じ大きさで、残響の3つの欄は響きを変える。
+func _check_original_volume() -> void:
+	var plain := _peak(await _render_effects([]), 0.0, 0.1)
+	for values: Array in [[0.25, 0.0, 0.0], [0.25, 0.0, 40.0], [0.25, 35.0, 40.0], [0.25, 35.0, 0.0]]:
+		var peak := _peak(await _render_effects([_effect_item("エコー", values)]), 0.0, 0.1)
+		_check(plain > 0.01 and absf(peak - plain) < plain * 0.1,
+				"エコー %s でも元の音の大きさは同じ (%.4f / %.4f)" % [values, peak, plain])
+	var tails := {}
+	for values: Array in [[90.0, 10.0, 100.0], [0.0, 10.0, 100.0], [90.0, 100.0, 100.0], [90.0, 10.0, 0.0]]:
+		var pcm: PackedVector2Array = await _render_effects([_effect_item("残響", values)])
+		var early := _peak(pcm, 0.0, 0.1)
+		_check(early > plain * 0.7, "残響 %s でも元の音が出る (%.4f / %.4f)" % [values, early, plain])
+		var energy := 0.0
+		for i: int in range(roundi(0.16 * AudioServer.get_mix_rate()), mini(roundi(0.40 * AudioServer.get_mix_rate()), pcm.size())):
+			energy += pcm[i].length_squared()
+		tails[values] = sqrt(energy)
+	var base: float = tails[[90.0, 10.0, 100.0]]
+	_check(absf(tails[[0.0, 10.0, 100.0]] - base) > base * 0.1, "部屋の広さで響きが変わる %s" % [tails])
+	_check(absf(tails[[90.0, 100.0, 100.0]] - base) > base * 0.005, "響きのやわらかさで響きが変わる %s" % [tails])
+	_check(tails[[90.0, 10.0, 0.0]] < base * 0.1, "大きさ0%%で響きが消える %s" % [tails])
 
 
 # 一オクターブの音程変更を、入力の音高とミックスに残る別の音と比較する。
