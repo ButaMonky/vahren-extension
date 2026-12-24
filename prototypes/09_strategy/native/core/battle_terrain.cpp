@@ -251,6 +251,14 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	chains.clear();
 	arcs.clear();
 	classic.clear();
+	// 召喚の光が着くのを待つ注文（#2720）：切替で光が消えるので、注文も取り消し、呼び手が数えた分を戻す
+	// （作者決定 2026-12-24「取り消す」。新しい地図では呼ばれない。旧地図の座標に出ないようにする）。
+	for (const ClassicSummonOrder &order : classic_summon_orders) {
+		if (order.caster < 0 || order.caster >= (int)units.size()) continue;
+		int &used = order.chain ? units[order.caster].classic_chain_summons : units[order.caster].classic_summons;
+		used = std::max(0, used - order.count);
+	}
+	classic_summon_orders.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
