@@ -193,6 +193,7 @@ const PREVIOUS_OBJECT := "previous_object"
 const FRAME_BUFFER_DRAW := "frame_buffer_draw"
 const Message := preload("cutscene_message.gd")
 const LineMotion := preload("cutscene_line_motion.gd")
+const Troop := preload("cutscene_troop.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
 const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
@@ -611,6 +612,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			return "帯「%s」の区間を使うコマ送り素材を選んでください。" % track.id
 		if track.has("frame") and (kind != "portrait" or not _valid_portrait_frame(track.frame)):
 			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
+		if track.has("troop") and (kind != "portrait" or not Troop.problem(track).is_empty()):
+			return "トラック「%s」の部隊の指定を確認してください。%s" % [track.id, Troop.problem(track)]
 		if track.has("mask") and (kind not in MASKABLE_KINDS or not _valid_mask(track.mask)):
 			return "トラック「%s」のマスクの種類・範囲・PNG素材を確認してください。" % track.id
 		if track.has("trail"):
@@ -1511,6 +1514,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 						result["has_portrait_trails"] = true
 				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, own_bands):
 					result["has_portrait_trails"] = true
+				Troop.apply(frame, track, travel, clock)
 			elif kind == "text":
 				_sample_text(track, frame, key_time, clock, position, result, own_bands, shot)
 			elif kind == PARTICLE:

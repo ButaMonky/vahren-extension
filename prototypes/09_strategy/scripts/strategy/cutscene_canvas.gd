@@ -1452,8 +1452,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
 					or a.get("figure") != b.get("figure") or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
 					or a.get("video_stream") != b.get("video_stream")
-					or a.get("model") != b.get("model")
-					or (a.offset != b.offset and _portrait_uses_clock(a))):
+					or a.get("model") != b.get("model") or a.get("troop") != b.get("troop")
+					or ((a.offset != b.offset or a.get("troop_seconds") != b.get("troop_seconds")) and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
@@ -1469,6 +1469,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 
 # 名前があってもリグに動きが無ければ、絵は時刻によらない。
 func _portrait_uses_clock(frame: Dictionary) -> bool:
+	if frame.has("troop"):
+		return frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.troop.clip)
 	return frame.has("frame_clip") or frame.has("video_stream") or frame.has("model") or (frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip))
 
 
@@ -1529,7 +1531,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			# マスクの形や位置は元の絵を描く条件に含めない。
 			var local_time: float = 0.0
 			if _portrait_uses_clock(frame):
-				local_time = frame.pose.get("clip_offset", frame.offset)
+				local_time = frame.troop_seconds if frame.has("troop") else frame.pose.get("clip_offset", frame.offset)
 			var drawing := frame
 			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
 			if frame.blend != "normal" or (surface != null and (frame.has("trail_fade") or not stroke.is_empty() or filtered)):
@@ -1548,7 +1550,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				art_pose.erase("figure_outline_color")
 			var signature := [frame.source, art_pose, frame.get("figure"), frame.get("portrait_frame"), frame.get("frame_clip"),
 				frame.get("frame_tag"), local_time, frame.get("model"), _video_signature(frame),
-				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
+				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade"), frame.get("troop")]
 			entry.frame = drawing
 			if force or entry.get("signature") != signature:
 				entry.signature = signature
@@ -1679,7 +1681,7 @@ func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 	var stroke := Cuts.figure_outline(frame.pose)
 	# フィルタ効果は影やぼかしで絵の外へ広がるため、切り出さずに舞台全体の面を使う。
 	if frame.blend != "normal" or (mask.is_empty() and stroke.is_empty()) or frame.has("frame_clip") or frame.has("video_stream") \
-			or ObjectFilterChain.active(frame) \
+			or ObjectFilterChain.active(frame) or frame.has("troop") \
 			or frame.has("trail_key") or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
 			or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
 			or not _portrait_pixels_align(resolution) or (not mask.is_empty() and not _portrait_mask_edge_is_stable(mask, resolution)):
@@ -2272,7 +2274,8 @@ func _object_rect(frame: Dictionary) -> Rect2:
 	if image == null:
 		return Rect2()
 	var size := image.get_size()
-	return Rect2(-size * 0.5, size)
+	var single := Rect2(-size * 0.5, size)
+	return Cuts.Troop.rect(frame.troop, single) if frame.has("troop") else single
 
 
 func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
@@ -4043,13 +4046,28 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 		limits = _draw_portrait_frame(settings, view, ink.a, painter, not is_trail)
 	elif is_trail:
 		painter.draw_set_transform_matrix(view)
+	if not frame.has("troop"):
+		_draw_portrait_figure(frame, pose_transform, fitted_pose, ink, limits, painter, has_frame or is_trail, {})
+		return
+	# 部隊は、奥の列から手前の順に同じ素材を人数分描く。
+	for index in frame.troop.members.size():
+		var local := Cuts.Troop.member_transform(frame.troop, index)
+		_draw_portrait_figure(frame, pose_transform * local, fitted_pose * local, ink, limits, painter,
+			has_frame or is_trail, {"clip": frame.troop.clip, "facing": frame.troop.facing,
+				"time": Cuts.Troop.member_seconds(frame, index)})
+
+
+# 立ち絵1人分。motion は部隊のときの動き・向き・秒数で、空なら帯の値を使う。
+func _draw_portrait_figure(frame: Dictionary, pose_transform: Transform2D, fitted_pose: Transform2D, ink: Color,
+		limits: Rect2, painter: CanvasItem, clipped: bool, motion: Dictionary) -> void:
+	var p: Dictionary = frame.pose
 	if not frame.source.ends_with(".json"):
 		var image := _texture(frame.source)
 		if image == null:
 			return
 		# 一枚絵は AviUtl2 の画像ファイルと同じく、X・Y が絵の中央。回転・拡大もそこが軸（中心X・Yで動かせる）。
 		var pivot := image.get_size() * 0.5
-		if has_frame or is_trail:
+		if clipped:
 			var art := RigArt.part_geometry({"transform": pose_transform, "pivot": pivot}, image.get_size())
 			_draw_clipped_image(image, art, limits, ink, painter)
 		else:
@@ -4059,7 +4077,8 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	var rig := _rig(frame.source)
 	if rig.is_empty():
 		return
-	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth, true,
+	var callback := Rig.sample(rig, motion.get("clip", p.clip), motion.get("time", p.get("clip_offset", frame.offset)),
+		motion.get("facing", p.facing), null, p.expression, p.mouth, true,
 		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)}, Cuts.expression_axes(p, rig.get("clips", {})))
 	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
 	for part: Dictionary in callback.parts:
@@ -4070,7 +4089,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 			part.pivot = part.mouth_fallback_pivot
 		if image == null:
 			continue
-		if has_frame or is_trail:
+		if clipped:
 			var art := RigArt.part_geometry(part, image.get_size())
 			var points: PackedVector2Array = art.points
 			for i in points.size():
