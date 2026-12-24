@@ -5133,7 +5133,8 @@ func _queue_classic_sounds(ev: PackedFloat32Array) -> void:
 				view_events.append(_line_for(_classic_line_texts[number], unit))
 				_talk.on_skill_line(unit, ClassicLooks.original_fps)
 		elif kind == EV_CLASSIC_FLASH:
-			classic_hit_flashes.append([unit, number])
+			# 3つ目は地図の世代（#2724）。切替の直後に作り直した表示が、新しい地図の命中だけを出すのに使う。
+			classic_hit_flashes.append([unit, number, map_switches])
 			if classic_hit_flashes.size() > 512:
 				classic_hit_flashes.pop_front()
 		elif kind == EV_CLASSIC_CUTIN:
