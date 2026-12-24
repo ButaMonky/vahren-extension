@@ -89,6 +89,7 @@ const FULL_SURFACE_LIMIT := 4096
 const SURFACE_ALIGN := 256
 const SURFACE_PAD := 192.0
 var windowed_terrain := false
+var reuse_previous_decoration_window := false
 var restrict_object_atlas := false
 var _terrain_windowed := false
 var _terrain_window := Rect2()
@@ -1700,6 +1701,22 @@ func _make_depth(size: Vector2i) -> void:
 
 
 # 色と奥行きを同じ世界座標の整数位置に置く。パンで余白を越えるまで絵を使い回す。
+# 通常戦闘で、描画条件と配置が同じ場合だけ既存の飾りの並びを使う。
+func _previous_decoration_context(window: Rect2) -> Array:
+	if not reuse_previous_decoration_window or sim == null:
+		return []
+	var camera := get_viewport().get_camera_2d()
+	if camera == null or not sim.map.weather.is_empty() or not sim.map.gimmicks.is_empty() \
+			or (sim.gimmicks != null and not sim.gimmicks.gimmicks.is_empty()):
+		return []
+	var fade: Variant = null
+	if is_instance_valid(_sprites) and _sprites.material is ShaderMaterial:
+		fade = (_sprites.material as ShaderMaterial).get_shader_parameter("fade_all")
+	return [sim.map.get_instance_id(), window, off, camera.global_transform, camera.zoom,
+		camera.offset, camera.ignore_rotation, reveal_enabled, reveal_teams.duplicate(),
+		reveal_config.duplicate(true), fade, sim.map.objects.duplicate(true)]
+
+
 func _update_terrain_window() -> void:
 	if not _terrain_windowed:
 		return
@@ -1712,6 +1729,7 @@ func _update_terrain_window() -> void:
 	var size := (padded.size / SURFACE_ALIGN).ceil() * SURFACE_ALIGN
 	var origin := (padded.get_center() - size * 0.5).floor()
 	_terrain_window = Rect2(origin, size)
+	renderer.set_previous_decoration_context(_previous_decoration_context(_terrain_window))
 	renderer.prepare_surface(_terrain_window, off)
 	_add_statics()
 	_bg_display.position = origin
