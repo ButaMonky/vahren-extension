@@ -233,7 +233,7 @@ func _sync() -> void:
 # 選んだ曲線が実際の描画で使われる条件を示す。
 func _channel_note() -> String:
 	if _channel == "rate_keys":
-		if _settings.get("behavior", "continuous") == "explode" or _settings.get("emitter", {}).get("kind") in ["image", "text"]:
+		if _settings.get("behavior", "continuous") == "explode" or _settings.get("emitter", {}).get("kind") in ["image", "text", "object"]:
 			return "発生数の曲線は、点や四角などから一定時間出すときに使います。"
 		return "左端は発生開始です。"
 	var mode: String = _settings.get("color_mode", "start")

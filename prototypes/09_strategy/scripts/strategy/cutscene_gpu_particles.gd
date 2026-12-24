@@ -26,7 +26,11 @@ const CURVE_WIDTH := 64
 const DATA_WIDTH := 1024
 
 const BEHAVIORS := ["continuous", "explode"]
-const KINDS := ["point", "box", "ellipse", "line", "grid", "image", "text"]
+const KINDS := ["point", "box", "ellipse", "line", "grid", "image", "text", "object"]
+# 絵の画素から粒を出す発生源。object は舞台の物（帯）の絵で、絵は呼び出し側（canvas）が渡す（パーティクル拡張②）。
+const IMAGE_KINDS := ["image", "text", "object"]
+# 付いていく先（パーティクル拡張④）：target 帯のID、x・y はその帯の位置からのずれ。
+const ATTACH_DEFAULTS := {"target": "", "x": 0.0, "y": 0.0}
 # sphere：3D の球の全方向へ散ったのを平面に映した形（花火のように中まで詰まって見える）。
 const DIRECTIONS := ["uniform", "directional", "bidirectional", "disc", "outwards", "inwards", "sphere"]
 const SHAPES := ["square", "circle", "sphere", "glow", "star", "sprite"]
@@ -44,7 +48,7 @@ const CURVE_ROWS := {"size_over_life": 0, "opacity_over_life": 1, "velocity_over
 const DEFAULTS := {
 	# 発生（Emitter）
 	"behavior": "continuous", "rate": 100.0, "rate_keys": [], "count": 500, "start": 0.0, "duration": 1.0,
-	"emitter": {"kind": "point"}, "position_keys": [], "direction": "uniform", "angle": 0.0, "spread": 30.0,
+	"emitter": {"kind": "point"}, "attach": {}, "position_keys": [], "direction": "uniform", "angle": 0.0, "spread": 30.0,
 	"velocity": 120.0, "velocity_random": 0.0, "velocity_distribution": 0.0, "velocity_from_motion": 0.0,
 	"velocity_over_life": [], "periodicity_random": 0.0, "seed": 1,
 	# 粒（Particle）
@@ -141,7 +145,7 @@ func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable
 		texture = TextSource.texture(options, font)
 		if texture == null:
 			return "文字の絵を作れません。文字数と大きさ、書体を確認してください。"
-	if next.emitter.kind in ["image", "text"]:
+	if next.emitter.kind in IMAGE_KINDS:
 		var step := int(next.emitter.get("step", 1))
 		if texture == null:
 			return "発生源のPNGを選んでください。"
@@ -618,6 +622,11 @@ static func gradient_at(points: Array, k: float, fallback: Color) -> Color:
 	return Color(prev[1])
 
 
+# 発生源の、時刻 t での位置（帯の中の単位）。付いていく帯で、消えていく写しを人物の今の位置へ動かすのに使う。
+func emitter_offset(t: float) -> Vector2:
+	return _emitter_at(t)[0] if not config.is_empty() else Vector2.ZERO
+
+
 # 発生源の位置（キーの道筋）と、その速さ。
 func _emitter_at(t: float) -> Array:
 	var keys: Array = config.position_keys
@@ -672,7 +681,7 @@ func _make_births(image: Image, map_image: Image) -> Array:
 	var emitter: Dictionary = config.emitter
 	var base_color := Color(config.color) if Color.html_is_valid(String(config.color)) else Color.WHITE
 	var points := []  # [位置（発生源の中での）, 色, 生まれた時刻]
-	if emitter.kind in ["image", "text"]:
+	if emitter.kind in IMAGE_KINDS:
 		points = _image_points(image, map_image, emitter, rng, base_color)
 	else:
 		var times := _birth_times(rng)
@@ -720,7 +729,7 @@ func _make_births(image: Image, map_image: Image) -> Array:
 				if rng.randf() < 0.5:
 					dir = -dir
 			"outwards", "inwards":
-				var away: Vector2 = p[0] - (_image_size * 0.5 if emitter.kind in ["image", "text"] else Vector2.ZERO)
+				var away: Vector2 = p[0] - (_image_size * 0.5 if emitter.kind in IMAGE_KINDS else Vector2.ZERO)
 				var base_angle := away.angle() if away.length() > 0.001 else rng.randf() * TAU
 				var a := base_angle + (rng.randf() - 0.5) * spread
 				dir = Vector2(cos(a), sin(a)) * (1.0 if dir_mode == "outwards" else -1.0)
@@ -1219,7 +1228,7 @@ static func _valid_keys(points: Array, axes: int, last_time: float, mode: String
 # 発生源の画像と、そこから使う明るさの地図の設定を調べる。
 static func _emitter_problem(emitter: Dictionary) -> String:
 	var problem := _typed_problem(emitter, {"kind": "point", "width": 0.0, "height": 0.0,
-		"x2": 0.0, "y2": 0.0, "columns": 1, "rows": 1, "fill": true, "step": 1, "maps": {}, "wipe": {}, "text": {}})
+		"x2": 0.0, "y2": 0.0, "columns": 1, "rows": 1, "fill": true, "step": 1, "maps": {}, "wipe": {}, "text": {}, "target": ""})
 	if not problem.is_empty():
 		return problem
 	if not KINDS.has(emitter.get("kind", "point")):
@@ -1248,8 +1257,8 @@ static func _emitter_problem(emitter: Dictionary) -> String:
 	if not MAP_BIRTHS.has(maps.get("birth", "none")) or not png_path(maps.get("image", "")):
 		return "明るさの地図にはPNGと有効な出る順を指定してください。"
 	var wipe: Dictionary = emitter.get("wipe", {})
-	if not wipe.is_empty() and emitter.get("kind") not in ["image", "text"]:
-		return "元絵を消すには、発生源をPNGか文字にしてください。"
+	if not wipe.is_empty() and emitter.get("kind") not in IMAGE_KINDS:
+		return "元絵を消すには、発生源をPNGか文字か舞台の物にしてください。"
 	problem = _typed_problem(wipe, {"angle": 0.0, "start": 0.0, "duration": 1.0, "feather": 0.0})
 	if not problem.is_empty():
 		return problem
@@ -1325,6 +1334,10 @@ static func validate(settings: Variant) -> String:
 	problem = _emitter_problem(settings.get("emitter", {}))
 	if not problem.is_empty():
 		return problem
+	# 付いていく先の帯があるかどうかは、台本全体を見る Cuts.validate が確かめる。
+	problem = _typed_problem(settings.get("attach", {}), ATTACH_DEFAULTS)
+	if not problem.is_empty():
+		return problem
 	var full := merged(settings)
 	for pair: Array in [["behavior", BEHAVIORS], ["direction", DIRECTIONS], ["shape", SHAPES], ["color_mode", COLOR_MODES]]:
 		if not pair[1].has(full[pair[0]]):
@@ -1379,8 +1392,8 @@ static func validate(settings: Variant) -> String:
 		for key: Variant in kids:
 			if key in CHILD_ONLY:
 				continue
-			if key in ["children", "emitter"]:
-				return "子の粒には発生源や子の粒を追加できません。"
+			if key in ["children", "emitter", "attach"]:
+				return "子の粒には発生源や付いていく先、子の粒を追加できません。"
 			profile[key] = kids[key]
 		problem = validate(profile)
 		if not problem.is_empty():

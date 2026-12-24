@@ -1152,15 +1152,28 @@ func _sync_gpu_bands(frames: Array) -> bool:
 			wipe.show_behind_parent = true
 			particles.add_child(wipe)
 			_gpu_bands[frame.id] = {"node": particles, "clip": clip, "wipe": wipe,
-				"input": [], "time": -INF, "problem": "", "last_active": 0}
+				"input": [], "time": -INF, "problem": "", "last_active": 0, "linked": {}}
 		var entry: Dictionary = _gpu_bands[frame.id]
 		entry.last_active = Engine.get_process_frames()
 		var particles: Node2D = entry.node
+		var link: Dictionary = frame.get("gpu_link", {})
 		var input := [frame.source, frame.track.gpu]
+		if not link.is_empty():
+			# 付いていく先の帯の動き・絵と、帯の時刻が変わったときだけ粒を作り直す（パーティクル拡張②④）。
+			input.append_array([link.target, frame.track.start, frame.track.end, frame.track.get("key_start"),
+				frame.track.get("keys", {}), frame.track.get("properties", {})])
 		if entry.input != input:
 			entry.input = input.duplicate(true)
+			var settings: Dictionary = frame.track.gpu
 			var texture := _texture(frame.source) if not frame.source.is_empty() else null
-			entry.problem = particles.setup(frame.track.gpu, texture, _texture, _gpu_font)
+			entry.linked = {} if link.is_empty() else Cuts.gpu_linked(frame.track, link.target)
+			if not entry.linked.is_empty():
+				settings = entry.linked.gpu
+				if entry.linked.object:
+					texture = _texture(entry.linked.source) if not String(entry.linked.source).is_empty() else null
+			var linked_problem: String = entry.linked.get("problem", "")
+			entry.problem = linked_problem if not linked_problem.is_empty() \
+				else particles.setup(settings, texture, _texture, _gpu_font)
 			var wipe: Sprite2D = entry.wipe
 			wipe.texture = particles.source_texture
 			wipe.visible = entry.problem.is_empty() and not particles.config.emitter.get("wipe", {}).is_empty()
@@ -1196,6 +1209,18 @@ func _sync_gpu_bands(frames: Array) -> bool:
 			_remove_output(entry.clip)
 			_gpu_bands.erase(id)
 	return dirty
+
+
+# 付いていく帯の置き方：付ける先の開始時の位置（＋ずれ）に原点を置き、帯自身の回転・拡大を掛ける。
+# 舞台の物から出すときは、絵の左上が原点（image と同じ）なので、絵の中心が付ける先の位置に重なるようずらす。
+func _gpu_linked_transform(entry: Dictionary, pose: Dictionary) -> Transform2D:
+	var linked: Dictionary = entry.linked
+	var placed: Transform2D = linked.anchor * Transform2D(deg_to_rad(float(pose.get("rotation", 0.0))),
+		Vector2.ONE * float(pose.get("scale", 1.0)), 0.0, Vector2.ZERO)
+	var texture: Texture2D = entry.node.source_texture
+	if linked.object and texture != null:
+		placed = placed * Transform2D(0.0, -texture.get_size() * 0.5)
+	return placed
 
 
 # 同じ作品で使う外部書体は、下見を開き直すまで共有する。
@@ -2601,11 +2626,20 @@ func _refresh_frame() -> void:
 			var local := view * _camera_for(frame)
 			local.origin -= view.origin
 			var pose: Dictionary = frame.pose
-			entry.node.transform = local * Transform2D(deg_to_rad(float(pose.get("rotation", 0.0))), Vector2.ONE * float(pose.scale),
-				0.0, Vector2(pose.x, pose.y))
+			var linked: Dictionary = entry.get("linked", {})
+			if linked.is_empty():
+				entry.node.transform = local * Transform2D(deg_to_rad(float(pose.get("rotation", 0.0))), Vector2.ONE * float(pose.scale),
+					0.0, Vector2(pose.x, pose.y))
+			else:
+				entry.node.transform = local * _gpu_linked_transform(entry, pose)
 			var opacity := clampf(float(pose.opacity), 0.0, 1.0)
 			entry.node.set_band_opacity(opacity)
 			entry.wipe.modulate.a = opacity
+			if not linked.is_empty() and linked.object:
+				# 舞台の物から出す帯の「消えていく写し」は、立ち絵を描かなくなってから、人物の今の位置に描く。
+				var link: Dictionary = frame.get("gpu_link", {})
+				entry.wipe.modulate.a = opacity * float(link.get("target_opacity", 1.0)) if link.get("hiding", false) else 0.0
+				entry.wipe.position = entry.node.emitter_offset(float(frame.offset))
 	if _composition_layer != null:
 		var view := _stage_view()
 		_composition_layer.position = view.origin
