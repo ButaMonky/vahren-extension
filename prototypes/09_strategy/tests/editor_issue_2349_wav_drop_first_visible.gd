@@ -201,6 +201,12 @@ func _board_test(path: String, short_file: String) -> void:
 		await process_frame
 		await process_frame
 		drawn = line.get("_wave_lines").get(retained_track.id, {})
+		# 素材の頭から帯の長さ0.45秒ぶんだけを使う（全体を帯へ縮めていない）。
+		var finished: RefCounted = line.call("_audio_waveform", retained_track)
+		_check(finished != null and finished.done and not drawn.is_empty()
+			and is_equal_approx(float(drawn.get("fraction", -1.0)), 0.45 / float(finished.seconds))
+			and is_zero_approx(float(drawn.get("source_fraction", -1.0))),
+			"切った帯の波形は素材の頭から0.45秒ぶんだけを使う")
 		var limit_x: float = line.call("pixel", float(retained_track.end)) + 1.0
 		var inside: bool = not drawn.is_empty() and not drawn.lines.is_empty() and drawn.rect.end.x <= limit_x
 		if inside:

@@ -43,7 +43,6 @@ editor_chapter_fortification
 editor_chapter_retreat_routes
 editor_city_battle_appearance
 editor_composite_outline
-editor_cutscene_audio_pan
 editor_cutscene_background_parallax
 editor_cutscene_camera_path
 editor_cutscene_camera_shake
