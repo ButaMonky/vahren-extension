@@ -9,6 +9,9 @@ const Sim := preload("res://scripts/battle_sim.gd")
 const Growth := preload("res://scripts/growth.gd")
 const Classic := preload("res://scripts/classic_skill.gd")
 const Learn := preload("res://scripts/classic_learn.gd")
+const Info := preload("res://scripts/battle_unit_info.gd")
+const Profile := preload("res://scripts/unit_profile.gd")
+const ProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const NEXT_MAP := "maps/st_field.json"
 const OLD := 13
 const NEW := 23
@@ -31,8 +34,30 @@ func _initialize() -> void:
 		_check_switch(combat)
 		_check_summon(combat)
 	_check_plain()
+	_check_info()
 	print("check_issue_2672_learn_skills: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+
+# 情報の窓（#2786）：覚えた技の名前が出る。置き換えた技は一覧から外れる。
+func _check_info() -> void:
+	var sim := _make("vt", {"classic_skills": ["old"], "classic_level": 10,
+		"learn": [{"level": 10, "skill": "new", "replace": "old"}]})
+	var unit: int = sim.native.get_squad_members(sim.stage_squad_ids[0])[0]
+	_check(sim.learned_skills(unit) == [{"id": "new", "name": "試験弾23"}], "覚えた技の一覧")
+	_check(sim.replaced_skills(unit) == [{"id": "old", "name": "試験弾13"}], "置き換えた技の一覧")
+	_check("覚えた技：試験弾23" in Info.info_text(sim, unit), "一時停止中の小窓に出る")
+	var rows := [{"name": "試験弾13", "detail": {"id": "old__2"}}, {"name": "試験弾13"},
+		{"name": "試験弾13", "detail": {"id": "other"}}]
+	Profile.remove_skills(rows, sim.replaced_skills(unit))
+	_check(rows.size() == 1 and rows[0].detail.id == "other", "置き換えた技だけを詳しい窓から外す")
+	var panel := ProfilePanel.new()
+	root.add_child(panel)
+	panel.show_unit(sim.types[sim.utype[unit]], {}, data.rules,
+		{"learned": sim.learned_skills(unit), "replaced": sim.replaced_skills(unit)})
+	_check(panel.find_children("*", "Label", true, false).any(
+		func(label: Label) -> bool: return label.text == "覚えた技：試験弾23"), "詳しい窓に出る")
+	panel.free()
 
 
 func _check(ok: bool, label: String) -> bool:

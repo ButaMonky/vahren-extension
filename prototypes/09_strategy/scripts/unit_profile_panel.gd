@@ -74,11 +74,17 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 		for pair: Variant in given:
 			if pair is Array and pair.size() >= 3 and pair[2] is Array:
 				m.skills.append_array(pair[2])
+	# 置き換えた技は一覧から外し、覚えた技は名前で足す（#2786）。
+	UnitProfile.remove_skills(m.skills, live.get("replaced", []))
 	right.add_child(_skill_icons(m.skills, detail))
 	right.add_child(detail)
 	for pair: Array in [["リーダースキル：", m.leader_skills], ["アシストスキル：", m.assist_skills]]:
 		if not (pair[1] as Array).is_empty():
 			right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, LABEL_COLOR, true))
+	var learned: Array = live.get("learned", [])
+	if not learned.is_empty():
+		right.add_child(_label("覚えた技：" + "、".join(PackedStringArray(learned.map(
+			func(row: Dictionary) -> String: return row.name))), 13, GIVEN_COLOR, true))
 	# 部隊の中で付いた技（原作式のリーダー・アシストスキル、#2126）。live の "given"：[[見出し, [技の名前…]]…]。
 	if given is Array:
 		for pair: Variant in given:

@@ -97,6 +97,10 @@ static func info_text(sim: Object, i: int) -> String:
 	var skill := _skill_name(sim, i)
 	if not skill.is_empty():
 		lines.append("技：" + skill)
+	if sim.has_method(&"learned_skills"):
+		var learned: Array = sim.learned_skills(i).map(func(row: Dictionary) -> String: return row.name)
+		if not learned.is_empty():
+			lines.append("覚えた技：" + "、".join(PackedStringArray(learned)))
 	if sim.native.has_method(&"get_vt_status"):
 		var st: PackedFloat32Array = sim.native.get_vt_status()
 		var on := PackedStringArray()
