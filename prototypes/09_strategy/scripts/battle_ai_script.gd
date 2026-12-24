@@ -648,6 +648,22 @@ func _check_moves() -> void:
 		_run(row[0], row[1], row[2])
 
 
+# 戦闘中の地図切替（#2722）：C++ は前の地図の行き先（移動の命令）を取り消すので、台本の移動で動いていた部隊は
+#   着いたのではない。on_arrive・on_move_timeout は呼ばず、見張りから外して組み込みの作戦に戻す（着いたときと同じ戻し方。
+#   人の操作に変わった軍・台本の待機は戻さない）。新しい地図で改めて ai.move した部隊は、ふつうに着いたときに1回だけ on_arrive。
+func map_switched() -> void:
+	var keys: Array = moves.keys()
+	keys.sort()
+	for squad: int in keys:
+		var team: int = moves[squad]
+		_forget_move(squad)
+		# 全滅した部隊・人の操作に変わった軍の部隊・台本の待機中の部隊は戻さない（_check_moves と同じ決まり）。
+		if squad >= sim.squad_n or sim.squad_alive[squad] == 0 or not bool(sim.auto_teams[team]) \
+				or sim.scripted_squad_holds.has(squad):
+			continue
+		sim.native.release_squad(squad)
+
+
 # 台本の移動の見張りから部隊を外す（持ち時間も一緒に消す）。
 func _forget_move(squad: int) -> void:
 	moves.erase(squad)
