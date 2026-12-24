@@ -19,7 +19,9 @@ func _initialize() -> void:
 		# 文字の見本は書体の読み込みが要るので、作る試験は文字以外だけにする。
 		if settings.get("emitter", {}).get("kind") != "text":
 			var node := Gpu.new()
-			var made := node.setup(settings)
+			# 舞台の物（帯）から出す見本は、立ち絵の絵を呼び出し側が渡す（パーティクル拡張②）。
+			var figure: Texture2D = load("res://assets/chips/knight_0.png") if settings.get("emitter", {}).get("kind") == "object" else null
+			var made := node.setup(settings, figure)
 			_check(made.is_empty() and node.count > 0, "%s の粒を作れる（%d個）%s" % [id, node.count, made])
 			node.free()
 	for id: String in Presets.LABELS:

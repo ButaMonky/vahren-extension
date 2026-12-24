@@ -7208,6 +7208,8 @@ func _rebuild_fields() -> void:
 		remove_track.tooltip_text = "この立ち絵を外す前に、使っている粒子帯で骨の指定を解除してください。"
 	elif not clip_problem.is_empty():
 		remove_track.tooltip_text = clip_problem
+	elif Cuts.gpu_link_uses(shot, track.id):
+		remove_track.tooltip_text = "この帯を外す前に、使っているGPU粒子の帯で発生源・付いていく先を外してください。"
 	elif remove_track.disabled:
 		remove_track.tooltip_text = "元の帯を外す前に、参照している子の粒子帯で連鎖を解除してください。"
 	_sync_preview_bounds()
@@ -9479,7 +9481,7 @@ func _without_clip_effects(track: Dictionary, schema: Dictionary) -> Dictionary:
 
 # 参照元を外す前に、どの子が使っているかを確認する。
 func _feeds_particles(id: String) -> bool:
-	return shot.tracks.any(func(track: Dictionary) -> bool:
+	return Cuts.gpu_link_uses(shot, id) or shot.tracks.any(func(track: Dictionary) -> bool:
 		return track.get("followup", {}).get("parent", "") == id)
 
 
@@ -12989,6 +12991,7 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 	var emitter: Dictionary = draft.get_or_add("emitter", {})
 	var maps: Dictionary = emitter.get_or_add("maps", {})
 	var wipe: Dictionary = emitter.get("wipe", {}).duplicate()
+	var attach: Dictionary = draft.get("attach", {}).duplicate()
 	var kids: Dictionary = draft.get("children", {}).duplicate()
 	var floor_settings: Dictionary = draft.get_or_add("floor", {})
 	var advanced := TextEdit.new()
@@ -13029,7 +13032,7 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 		draft.get("behavior", "continuous"), _set_gpu_value.bind(draft, "behavior"))
 	behavior.item_selected.connect(func(_index: int): curves.refresh_duration())
 	var source_kinds := {"point": "点", "box": "四角", "ellipse": "楕円", "line": "線",
-		"grid": "格子", "image": "元の絵（PNG）", "text": "文字"}
+		"grid": "格子", "image": "元の絵（PNG）", "text": "文字", "object": "舞台の物（帯）"}
 	var source_pick := _pick("発生源", source_kinds, emitter.get("kind", "point"),
 		_set_gpu_value.bind(emitter, "kind"))
 	source_pick.name = &"GpuSource"
@@ -13038,14 +13041,21 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 	var text_start := _fields.get_child_count()
 	var text_options: Dictionary = emitter.get_or_add("text", {"value": "星の門", "size": 96.0})
 	_gpu_text_fields(text_options)
+	var object_start := _fields.get_child_count()
+	# 舞台の物（帯）：今の絵の形から粒を出す帯を選ぶ（パーティクル拡張②）。
+	_pick("発生源にする帯", _gpu_link_choices(track, true, String(emitter.get("target", ""))),
+		String(emitter.get("target", "")), _set_gpu_value.bind(emitter, "target")).name = &"GpuObjectTarget"
 	var source_end := _fields.get_child_count()
 	var image_fields := _fields.get_children().slice(image_start, text_start)
-	var text_fields := _fields.get_children().slice(text_start, source_end)
+	var text_fields := _fields.get_children().slice(text_start, object_start)
+	var object_fields := _fields.get_children().slice(object_start, source_end)
 	var sync_fields := func(kind: String):
 		for field: Control in image_fields:
 			field.visible = kind == "image"
 		for field: Control in text_fields:
 			field.visible = kind == "text"
+		for field: Control in object_fields:
+			field.visible = kind == "object"
 	sync_fields.call(emitter.get("kind", "point"))
 	source_pick.item_selected.connect(func(i: int):
 		sync_fields.call(source_kinds.keys()[i])
@@ -13056,6 +13066,13 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 		_set_gpu_value.bind(emitter, "height"), 1.0)
 	_number("画像を調べる間隔（画素）", emitter.get("step", 1), 1.0, 4096.0,
 		_set_gpu_value.bind(emitter, "step"), 1.0)
+	# 付いていく先（パーティクル拡張④）：帯の原点を、その帯の位置（＋ずれ）に置く。出た粒は置いていかれる。
+	_pick("付いていく先", _gpu_link_choices(track, false, String(attach.get("target", ""))),
+		String(attach.get("target", "")), _set_gpu_value.bind(attach, "target")).name = &"GpuAttachTarget"
+	_number("付いていく先からのずれ X", attach.get("x", 0.0), -4096.0, 4096.0,
+		_set_gpu_value.bind(attach, "x"), 1.0).name = &"GpuAttachX"
+	_number("付いていく先からのずれ Y", attach.get("y", 0.0), -4096.0, 4096.0,
+		_set_gpu_value.bind(attach, "y"), 1.0).name = &"GpuAttachY"
 	for field: Array in [
 		["rate", "1秒あたりの数", 100.0, 0.0, 200000.0, 1.0],
 		["count", "一度に出す数", 500.0, 0.0, 200000.0, 1.0],
@@ -13101,6 +13118,14 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 		if wipe_on.button_pressed and wipe.is_empty():
 			wipe["duration"] = 1.0
 		emitter["wipe"] = wipe if wipe_on.button_pressed else {}
+		if emitter.get("kind") == "object":
+			emitter.get_or_add("target", "")
+		else:
+			emitter.erase("target")
+		if String(attach.get("target", "")).is_empty():
+			draft.erase("attach")
+		else:
+			draft["attach"] = attach
 		if emitter.get("kind") in ["box", "ellipse", "grid"]:
 			emitter.get_or_add("width", 120.0)
 			emitter.get_or_add("height", 60.0)
@@ -13130,6 +13155,20 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 			advanced.text = JSON.stringify(track.gpu, "\t")
 		advanced.visible = not advanced.visible
 		advanced_apply.visible = advanced.visible)
+
+
+# 発生源・付いていく先に選べる帯（段の番号と名前）。自分自身は出さない。今の値が一覧に無ければ「参照切れ」で残す。
+func _gpu_link_choices(track: Dictionary, object_only: bool, current: String) -> Dictionary:
+	var choices := {"": "帯を選ぶ" if object_only else "なし"}
+	for other: Dictionary in shot.tracks:
+		if other.id == track.id or other.get("kind") not in Cuts.GPU_ATTACH_KINDS:
+			continue
+		if object_only and other.kind != "portrait":
+			continue
+		choices[other.id] = "段%d %s" % [Layers.of(shot, other), _object_label(other)]
+	if not choices.has(current):
+		choices[current] = "参照切れ（%s）" % current
+	return choices
 
 
 # 見本を帯へ反映する。再選択で設定や素材を戻せるよう、履歴に残す。

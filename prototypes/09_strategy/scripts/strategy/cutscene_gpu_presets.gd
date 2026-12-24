@@ -5,7 +5,8 @@ extends RefCounted
 # 位置は帯の x・y が中心。画面全体に降る物は発生源を上（position_keys の y=-600）へずらしてある。
 # 降る物（雪・雨・桜・落ち葉）は画面の上の外から降り始めるので、下まで届くのに数秒かかる（長めのカット向け）。
 const LABELS := {"": "見本を選ぶ",
-	"sparkle_vanish": "消える：キラキラ消滅（人物の大きさ）", "dark_vanish": "消える：闇にほどける",
+	"sparkle_vanish": "消える：キラキラ消滅（人物の大きさ）", "object_vanish": "消える：人物が粒になる（ワイプ）",
+	"dark_vanish": "消える：闇にほどける",
 	"light_motes": "光：漂う光の粒", "fireflies": "光：蛍", "shockwave": "光：衝撃の輪",
 	"snow": "天気：雪", "rain": "天気：雨", "petals": "天気：桜の花びら", "leaves": "天気：落ち葉",
 	"sparks": "炎：火花", "explosion": "炎：爆発", "fire_pillar": "炎：火柱", "smoke": "炎：煙",
@@ -20,6 +21,17 @@ const PRESETS := {
 		"color_mode": "over_life", "gradient": [[0, "#ffffff"], [0.4, "#fff2b8"], [1, "#a8d8ff"]],
 		"size_over_life": [[0, 0.3], [0.3, 1.2], [1, 0]], "opacity_over_life": [[0, 0], [0.15, 1], [0.7, 0.8], [1, 0]],
 		"turbulence": {"position": 15, "scale": 1.2}},
+	# 舞台の物（立ち絵の帯）の絵の形から粒を出し、ワイプで人物を足元から粒にほどく。発生源の帯は、選んだ後に右パネルで選ぶ。
+	# 帯には立ち絵の拡大（ふつう 6 倍）も掛かるので、大きさ・初速は絵の 1 画素あたりの値で小さめにしてある。
+	"object_vanish": {"behavior": "explode", "seed": 7,
+		"emitter": {"kind": "object", "target": "", "step": 2,
+			"wipe": {"angle": 0, "start": 0.2, "duration": 1.2, "feather": 0.1}},
+		"direction": "directional", "angle": 0, "spread": 140, "velocity": 10, "velocity_random": 70,
+		"gravity": -25, "air_resistance": 0.5, "life": 1.6, "life_random": 35, "shape": "glow", "size": 2.4,
+		"size_random": 40, "glow_size": 220, "glow_opacity": 70, "blend": 100, "color_mode": "source_over_life",
+		"gradient": [[0, "#ffffff"], [0.35, "#fff2b8"], [1, "#a8d8ff"]],
+		"size_over_life": [[0, 0.8], [0.25, 1.3], [1, 0]], "opacity_over_life": [[0, 1], [0.6, 0.9], [1, 0]],
+		"turbulence": {"position": 4, "scale": 1.2}},
 	"dark_vanish": {"behavior": "continuous", "rate": 120, "duration": 1.8,
 		"emitter": {"kind": "box", "width": 140, "height": 260}, "direction": "directional", "angle": 20,
 		"spread": 50, "velocity": 50, "velocity_random": 50, "drift_y": -20, "drift_x": 25, "life": 1.6, "life_random": 30,
