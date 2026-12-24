@@ -6204,6 +6204,8 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	_select_terrains()
 	_fill_cell_properties(walk, cost, tfx)
 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
+	# 切替で取り消された台本の移動は「着いた」ではないので、on_arrive を呼ばずに見張りから外す（#2722）。
+	ai_scripts.map_switched()
 	_enable_defeated_skills(gimmick_list)
 	_register_kinds()
 	_send_layers()
