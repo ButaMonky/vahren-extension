@@ -947,6 +947,8 @@ void Battle::keep_registered(const Battle &from, size_t count, size_t effects) {
 		// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す
 		//   （以前は復元で false に戻り、欄 summon の技が C++ の今の道で出ていた。段階 S2 で見つけた）。
 		to.types[i].summon_wave.deferred = from.types[i].summon_wave.deferred;
+		// 軍の作戦で使う兵の強さ（兵種の strength）も型の記録に入らないので、登録した今の値を残す（#2817 のレビューで見つけた）。
+		to.types[i].army_strength = from.types[i].army_strength;
 	}
 	// 踏みとどまる（合図 HA）は状態の記録に入らないので、登録した今の値を残す。
 	for (size_t i = 0; i < effects; i++) to.effect_defs[i].endure = from.effect_defs[i].endure;
@@ -1069,13 +1071,13 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 }
 
 // 地図切替の後の途中保存を読むとき（#2817）、開始時の状態から作った新しい計算 this へ、今の戦闘 from が登録した
-// 途中保存に入らない型・状態の欄と、規則の新方式の欄・動き方の調整値・目印を写す。型と状態は this にある数だけ
+// 途中保存に入らない型・状態の欄と、規則の新方式の欄・動き方の調整値を写す。型と状態は this にある数だけ
 // （開始時の並びは今の並びの先頭と同じ）。原作式の技の表（classic_book）は写さない（呼び出しを繰り返して作る、#2770）。
 void Battle::adopt_registered(const Battle &from) {
 	keep_registered(from, std::min(types.size(), from.types.size()), std::min(effect_defs.size(), from.effect_defs.size()));
 	rules.vt = from.rules.vt;
 	move_params = from.move_params;
-	target_marks = from.target_marks;
+	// 目印（target_marks）は写さない。新しい計算の _register_target_select が登録し直す。
 }
 
 } // namespace vx
