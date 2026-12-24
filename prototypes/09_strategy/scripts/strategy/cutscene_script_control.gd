@@ -1494,6 +1494,7 @@ function run_script_control(id, values)
     local outline_api = {get = function(threshold, tolerance)
         local out = {}
         outline_calls = outline_calls + 1
+        if outline_calls == 5 then pixel_outline(-1) end
         if outline_calls > 4 or px_open(0) == 0 then return out, 0 end
         local loops = pixel_outline(0, threshold, tolerance)
         for i = 1, #loops do

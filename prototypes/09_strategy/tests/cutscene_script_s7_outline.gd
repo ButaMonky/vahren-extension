@@ -28,6 +28,17 @@ func _initialize() -> void:
 	_check(result.problem == "" and result.ox == 4.0, "1回の文で4回まで %s" % [result])
 	result = _lua(one + "local loops = outline.get('a', 'b')\nobj.ox = #loops")
 	_check(result.problem == "" and result.ox == 1.0, "数でない引数は既定値 %s" % [result])
+	# 点が多すぎる線があっても、後ろの小さい線は出る。
+	var jagged := "obj.clearbuffer('obj',2400,60)\nfor x=0,2399 do obj.putpixel(x,0,0xffffff,1) end\n"\
+		+ "for x=0,2399,2 do for y=1,6 do obj.putpixel(x,y,0xffffff,1) end end\n"\
+		+ "for y=40,45 do for x=10,15 do obj.putpixel(x,y,0xffffff,1) end end\n"
+	result = _lua(jagged + "local loops, n = outline.get(127, 0.5)\nobj.ox, obj.oy = n, #(loops[1] or {})")
+	_check(result.problem == "" and result.ox == 1.0 and result.oy == 4.0, "入り切らない線は飛ばす %s" % [result])
+	var disc := "obj.clearbuffer('obj',60,60)\nfor y=0,59 do for x=0,59 do if (x-30)^2+(y-30)^2<400 then obj.putpixel(x,y,0xffffff,1) end end end\n"
+	result = _lua(disc + "local a = outline.get(127, 0.5)\nlocal b = outline.get(127, 8)\nobj.ox, obj.oy = #a[1], #b[1]")
+	_check(result.problem == "" and result.oy < result.ox, "粗くすると点が減る %s" % [result])
+	result = _lua("obj.clearbuffer('obj',2000,1100,0xffffff)\nlocal _, n = outline.get()\nobj.ox = n")
+	_check(result.problem == "" and result.ox == 0.0, "1920×1080 より大きい絵は空 %s" % [result])
 	_check(Pixels.open_count() == 0, "文が終われば記憶は空")
 	Pixels.reset_for_tests()
 	print("cutscene_script_s7_outline: %d passed, %d failed" % [passed, failed])
