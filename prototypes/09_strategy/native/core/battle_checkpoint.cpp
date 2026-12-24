@@ -995,6 +995,7 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		candidate.classic_book = classic_book;
 		candidate.classic_book.parts.resize(classic_fixed_parts());
 		candidate.rules.vt = rules.vt;
+		candidate.army_retreat_at = army_retreat_at;   // 全軍の撤退の閾値（開始時に種から決める）も途中保存に入らない（#2825）
 		candidate.move_params = move_params;   // 動き方の型の調整値（#1813）も途中保存に入らない
 		candidate.target_marks = target_marks;
 	}
@@ -1077,6 +1078,7 @@ void Battle::adopt_registered(const Battle &from) {
 	keep_registered(from, std::min(types.size(), from.types.size()), std::min(effect_defs.size(), from.effect_defs.size()));
 	rules.vt = from.rules.vt;
 	move_params = from.move_params;
+	army_retreat_at = from.army_retreat_at;   // 全軍の撤退の閾値（#2825）
 	// 目印（target_marks）は写さない。新しい計算の _register_target_select が登録し直す。
 }
 

@@ -1221,7 +1221,7 @@ private:
 	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);
 	void classic_charge_walked(Unit &u, Vec2 before);
 	bool update_retreat(Unit &u, const UnitType &t);
-	// 全軍の撤退（rules.vt.army_retreat）。陣営ごとの閾値と、撤退中か。途中保存には入れない（閾値は種から作り直し、撤退中かは次の見直しで決め直す。仮）。
+	// 全軍の撤退（rules.vt.army_retreat）。陣営ごとの閾値と、撤退中か。途中保存には入れない（閾値は読み戻しで今の値を残す #2825、撤退中かは次の見直しで決め直す。仮）。
 	std::array<float, 4> army_retreat_at{1e6f, 1e6f, 1e6f, 1e6f};
 	std::array<bool, 4> army_retreating{};
 	// 軍の作戦（rules.vt.army_tactics、battle_army_tactics.cpp）。陣営ごとの作戦の番号（0〜3）と、魔法の兵を狙う印（btl_raidback）。
