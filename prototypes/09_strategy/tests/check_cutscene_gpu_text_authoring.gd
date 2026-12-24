@@ -32,7 +32,8 @@ func _run() -> void:
 		editor.free()
 		_finish()
 		return
-	var names := ["火花", "霧", "文字の崩れ"]
+	# 見本の名前には使い道の頭（「炎：」など）が付いている。
+	var names := ["炎：火花", "地面：霧", "文字：文字の崩れ"]
 	for label: String in names:
 		picker = editor.find_child("GpuPreset", true, false) as OptionButton
 		var index := -1
