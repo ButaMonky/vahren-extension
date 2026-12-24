@@ -11,7 +11,7 @@ C++ の地図切替（`native/core/battle_terrain.cpp` の `Battle::switch_map`�
 ## 直し方
 - `switch_map` で、弾と一緒に `classic_summon_orders` を消す。呼び手が発動の時に数えた分（`classic_summons`、弾から出た召喚は `classic_chain_summons`）は、
   注文の数だけ戻す（出なかった召喚は数えない。刻みの終わりに置けなかった分を戻すのと同じ考え方）。
-- 地図切替の後の途中保存を読むとき（同じ `switch_map` を通る）も同じになる。保存形式は変えていない。
+- 保存形式は変えていない。この修正の後に作った途中保存には、切替で消した注文は入らない（修正前の版で光の途中に作った保存を読むと、今までどおり旧座標に出る）。
 - 同梱の `bin/libbattle.linux.x86_64.so` と `bin/libbattle.windows.x86_64.dll` を組み直した。
 
 ## 試験
@@ -22,5 +22,6 @@ C++ の地図切替（`native/core/battle_terrain.cpp` の `Battle::switch_map`�
   check_durable_map_switch 37/0、check_battle_checkpoint 26/0、check_issue_2770_switch_classic 18/0、check_issue_2722_switch_arrive 8/0、check_issue_1892_classic_knock 21/0。
 
 ## 残り
+- 必殺技（special 1〜99）の召喚を光の途中で取り消したとき、使用回数・MP・待ち時間は戻らない（置けなかった分を戻す今の処理と同じ扱い）。戻すなら注文に技の番号を持たせる必要がある。
 - 弾から出た召喚（chain）の注文を切替で取り消す場面は試験していない（同じ処理で戻す）。
 - 神の城などの実際のステージでの見た目（画面）は確かめていない。
