@@ -32,7 +32,8 @@ var _source_root := ""    # 書き出し元の作品フォルダー（AI ファ�
 
 
 # 外部参照を先に調べ、問題がなければ新しいフォルダーにだけ書く。
-func export_folder(folder: String, data: Dictionary, write_scenario: Callable, source_root := "") -> Error:
+func export_folder(folder: String, data: Dictionary, write_scenario: Callable, source_root := "",
+		copy_scripts := true) -> Error:
 	var payload := data.duplicate(true)
 	payload.portable_assets = 1
 	_source_root = source_root
@@ -96,13 +97,13 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 			if result != OK:
 				problem = "素材をコピーできませんでした：" + String(entry.source)
 				break
-	if result == OK:
+	if result == OK and copy_scripts:
 		var scripts := (source_root if not source_root.is_empty() else SCRIPT_BUNDLED_ROOT).path_join("scripts")
 		result = _copy_scripts(scripts, folder.path_join("scripts"), 0, created, created_folders)
 	# 台本の効果音（sounds/）。同梱の作品は写さない（組み立てた版では res:// を一覧できないため）。
 	var top := DirAccess.open(source_root) if not source_root.is_empty() else null
 	# sounds フォルダ自体がリンクなら写さない（作品の外の音を持ち出さないため）。
-	if result == OK and top != null and not top.is_link("sounds"):
+	if result == OK and copy_scripts and top != null and not top.is_link("sounds"):
 		result = _copy_scripts(source_root.path_join("sounds"), folder.path_join("sounds"), 0, created, created_folders,
 			ScriptSound.EXTENSIONS, "効果音")
 	if result == OK:
