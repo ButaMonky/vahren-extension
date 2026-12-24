@@ -3,6 +3,7 @@ extends RefCounted
 
 # 一覧の並び＝選ぶ欄の並び。名前の頭に使い道（光・天気・炎・魔法…）を付けて探しやすくする。
 # 位置は帯の x・y が中心。画面全体に降る物は発生源を上（position_keys の y=-600）へずらしてある。
+# 降る物（雪・雨・桜・落ち葉）は画面の上の外から降り始めるので、下まで届くのに数秒かかる（長めのカット向け）。
 const LABELS := {"": "見本を選ぶ",
 	"sparkle_vanish": "消える：キラキラ消滅（人物の大きさ）", "dark_vanish": "消える：闇にほどける",
 	"light_motes": "光：漂う光の粒", "fireflies": "光：蛍", "shockwave": "光：衝撃の輪",
@@ -42,7 +43,7 @@ const PRESETS := {
 		"size_over_life": [[0, 1.4], [1, 0.3]], "opacity_over_life": [[0, 1], [1, 0]]},
 	"snow": {"behavior": "continuous", "rate": 60, "duration": 10, "position_keys": [[0, 0, -600]],
 		"emitter": {"kind": "box", "width": 2200, "height": 10}, "direction": "directional", "angle": 180,
-		"spread": 20, "velocity": 70, "velocity_random": 40, "life": 16, "shape": "sphere", "feather": 60,
+		"spread": 20, "velocity": 110, "velocity_random": 40, "life": 12, "shape": "sphere", "feather": 60,
 		"size": 5, "size_random": 60, "color": "#ffffff", "opacity": 90,
 		"turbulence": {"position": 25, "scale": 0.7}, "meander": {"direction": 40, "speed": 20, "frequency": 0.5}},
 	"rain": {"behavior": "continuous", "rate": 400, "duration": 10, "position_keys": [[0, 0, -600]],
@@ -52,13 +53,13 @@ const PRESETS := {
 	"petals": {"behavior": "continuous", "rate": 20, "duration": 10, "position_keys": [[0, 0, -600]],
 		"emitter": {"kind": "box", "width": 2200, "height": 10}, "direction": "directional", "angle": 200,
 		"spread": 30, "velocity": 80, "velocity_random": 40, "life": 14, "shape": "circle", "aspect": 0.6,
-		"size": 9, "size_random": 40, "rotation_random": 100, "spin": 120, "spin_random": 100, "wind": 50,
+		"size": 9, "size_random": 40, "rotation_random": 100, "spin": 120, "spin_random": 100, "drift_x": 50,
 		"color_mode": "random_gradient", "random_gradient": [[0, "#ffd6e6"], [0.5, "#ffb7d5"], [1, "#f590b8"]],
 		"turbulence": {"position": 30, "scale": 0.7}},
 	"leaves": {"behavior": "continuous", "rate": 10, "duration": 10, "position_keys": [[0, 0, -600]],
 		"emitter": {"kind": "box", "width": 2200, "height": 10}, "direction": "directional", "angle": 210,
 		"spread": 30, "velocity": 100, "velocity_random": 40, "life": 12, "shape": "circle", "aspect": 0.45,
-		"size": 14, "size_random": 40, "rotation_random": 100, "spin": 180, "spin_random": 100, "wind": 70,
+		"size": 14, "size_random": 40, "rotation_random": 100, "spin": 180, "spin_random": 100, "drift_x": 70,
 		"color_mode": "random_gradient", "random_gradient": [[0, "#d9a030"], [0.5, "#c8602a"], [1, "#7a8a2a"]],
 		"meander": {"direction": 60, "speed": 30, "frequency": 0.6}},
 	"explosion": {"behavior": "explode", "count": 260, "direction": "sphere", "velocity": 600,
