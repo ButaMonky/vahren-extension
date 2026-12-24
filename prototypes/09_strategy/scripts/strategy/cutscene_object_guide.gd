@@ -14,6 +14,7 @@ extends Control
 const CommonOps := preload("cutscene_common_ops.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const OVERLAP_PICK_HINT := "重なった絵は、同じ場所をもう一度クリックすると、奥の絵を順に選べます。"
+const ALT_TAKEN_HINT := "Altを使う操作は『Altキー+左クリックで右クリック操作』がオフのときに使えます。"
 
 signal selection_changed(ids: PackedStringArray, primary: String)
 signal edit_started
@@ -274,12 +275,20 @@ func _ready() -> void:
 		+ "\n" + OVERLAP_PICK_HINT
 
 
-# 回転輪を指したときだけ、そこで使える操作を案内する。
+# 回転輪を指したときは、そこで使える操作を案内する。
+# Alt＋左クリックを右クリックにする設定の間は、どの場所でも Alt の操作を案内しない。
 func _get_tooltip(at: Vector2) -> String:
-	if is_visible_in_tree() and _anchor_at(at).get("part") == "rotate":
-		if CommonOps.enabled(CommonOps.ALT):
-			return "ドラッグ : 縦横軸回転\nAltを使う操作は『Altキー+左クリックで右クリック操作』がオフのときに使えます。"
+	if not is_visible_in_tree():
+		return tooltip_text
+	var alt_taken := CommonOps.enabled(CommonOps.ALT)
+	if _anchor_at(at).get("part") == "rotate":
+		if alt_taken:
+			return "ドラッグ : 縦横軸回転\n" + ALT_TAKEN_HINT
 		return "ドラッグ : 縦横軸回転\nAlt+ドラッグ : 奥行き軸回転\nAlt+ダブルクリック : 正面に向ける"
+	if alt_taken:
+		return "ドラッグで移動（軌跡ごと平行に動かす）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。Ctrl＋枠のドラッグで軌跡ごと移動。頂点で拡大。" \
+			+ "中央の回転アンカーで縦横の軸回転。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。" \
+			+ "\n" + ALT_TAKEN_HINT + "\n" + OVERLAP_PICK_HINT
 	return tooltip_text
 
 
