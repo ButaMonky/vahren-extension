@@ -13105,6 +13105,7 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 	_fields.add_child(wipe_on)
 	_number("消える向き（度）", wipe.get("angle", 90.0), -360.0, 360.0, _set_gpu_value.bind(wipe, "angle"), 1.0)
 	_number("消え終わるまで（秒）", wipe.get("duration", 1.0), 0.0, 600.0, _set_gpu_value.bind(wipe, "duration"))
+	_gpu_force_fields(draft)
 	_pick("床での粒の動き", {"none": "床なし", "bounce": "跳ね返る", "slide": "滑る", "stick": "止まる", "kill": "消える"},
 		floor_settings.get("mode", "none"), _set_gpu_value.bind(floor_settings, "mode"))
 	_number("発生位置から床まで（px、下が正）", floor_settings.get("y", 200.0), -4096.0, 4096.0,
@@ -13130,6 +13131,9 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 			emitter.get_or_add("width", 120.0)
 			emitter.get_or_add("height", 60.0)
 		draft["children"] = {} if kids.get("mode", "none") == "none" else kids
+		# 使っていない台本に項目を増やさない。
+		if draft.get("forces", []).is_empty():
+			draft.erase("forces")
 		if _apply_gpu_settings(track, draft, source.path, problem) and advanced.visible:
 			advanced.text = JSON.stringify(track.gpu, "\t"))
 	apply.name = &"GpuApply"
@@ -13210,6 +13214,74 @@ func _gpu_text_fields(options: Dictionary) -> void:
 		chooser.canceled.connect(chooser.queue_free)
 		add_child(chooser)
 		chooser.popup_centered_ratio(0.65))
+
+
+# 力の場（引き寄せ・渦・押し出し）の欄。行の増減は写しだけを変え、「反映」で粒に効く。
+func _gpu_force_fields(draft: Dictionary) -> void:
+	_label("力の場")
+	var note := _label("強さ：引き寄せ・押し出しは1秒あたりの割合、渦は1秒に回る角度（度、正で時計回り）。範囲 0 は制限なし。")
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var rows := VBoxContainer.new()
+	rows.name = &"GpuForces"
+	_fields.add_child(rows)
+	var add := _button(_fields, "力の場を足す", _add_gpu_force.bind(draft, rows))
+	add.name = &"GpuForceAdd"
+	_fill_gpu_force_rows(draft, rows)
+
+
+func _add_gpu_force(draft: Dictionary, rows: VBoxContainer) -> void:
+	var forces: Array = draft.get_or_add("forces", [])
+	if forces.size() >= Cuts.Gpu.MAX_FORCES:
+		return
+	forces.append({"kind": "attract", "x": 0.0, "y": 0.0, "strength": 1.0, "radius": 0.0, "pull": 0.0})
+	_fill_gpu_force_rows(draft, rows)
+
+
+func _remove_gpu_force(draft: Dictionary, rows: VBoxContainer, index: int) -> void:
+	(draft.forces as Array).remove_at(index)
+	_fill_gpu_force_rows(draft, rows)
+
+
+func _fill_gpu_force_rows(draft: Dictionary, rows: VBoxContainer) -> void:
+	for child in rows.get_children():
+		rows.remove_child(child)
+		child.queue_free()
+	var forces: Array = draft.get("forces", [])
+	var add := rows.get_parent().find_child("GpuForceAdd", false, false) as Button
+	if add != null:
+		add.disabled = forces.size() >= Cuts.Gpu.MAX_FORCES
+	var kinds := {"attract": "引き寄せ", "vortex": "渦", "repel": "押し出し"}
+	for i in forces.size():
+		var force: Dictionary = forces[i]
+		var head := HBoxContainer.new()
+		rows.add_child(head)
+		var kind := OptionButton.new()
+		kind.name = "GpuForceKind%d" % i
+		kind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for id: String in kinds:
+			kind.add_item(kinds[id])
+		kind.select(kinds.keys().find(force.get("kind", "attract")))
+		kind.item_selected.connect(_set_gpu_force_kind.bind(force, kinds.keys()))
+		head.add_child(kind)
+		_button(head, "消す", _remove_gpu_force.bind(draft, rows, i)).name = "GpuForceRemove%d" % i
+		var grid := GridContainer.new()
+		grid.columns = 2
+		rows.add_child(grid)
+		for field: Array in [["x", "X", -100000.0, 100000.0, 1.0], ["y", "Y", -100000.0, 100000.0, 1.0],
+				["strength", "強さ", -100000.0, 100000.0, 0.1], ["radius", "範囲", 0.0, 100000.0, 1.0],
+				["pull", "吸い込み（渦）", 0.0, 1000.0, 0.1]]:
+			var title := Label.new()
+			title.text = field[1]
+			grid.add_child(title)
+			var input := _number_input(float(force.get(field[0], 0.0)), field[2], field[3],
+				_set_gpu_value.bind(force, field[0]), field[4])
+			input.name = "GpuForce%s%d" % [String(field[0]).capitalize(), i]
+			input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			grid.add_child(input)
+
+
+func _set_gpu_force_kind(index: int, force: Dictionary, ids: Array) -> void:
+	force["kind"] = ids[index]
 
 
 # 値は編集中の写しだけに書く。

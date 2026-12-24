@@ -48,6 +48,11 @@ uniform float field_opacity = 0.0;
 uniform vec4 sphere1 = vec4(0.0);
 uniform vec4 sphere2 = vec4(0.0);
 uniform float sphere_feather = 0.5;
+// 力の場（4つまで）：places は x,y＝中心、z＝強さ、w＝範囲（0 は制限なし）。modes は x＝種類（0 引き寄せ・1 渦・2 押し出し）、y＝渦の吸い込み。
+uniform int force_count = 0;
+uniform vec4 force_places[4];
+uniform vec2 force_modes[4];
+const float FORCE_EXP_LIMIT = 20.0;
 // 床（局所の y）。mode 0 なし・1 跳ねる・2 すべる・3 くっつく・4 消える
 uniform int floor_mode = 0;
 uniform float floor_y = 0.0;
@@ -331,6 +336,39 @@ vec2 sphere_push(vec2 p, vec4 s) {
 	return d / dist * s.w * w;
 }
 
+// 力の場を1つ掛ける（cutscene_gpu_particles.gd の _apply_force と同じ式）。
+void apply_force(inout vec2 pos, inout vec2 vel, float age, vec4 f, vec2 mode) {
+	vec2 d = pos - f.xy;
+	float w = 1.0;
+	if (f.w > 0.0) {
+		float dist = length(d);
+		float inner = f.w * (1.0 - sphere_feather);
+		w = inner < f.w ? 1.0 - smoothstep(inner, f.w, dist) : (dist < f.w ? 1.0 : 0.0);
+	}
+	if (w <= 0.0) {
+		return;
+	}
+	int kind = int(mode.x + 0.5);
+	if (kind == 1) {
+		float turn = radians(f.z);
+		float a = turn * age * w;
+		float keep = exp(-mode.y * age * w);
+		mat2 r = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));
+		vec2 moved = r * d * keep;
+		vel = r * vel * keep + vec2(-moved.y, moved.x) * turn * w - moved * mode.y * w;
+		d = moved;
+	} else if (kind == 2) {
+		float factor = max(1.0 + f.z * age * w, 0.0);
+		vel = vel * factor + d * (factor > 0.0 ? f.z * w : 0.0);
+		d *= factor;
+	} else {
+		float factor = exp(min(-f.z * age * w, FORCE_EXP_LIMIT));
+		d *= factor;
+		vel = vel * factor - d * f.z * w;
+	}
+	pos = f.xy + d;
+}
+
 void vertex() {
 	vec2 corner = VERTEX;
 	vec4 own = texelFetch(data, ivec2(INSTANCE_ID % data_width, INSTANCE_ID / data_width), 0);
@@ -392,6 +430,9 @@ void vertex() {
 		}
 		pos += sphere_push(pos, sphere1);
 		pos += sphere_push(pos, sphere2);
+		for (int i = 0; i < min(force_count, 4); i++) {
+			apply_force(pos, vel, age, force_places[i], force_modes[i]);
+		}
 
 		float s = size * own.b * curve(CURVE_SIZE, k) * size_k * (1.0 + size_random * (hash(id + 1u) * 2.0 - 1.0));
 		vec2 local = corner * vec2(s * aspect, s);

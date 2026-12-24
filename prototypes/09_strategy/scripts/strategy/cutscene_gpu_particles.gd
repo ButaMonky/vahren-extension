@@ -63,6 +63,10 @@ const DEFAULTS := {
 	"turbulence": {},
 	# ずらし（Displace）
 	"field": {}, "spheres": [], "sphere_feather": 50.0,
+	# 力の場（4つまで）：kind は attract（引き寄せ）・vortex（渦）・repel（押し出し）。
+	# strength は 引き寄せ・押し出しが 1/秒、渦が 度/秒（正で時計回り）。radius 0 は制限なし。pull（1/秒）は渦の吸い込み。
+	# 縁のぼかしは sphere_feather を共用する。
+	"forces": [],
 	# 物理（Physics）：床・壁（縦の面）・うろつき（Meander）
 	"floor": {}, "walls": {}, "meander": {},
 	# 描き方（Rendering）：動きのぶれ
@@ -84,6 +88,12 @@ const MEANDER_DEFAULTS := {"direction": 0.0, "speed": 0.0, "frequency": 1.0}
 # shutter_phase 開き始め（-90 と 180 で、そのコマを真ん中に前後へぶれる）、fps 1 秒のコマ数。
 const BLUR_DEFAULTS := {"samples": 1, "shutter_angle": 180.0, "shutter_phase": -90.0, "fps": 30.0}
 const MAX_BLUR_SAMPLES := 16
+# 力の場の種類（シェーダーと同じ番号順）と、指定できる数。
+const FORCE_KINDS := ["attract", "vortex", "repel"]
+const FORCE_DEFAULTS := {"kind": "attract", "x": 0.0, "y": 0.0, "strength": 0.0, "radius": 0.0, "pull": 0.0}
+const MAX_FORCES := 4
+# exp が無限大にならないようにする上限（シェーダーにも同じ値を書く）。
+const FORCE_EXP_LIMIT := 20.0
 # 粒どうしの重ね方（AE の Transfer Mode）。normal はふつう／加算（blend で混ぜる）。
 const TRANSFERS := ["normal", "screen", "lighten"]
 # 粒だけの描き先から色を戻す（スクリーン：1 − 掛けた値、比較（明）：足した値 ÷ 濃さ の 1/8 乗 ÷ 2.8、濃さは別の描き先）。
@@ -553,6 +563,19 @@ func _apply_uniforms(texture: Texture2D) -> void:
 		var s: Dictionary = spheres[i] if i < spheres.size() and spheres[i] is Dictionary else {}
 		m.set_shader_parameter("sphere%d" % (i + 1), Vector4(float(s.get("x", 0)), float(s.get("y", 0)), float(s.get("radius", 0)), float(s.get("strength", 0))))
 	m.set_shader_parameter("sphere_feather", float(config.sphere_feather) / 100.0)
+	var places := PackedVector4Array()
+	var modes := PackedVector2Array()
+	places.resize(MAX_FORCES)
+	modes.resize(MAX_FORCES)
+	var forces: Array = config.forces
+	var force_count := mini(forces.size(), MAX_FORCES)
+	for i in force_count:
+		var force: Dictionary = forces[i]
+		places[i] = Vector4(float(force.get("x", 0.0)), float(force.get("y", 0.0)), float(force.get("strength", 0.0)), float(force.get("radius", 0.0)))
+		modes[i] = Vector2(maxi(FORCE_KINDS.find(String(force.get("kind", "attract"))), 0), float(force.get("pull", 0.0)))
+	m.set_shader_parameter("force_count", force_count)
+	m.set_shader_parameter("force_places", places)
+	m.set_shader_parameter("force_modes", modes)
 	var fl: Dictionary = config.floor
 	m.set_shader_parameter("floor_mode", maxi(FLOOR_MODES.find(fl.mode), 0))
 	m.set_shader_parameter("floor_y", float(fl.y))
@@ -827,7 +850,7 @@ static func _sphere_dir(rng: RandomNumberGenerator) -> Vector2:
 # 子の粒の設定（親の環境の力を引き継ぎ、子の項目で上書きする）。
 func _child_settings(kids: Dictionary) -> Dictionary:
 	var out := {}
-	for key: String in ["gravity", "air_resistance", "wind_angle", "wind", "drift_x", "drift_y", "turbulence", "floor", "walls", "motion_blur", "seed"]:
+	for key: String in ["gravity", "air_resistance", "wind_angle", "wind", "drift_x", "drift_y", "turbulence", "floor", "walls", "motion_blur", "forces", "sphere_feather", "seed"]:
 		out[key] = config[key]
 	out.seed = int(config.seed) + 977
 	for key: String in kids:
@@ -1103,6 +1126,10 @@ func _parent_state(parent: Array, age: float, path: Variant = null,
 		pos += Vector2(_fractal(q, 3, 0.5, 2.0), _fractal(q + Vector3(19.1, 7.7, 0.0), 3, 0.5, 2.0)) * amount
 	for sphere: Dictionary in config.spheres:
 		pos += _sphere_push(pos, sphere, float(config.sphere_feather) / 100.0)
+	for force: Dictionary in config.forces:
+		var moved := _apply_force(pos, vel, age, force, float(config.sphere_feather) / 100.0)
+		pos = moved[0]
+		vel = moved[1]
 	return [pos, vel]
 
 
@@ -1169,6 +1196,40 @@ static func _sphere_push(pos: Vector2, sphere: Dictionary, feather: float) -> Ve
 	var inner := radius * (1.0 - feather)
 	var weight := 1.0 - smoothstep(inner, radius, distance) if inner < radius else float(distance < radius)
 	return delta / distance * strength * weight
+
+
+# 力の場を1つ掛ける（シェーダーの apply_force と同じ式）。[位置, 速さ]。
+# 重みは今の位置で決める。速さは重みの変化を除いた近似。
+static func _apply_force(pos: Vector2, vel: Vector2, age: float, force: Dictionary, feather: float) -> Array:
+	var center := Vector2(float(force.get("x", 0.0)), float(force.get("y", 0.0)))
+	var strength := float(force.get("strength", 0.0))
+	var radius := float(force.get("radius", 0.0))
+	var delta := pos - center
+	var weight := 1.0
+	if radius > 0.0:
+		var distance := delta.length()
+		var inner := radius * (1.0 - feather)
+		weight = 1.0 - smoothstep(inner, radius, distance) if inner < radius else float(distance < radius)
+	if weight <= 0.0:
+		return [pos, vel]
+	match String(force.get("kind", "attract")):
+		"vortex":
+			var turn := deg_to_rad(strength)
+			var pull := float(force.get("pull", 0.0))
+			var angle := turn * age * weight
+			var keep := exp(-pull * age * weight)
+			var moved := delta.rotated(angle) * keep
+			vel = vel.rotated(angle) * keep + Vector2(-moved.y, moved.x) * turn * weight - moved * pull * weight
+			delta = moved
+		"repel":
+			var factor := maxf(1.0 + strength * age * weight, 0.0)
+			vel = vel * factor + delta * (strength * weight if factor > 0.0 else 0.0)
+			delta *= factor
+		_:
+			var factor := exp(minf(-strength * age * weight, FORCE_EXP_LIMIT))
+			delta *= factor
+			vel = vel * factor - delta * strength * weight
+	return [center + delta, vel]
 
 
 # シェーダーと同じ雑音。升目の値は 32bit の整数の計算で決める（GPU と同じ結果になる）。
@@ -1347,6 +1408,25 @@ static func _dictionary_or_empty(value: Variant) -> Dictionary:
 	return value if value is Dictionary else {}
 
 
+# 力の場の検査。
+static func _forces_problem(forces: Array) -> String:
+	if forces.size() > MAX_FORCES:
+		return "力の場は %d つまでです。" % MAX_FORCES
+	for force: Variant in forces:
+		if not force is Dictionary:
+			return "力の場には種類・位置・強さを指定してください。"
+		var problem := _typed_problem(force, FORCE_DEFAULTS)
+		if not problem.is_empty():
+			return problem
+		if not FORCE_KINDS.has(force.get("kind", "")):
+			return "力の場の種類は %s のどれかです。" % ", ".join(FORCE_KINDS)
+		if not _num(force.get("x", 0.0), -100000.0, 100000.0) or not _num(force.get("y", 0.0), -100000.0, 100000.0) \
+				or not _num(force.get("strength", 0.0), -100000.0, 100000.0) or not _num(force.get("radius", 0.0), 0.0, 100000.0) \
+				or not _num(force.get("pull", 0.0), 0.0, 1000.0):
+			return "力の場は 位置・強さ -100000〜100000、範囲 0〜100000、吸い込み 0〜1000 で指定してください。"
+	return ""
+
+
 # 設定の検査。問題が無ければ空の文字。
 static func validate(settings: Variant) -> String:
 	if not settings is Dictionary:
@@ -1391,6 +1471,9 @@ static func validate(settings: Variant) -> String:
 		problem = _typed_problem(sphere, {"x": 0.0, "y": 0.0, "radius": 0.0, "strength": 0.0})
 		if not problem.is_empty():
 			return problem
+	problem = _forces_problem(full.forces)
+	if not problem.is_empty():
+		return problem
 	if not _num(full.start, 0.0, 36000.0) or not _num(full.duration, 0.0, 600.0) or not _num(full.life, 0.001, 120.0):
 		return "発生の時刻・長さか粒の寿命が範囲外です。"
 	if not _num(full.velocity_distribution, -100.0, 100.0):
