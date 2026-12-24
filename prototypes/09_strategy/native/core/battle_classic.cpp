@@ -253,7 +253,10 @@ struct Battle::ClassicBridge : ClassicWorld {
 	//   乱数 floor(rand × (knock_power + 1)) が相手の no_knock 以上なら吹き飛ぶ（乱数は knock のある部品だけ引く）。
 	//   向き（原作 0x54D9A0）：速さのあるまっすぐの弾なら弾の進む向き、そうでなければ弾から相手へ。負の knock は逆向き。
 	//   もう一度当たったら残りを上書きする（原作も +0x1E4E0 を書きかえる）。
+	//   動かない物（城門・家などの fixed）は吹き飛ばない（#2726）。当たり判定だけが動いて地図の門とずれるため。
+	//   原作も壁は通常の兵の吹き飛ばしの予約を通らない。乱数も引かない。
 	void knock(const ClassicShot &shot, const ClassicPart &part, Unit &o) {
+		if (o.fixed) return;
 		const int64_t sides = (int64_t)part.knock_power + 1;
 		const int64_t roll = (int64_t)std::floor((double)b.rng.randf() * (double)sides);
 		if (roll < (int64_t)b.types[o.type].vt.no_knock) return;
@@ -1219,7 +1222,7 @@ void Battle::advance_classic_knocks() {
 	for (Unit &u : units) {
 		ClassicKnock &k = u.classic_knock;
 		if (!k.active()) continue;
-		if (!u.alive) {
+		if (!u.alive || u.fixed) {   // 動かない物は動かさない（#2726。古い途中保存に予約が残っていても）
 			k = ClassicKnock{};
 			continue;
 		}
