@@ -95,19 +95,33 @@ func _author_pan(folder: String, media: String) -> String:
 	if not screenshot.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(screenshot) == OK, "1920×1080 の制作画面を記録")
-	editor._play.pressed.emit()
-	editor.set_process(false)
+	# 設定パネルが開くと下見の画面がいったんツリーから外れて音が止まるので、置き直しを待ってから再生する。
+	for i in 4:
+		await process_frame
+	var started := float(editor.time)
+	_play_frozen(editor)
 	editor.seek(0.25)
 	await _measure_center_left_right("作者の下見", MIX_OUTPUT[0])
 	var canvas = editor._canvas
-	var original: AudioStreamPlayer = canvas._playing.get("sweep")
 	_check(AudioServer.bus_count == buses + 2 and canvas._playing.has("voice") and canvas._playing.voice.bus == "Master",
 		"中央の台詞は元の経路、左右の帯だけが一時バスを使う")
+	# #1645（36a2ce0a）：再生中にタイムラインを押すと、既定では停止して再生開始位置へ戻る。
 	await _scrub_playhead(editor, 2.0)
+	_check(not editor._playing and absf(float(editor.time) - started) < 0.04 and absf(started - 0.25) > 0.1, "再生中にタイムラインを押すと停止して再生開始位置へ戻る")
+	await _scrub_playhead(editor, 2.0)
+	_play_frozen(editor)
 	var late := await _channel_levels()
 	_check(absf(float(editor.time) - 2.0) < 0.04 and _left(late[2]), "再生位置を右へドラッグすると移動する効果音が左から鳴る")
+	editor.pause()
 	await _scrub_playhead(editor, 0.25)
+	_check(absf(float(editor.time) - 0.25) < 0.04, "停止中は再生位置を左へドラッグできる")
+	_play_frozen(editor)
 	await _measure_center_left_right("逆シーク", MIX_OUTPUT[1])
+	# 再生中の位置の飛び先は画面の入力では変えられないので、同じ下見の seek で往復して部品の使い回しを見る。
+	var original: AudioStreamPlayer = canvas._playing.get("sweep")
+	editor.seek(2.0)
+	editor.seek(0.25)
+	await process_frame
 	_check(absf(float(editor.time) - 0.25) < 0.04 and original != null and canvas._playing.get("sweep") == original
 		and AudioServer.bus_count == buses + 2, "逆シークでも音声部品と一時バスを使い続ける")
 	await _reopen_pan_routes(canvas, buses)
@@ -163,6 +177,12 @@ func _set_pan_key(editor, amount: float) -> bool:
 		return false
 	field.value = amount
 	return true
+
+
+# 再生ボタンを押し、測る間は再生時計を止める。
+func _play_frozen(editor) -> void:
+	editor._play.pressed.emit()
+	editor.set_process(false)
 
 
 # Godot のイベントをタイムラインへ送って、実際のつかみと逆向きのシークを使う。
@@ -225,7 +245,11 @@ func _fresh_pan_profile(path: String) -> void:
 	if not _check(DirAccess.make_dir_absolute(profile) == OK, "受け取り側に空の保存場所を作る"):
 		return
 	var previous := OS.get_environment("APPDATA")
+	# Linux のユーザーデータは APPDATA ではなく XDG_DATA_HOME の下にできる。
+	var had_xdg := OS.has_environment("XDG_DATA_HOME")
+	var previous_xdg := OS.get_environment("XDG_DATA_HOME")
 	OS.set_environment("APPDATA", profile)
+	OS.set_environment("XDG_DATA_HOME", profile)
 	OS.set_environment("VAHREN_AUDIO_PAN_PROFILE", profile)
 	var args := PackedStringArray(["--path", ProjectSettings.globalize_path("res://"), "--script", SCRIPT_PATH,
 		"--quit-after", "1400", "--", "receive=" + Marshalls.utf8_to_base64(path)])
@@ -236,6 +260,10 @@ func _fresh_pan_profile(path: String) -> void:
 	var output := []
 	var code := OS.execute(OS.get_executable_path(), args, output, true)
 	OS.set_environment("APPDATA", previous)
+	if had_xdg:
+		OS.set_environment("XDG_DATA_HOME", previous_xdg)
+	else:
+		OS.unset_environment("XDG_DATA_HOME")
 	OS.unset_environment("VAHREN_AUDIO_PAN_PROFILE")
 	for line: String in "".join(output).split("\n"):
 		if code != 0 or line.contains("pan_levels") or line.contains("pan_receiver") or line.contains("leak"):

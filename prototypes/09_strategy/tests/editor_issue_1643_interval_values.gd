@@ -1,6 +1,9 @@
 # 区間の左右を実画面から別々に編集する。
 extends "res://tests/editor_issue_1642_inspector_time.gd"
 
+# #1644（#2459）：X欄は舞台の中央が0の表示。保存値＝欄の値＋中央。
+const CENTER_X := Board.Cuts.STAGE_SIZE.x * 0.5
+
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -40,7 +43,7 @@ func _run() -> void:
 		_check(left.bar.global_position - offset == Vector2(108, 98) and left.bar.size == Vector2(90, 22), "左欄の寸法")
 		_check(right.bar.global_position - offset == Vector2(200, 98) and right.bar.size == Vector2(90, 22), "右欄の寸法")
 		_check(not slider.strip.visible and board._property_rows.y.input.strip.visible, "固定値と区間の切替")
-		_check(is_equal_approx(left.value, 257.87) and is_equal_approx(right.value, 400.18), "最初の区間")
+		_check(is_equal_approx(left.value, 257.87 - CENTER_X) and is_equal_approx(right.value, 400.18 - CENTER_X), "最初の区間")
 		if extent.x == 1920:
 			var frame := root.get_texture().get_image()
 			var colors := PackedInt32Array()
@@ -50,9 +53,9 @@ func _run() -> void:
 			if not path.is_empty():
 				frame.save_png(path)
 		board.seek(1.0)
-		_check(is_equal_approx(left.value, 400.18) and right.value == 550, "中間点から次の区間")
+		_check(is_equal_approx(left.value, 400.18 - CENTER_X) and right.value == 550 - CENTER_X, "中間点から次の区間")
 		board.seek(2.0)
-		_check(is_equal_approx(left.value, 400.18) and right.value == 550, "最後の区間")
+		_check(is_equal_approx(left.value, 400.18 - CENTER_X) and right.value == 550 - CENTER_X, "最後の区間")
 		board.seek(2.1)
 		_check(not left.editable and not right.editable, "帯の外では編集不可")
 		board.seek(0.4)
@@ -84,7 +87,7 @@ func _run() -> void:
 		_send_key(KEY_ENTER)
 		await _settle()
 		var edited := prior.duplicate(true)
-		edited.tracks[0].keys.x[1][1] = 377.25
+		edited.tracks[0].keys.x[1][1] = 377.25 + CENTER_X
 		_check(board.shot == edited, "右端だけ入力")
 		_check(board.undo_edit() and board.shot == prior, "直接入力を戻す")
 		await _settle()
@@ -93,7 +96,7 @@ func _run() -> void:
 		_send_key(KEY_ESCAPE)
 		await _settle()
 		var start: SpinBox = board._property_rows.x.input.pair.get_child(0)
-		_check(start.key_time == 1.0 and is_equal_approx(start.value, 400.18) and board.shot == prior, "取消後に区間を再同期")
+		_check(start.key_time == 1.0 and is_equal_approx(start.value, 400.18 - CENTER_X) and board.shot == prior, "取消後に区間を再同期")
 	board.free()
 	await _handoff_run()
 	print("区間の値 成功 %d 件、失敗 %d 件" % [passed, failed])
@@ -193,9 +196,9 @@ func _handoff_assert_model(before: Dictionary, first_side: int, first_text: Stri
 		first_count: int, second_count: int, label: String, defect := false) -> void:
 	var expected := before.duplicate(true)
 	if first_count > 0:
-		expected.tracks[0].keys.x[first_side][1] = first_text.to_float()
+		expected.tracks[0].keys.x[first_side][1] = first_text.to_float() + CENTER_X
 	if second_count > 0:
-		expected.tracks[0].keys.x[1-first_side][1] = second_text.to_float()
+		expected.tracks[0].keys.x[1-first_side][1] = second_text.to_float() + CENTER_X
 	var model := _handoff_board.shot.duplicate(true)
 	if second_count > 0:
 		model.tracks[0].keys.x[1-first_side][1] = snappedf(float(model.tracks[0].keys.x[1-first_side][1]), 0.01)
@@ -261,7 +264,7 @@ func _handoff_one(extent: Vector2i, side: int, mode: String) -> void:
 	var actual_undos: int = _handoff_board.get_edit_history().position
 	var intermediate := initial.duplicate(true)
 	if actual_undos == 2:
-		intermediate.tracks[0].keys.x[side][1] = first_text.to_float()
+		intermediate.tracks[0].keys.x[side][1] = first_text.to_float() + CENTER_X
 	for n in actual_undos:
 		_handoff_test(_handoff_board.undo_edit(), label + " Undo " + str(n+1))
 		if n == 0 and actual_undos == 2:
@@ -355,7 +358,7 @@ func _handoff_outside(extent: Vector2i) -> void:
 	_handoff_test(_handoff_board._current().id == "other"
 		and _handoff_board._current() == initial.tracks[1], label + " 別帯と値を保持")
 	_handoff_test(_handoff_board.get_edit_history().position == 1
-		and is_equal_approx(float(_handoff_board.shot.tracks[0].keys.x[0][1]), 321.25),
+		and is_equal_approx(float(_handoff_board.shot.tracks[0].keys.x[0][1]), 321.25 + CENTER_X),
 		label + " 旧行の確定は一件のみ")
 
 
@@ -393,7 +396,7 @@ func _handoff_cross_interval(extent: Vector2i, first_side: int, nonlinear_first:
 	_handoff_test(rebuilt.get_instance_id() != old_id and not rebuilt.get_line_edit().has_focus(),
 		label + " 別区間への移動では従来の詳細更新", true)
 	var expected := initial.duplicate(true)
-	expected.tracks[0].keys.x[first_side][1] = new_value.to_float()
+	expected.tracks[0].keys.x[first_side][1] = new_value.to_float() + CENTER_X
 	_handoff_test(_handoff_board.shot == expected and _handoff_board.get_edit_history().position == 1
 		and is_equal_approx(_handoff_board.time, 1.25), label + " 凍結した旧キーだけを確定")
 	_handoff_test(_handoff_board.undo_edit() and _handoff_board.shot == initial, label + " 一度で取り消し")

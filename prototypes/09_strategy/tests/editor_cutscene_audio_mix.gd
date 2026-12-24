@@ -262,6 +262,11 @@ func _battle_mix(shot: Dictionary, folder: String) -> void:
 		"sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
 		"squads": [{"team": 0, "leader": "soldier", "x": 2, "y": 4, "facing": [1, 0], "troops": []},
 			{"team": 1, "leader": "soldier", "x": 20, "y": 14, "facing": [-1, 0], "troops": []}]}}
+	# a8f0c2b7：戦場の演出にはプレイヤーの音量設定も掛かる。保存せずに値を決め、終わったら戻す。
+	var saved_settings: Dictionary = bridge.settings.duplicate()
+	bridge.settings["bgm_volume"] = 70
+	bridge.settings["se_volume"] = 80
+	bridge.settings["voice_volume"] = 80
 	var battle: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(battle)
 	battle.set_process(false)
@@ -271,12 +276,23 @@ func _battle_mix(shot: Dictionary, folder: String) -> void:
 	var canvas: Control = battle.gimmick_view._cutscene
 	if _check(canvas != null, "通常戦闘で持ち運んだ演出を始める"):
 		_remember_audio(canvas)
-		_check(_gain(canvas, "music", 0.1) and _gain(canvas, ["inside", "child_music"], 0.075),
-			"通常戦闘でも親子間で台詞中の音量が一致する")
+		_check(_gain(canvas, "music", 0.1 * 0.7) and _gain(canvas, ["inside", "child_music"], 0.075 * 0.7)
+			and _gain(canvas, "noise", 0.24 * 0.8) and _gain(canvas, ["inside", "child_voice"], 0.6 * 0.8),
+			"通常戦闘でも親子間で台詞中の音量が一致し、BGM・SE・声の設定が掛かる")
 		_tick_to(battle, 4.25)
 		battle._process(0.0)
-		_check(_gain(canvas, "music", 0.4), "通常戦闘でも台詞終了後に音楽の音量を戻す")
+		_check(_gain(canvas, "music", 0.4 * 0.7), "通常戦闘でも台詞終了後に音楽の音量を戻す")
+		# 設定が100なら、演出で決めた音量そのままになる。
+		for key: String in ["bgm_volume", "se_volume", "voice_volume"]:
+			bridge.settings[key] = 100
+		canvas.seek(2.5, true)
+		_remember_audio(canvas)
+		_check(_gain(canvas, "music", 0.1) and _gain(canvas, ["inside", "child_music"], 0.075),
+			"音量設定100の通常戦闘でも親子間で台詞中の音量が一致する")
+		canvas.seek(4.25, true)
+		_check(_gain(canvas, "music", 0.4), "音量設定100の通常戦闘でも台詞終了後に音楽の音量を戻す")
 		canvas.seek(4.25, false)
+	bridge.settings = saved_settings
 	bridge.battle_request = {}
 	battle.queue_free()
 	await process_frame
