@@ -3093,6 +3093,7 @@ func _ready() -> void:
 	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
 	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
 	stage.mount(_canvas)
+	stage.mount_overlay(_preview_row.parent_overlay)
 	_preview_stage = stage
 	_object_guide = ObjectGuide.new()
 	_object_guide.name = &"StoryObjectGuide"
@@ -3290,12 +3291,14 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	_layer_cursor = -1
 	_lock_origin = ""
 	_clear_preview_only()
+	var previous_origin := _origin
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
 	# 同じ作品でも、作品全体の資料が替わったら設定欄の中身（素材の一覧など）が変わりうる。
 	if not same_shot or not is_same(project_data, _project):
 		_inspector_cache.clear()
 	if not same_shot:
+		_preview_row.parent_overlay.reset({} if shot.is_empty() else _current(), previous_origin)
 		_clear_wav_inspector_wait()
 		_timeline._short_wav_pair.clear()
 		_wav_drop_seed = {}
@@ -3747,6 +3750,7 @@ func _render_time() -> void:
 	_inspector.sync_time()
 	_status.sync_time()
 	_preview_row.sync_time(time, shot.get("duration", 0))
+	_preview_row.parent_overlay.sync()
 	_sync_split_button()
 	_sync_marker_navigation()
 	_sync_timeline_transport()
@@ -13219,6 +13223,7 @@ func _choose_asset(track: Dictionary) -> void:
 
 func _changed(label: String, before: Dictionary = {}, reload_assets := false) -> void:
 	_inspector_cache.live_dirty = true
+	_preview_row.parent_overlay.invalidate()
 	var active := _current()
 	if not _wav_drop_seed.is_empty() and active.get("kind") == "audio" \
 			and label in ["素材ファイルを変更", "音声素材を変更"]:

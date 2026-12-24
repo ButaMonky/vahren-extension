@@ -32,6 +32,14 @@ func mount(canvas: Control) -> void:
 	canvas.output_changed.connect(sync_clip)
 
 
+# #1189：親の薄い絵は、下見の絵のすぐ上（格子や目安の線より下）に重ねる。
+func mount_overlay(overlay: Control) -> void:
+	_clip.add_child(overlay)
+	_clip.move_child(overlay, _canvas.get_index() + 1)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_canvas.draw.connect(overlay.queue_redraw)
+
+
 # 映像と操作枠の座標系は共通のまま、映像の描画範囲だけを作品面に制限する。
 func sync_clip() -> void:
 	if not is_inside_tree() or not size.x or not size.y:
