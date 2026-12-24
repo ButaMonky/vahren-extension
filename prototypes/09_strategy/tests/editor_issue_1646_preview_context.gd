@@ -268,7 +268,11 @@ func _check_rotation_tooltip(board: Board, enabled: bool, alt_as_right := false)
 	var pivot: Vector2 = points.center
 	var pixel := 1.0 / guide._pixel_scale()
 	var generic: String = guide.tooltip_text
-	var expected := (ALTERNATE if alt_as_right else EXPECTED) if enabled else generic
+	# Alt を右クリックにする設定の間は、輪以外の案内も Alt の操作を省く（#1646）。
+	var other: String = guide.get_tooltip(guide.size * 0.5 - Vector2(200, 0))
+	var expected := (ALTERNATE if alt_as_right else EXPECTED) if enabled else other
+	_check((other != generic and not other.contains("Alt＋")) if alt_as_right else other == generic,
+		"輪以外の案内は設定に合わせる")
 	var win := guide.get_window()
 	var focus := win.gui_get_focus_owner()
 	var before := [board.shot.duplicate(true), board.get_edit_history(), board.selected, board.time, board._playing]
@@ -286,12 +290,12 @@ func _check_rotation_tooltip(board: Board, enabled: bool, alt_as_right := false)
 		and (guide._anchor_at(pivot).get("part") == "rotate") == enabled, "回転案内の前提")
 	_check(guide.get_tooltip(pivot) == expected, "中心は回転案内（設定対応）")
 	_check(guide.get_tooltip(ring) == expected, "輪の外周も同じ案内")
-	_check(not generic.is_empty() and guide._anchor_at(corner).get("part") == "vertex"
-		and guide.get_tooltip(corner) == generic, "頂点の従来案内を維持")
+	_check(not other.is_empty() and guide._anchor_at(corner).get("part") == "vertex"
+		and guide.get_tooltip(corner) == other, "頂点の従来案内を維持")
 	_check(guide._anchor_at(body).is_empty() and guide.hit_test(body).has("circle")
-		and guide.get_tooltip(body) == generic, "物体本体の従来案内を維持")
+		and guide.get_tooltip(body) == other, "物体本体の従来案内を維持")
 	_check(guide._anchor_at(background).is_empty() and guide.hit_test(background).is_empty()
-		and guide.get_tooltip(background) == generic, "空背景の従来案内を維持")
+		and guide.get_tooltip(background) == other, "空背景の従来案内を維持")
 	_check(next.get_window() == win and not next_hint.is_empty() and next_hint not in [EXPECTED, ALTERNATE]
 		and next.get_tooltip(next.size * 0.5) == next_hint, "操作列には回転案内なし")
 	_check(generic == guide.tooltip_text and win.gui_get_focus_owner() == focus
