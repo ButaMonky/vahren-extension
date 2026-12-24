@@ -3675,6 +3675,7 @@ func restore_edit_history_position(position: int) -> bool:
 				_canvas._sounds.erase(wav_source)
 			_wav_drop_seed = {}
 	_restore_scene_view(view)
+	_restore_histogram_pending_mask()
 	history_changed.emit()
 	edited.emit()
 	return true
@@ -12339,6 +12340,23 @@ func _refresh_histogram_reloaded_mask(track: Dictionary, source: String, previou
 		return
 	old_mask.set_image(pixels)
 	_histogram._elapsed = 1.0
+
+
+# 取り消し・やり直しは帯の辞書を作り直すので、待っている画像を同じIDの帯へ結び直す。
+# その操作でマスクが有効になったときは、切り替えボタンと同じく画像を当てる。
+func _restore_histogram_pending_mask() -> void:
+	if _histogram_pending_mask.is_empty() or not is_same(_histogram_pending_mask.shot, shot):
+		return
+	var id := String(_histogram_pending_mask.track.get("id", ""))
+	if id.is_empty():
+		return
+	for track: Dictionary in shot.get("tracks", []):
+		if String(track.get("id", "")) != id:
+			continue
+		_histogram_pending_mask.track = track
+		if track.has("mask") and bool(track.mask.get("enabled", true)):
+			_apply_histogram_pending_mask(track)
+		return
 
 
 # 同じ作品・帯でマスクを有効にした場合だけ、読み直し済みの画像を集計面の専用の参照にする。
