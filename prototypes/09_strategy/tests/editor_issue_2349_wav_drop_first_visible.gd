@@ -184,16 +184,49 @@ func _board_test(path: String, short_file: String) -> void:
 		if end_time != null:
 			end_time.value = 0.45
 		line.call("scroll_to_time", 0.0)
-		timeout = Time.get_ticks_msec() + 3500
-		var cropped: Dictionary = {}
 		var retained_track: Dictionary = board.get("shot").tracks[0]
+		# #2434：最後の音声帯が履歴で外れた後は取り込み直後用のPCMを解放し、通常の波形表示になる。
+		_check(line.call("_visible_wav_tile", retained_track).is_empty() and board.get("_wav_drop_seed").is_empty(),
+			"取り込みを戻してやり直した帯は、取り込み直後用のPCMを再投入しない")
+		# 通常の解析は120秒分を少しずつ読むので、完了してから描いた線を読む。
+		timeout = Time.get_ticks_msec() + 30000
+		var drawn: Dictionary = {}
 		while Time.get_ticks_msec() < timeout:
-			cropped = line.call("_visible_wav_tile", retained_track)
-			if not cropped.is_empty():
-				break
+			line.queue_redraw()
 			await process_frame
-		_check(end_time != null and is_equal_approx(float(retained_track.end), 0.45) and not cropped.is_empty()
-			and cropped.peaks.end_frame <= ceili(0.45 * RATE) + 1, "途中で切った帯に終端後の音の波形を描かない")
+			var wave: RefCounted = line.call("_audio_waveform", retained_track)
+			if wave != null and wave.done:
+				break
+		line.queue_redraw()
+		await process_frame
+		await process_frame
+		drawn = line.get("_wave_lines").get(retained_track.id, {})
+		var limit_x: float = line.call("pixel", float(retained_track.end)) + 1.0
+		var inside: bool = not drawn.is_empty() and not drawn.lines.is_empty() and drawn.rect.end.x <= limit_x
+		if inside:
+			for point: Vector2 in drawn.lines:
+				inside = inside and point.x <= limit_x
+		_check(end_time != null and is_equal_approx(float(retained_track.end), 0.45) and inside,
+			"途中で切った帯に通常の波形を描き、終端後の音の波形は描かない")
+		var on_screen := false
+		if inside:
+			await RenderingServer.frame_post_draw
+			var image := root.get_texture().get_image()
+			# 一番高い縦線の先寄りを読み、帯の地色より明るいことを確かめる。
+			var top := 0
+			for i in range(0, drawn.lines.size(), 2):
+				if drawn.lines[i].y < drawn.lines[top].y:
+					top = i
+			var probe: Vector2 = drawn.lines[top].lerp(drawn.lines[top + 1], 0.2)
+			# 画面は拡大縮小して描くので、最後の変換まで掛けた位置を読む。波形の上の余白は帯の地色。
+			var to_image: Transform2D = root.get_final_transform() * line.get_global_transform_with_canvas()
+			var at: Vector2 = to_image * probe
+			var base: Vector2 = to_image * Vector2(probe.x, drawn.rect.position.y + 2.5)
+			var wave_light := image.get_pixelv(Vector2i(at)).get_luminance()
+			var base_light := image.get_pixelv(Vector2i(base)).get_luminance()
+			print("WAV_REDO_WAVE_PIXEL ", wave_light, " base ", base_light, " at ", at, " points ", drawn.lines.size())
+			on_screen = wave_light > base_light + 0.1
+		_check(on_screen, "やり直した帯の波形が画面に実際に出る")
 		_check(board.undo_edit() and float(board.get("shot").tracks[0].end) == 120.0, "終了位置のUndoを取り込みと分離")
 		var checkpoint: int = int(board.get("_history_position"))
 		board.call("_import_dropped_media", PackedStringArray([source]), {"layer": 0, "at": 0.0})

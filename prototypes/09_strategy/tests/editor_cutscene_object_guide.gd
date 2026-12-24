@@ -188,21 +188,43 @@ func _scale_and_rotate() -> void:
 
 
 func _move_many() -> void:
-	_click(_screen(_body(_item(FRONT))))
+	_click(_screen(_only_on(FRONT)))
 	_click(_screen(_body(_item(OTHER))), true)
 	var first := _position(FRONT)
 	var second := _position(OTHER)
 	var changes := _history()
 	var moved := Vector2(45, -28)
-	var at := _body(_item(FRONT))
+	# #1646（563ecae7）：重なった本体は中心が近い物を先につかむので、手前の絵の本体だけがある点を押す。
+	var at := _only_on(FRONT)
+	_check(at != Vector2.INF, "手前の立ち絵だけがある点を押せる")
 	_move_drag(at, at + _delta(moved))
 	_check(_position(FRONT).distance_to(first + moved) < 2.0
 		and _position(OTHER).distance_to(second + moved) < 2.0 and _history() == changes + 1,
 		"Ctrlで選んだ別の立ち絵も同じ距離を一度の操作で動く")
 
 
+# id の絵の本体だけをつかめる点を探す。ほかの立ち絵の絵・区間の枠・頂点や回転のアンカーは避ける。
+func _only_on(id: String) -> Vector2:
+	var quad: PackedVector2Array = _item(id).quad
+	var bounds := Rect2(quad[0], Vector2.ZERO)
+	for corner in quad:
+		bounds = bounds.expand(corner)
+	for row in range(1, 40):
+		for column in range(1, 40):
+			var point := bounds.position + bounds.size * Vector2(column / 40.0, row / 40.0)
+			var alone := Geometry2D.is_point_in_polygon(point, quad) \
+				and (_guide.call("_anchor_at", point) as Dictionary).is_empty() \
+				and (_guide.call("_box_at", point, PackedStringArray([id])) as Dictionary).is_empty()
+			for other: String in [FRONT, REAR, OTHER]:
+				if other != id and Geometry2D.is_point_in_polygon(point, _item(other).quad):
+					alone = false
+			if alone:
+				return point
+	return Vector2.INF
+
+
 func _nudge() -> void:
-	_click(_screen(_body(_item(FRONT))))
+	_click(_screen(_only_on(FRONT)))
 	var before := _position(FRONT)
 	_key(KEY_RIGHT)
 	_check(_position(FRONT).distance_to(before + Vector2(1, 0)) < 0.05, "右キーで舞台の1pxだけ動く")

@@ -50,7 +50,8 @@ func _run() -> void:
 		var x := row.value
 		row.value = x + 10
 		await _settle()
-		_check(board._current().properties.x == x + 10 and guide.selected.is_empty(), "数値は鍵を掛けたまま変更できる")
+		# #1644（#2459）：X欄は舞台の中央が0の表示なので、保存値は中央の分を足す。
+		_check(board._current().properties.x == x + 10 + Board.Cuts.STAGE_SIZE.x * 0.5 and guide.selected.is_empty(), "数値は鍵を掛けたまま変更できる")
 		menu.index_pressed.emit(entry)
 		await _settle()
 		_check(not panel.anchor_lock.button_pressed and guide.selected.has(track.id), "編集メニューから解除")
