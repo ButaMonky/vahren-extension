@@ -53,6 +53,7 @@ local pixel_open, pixel_read, pixel_put, pixel_copy = pixel_open, pixel_read, pi
 local pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn =
     pixel_snapshot, pixel_pending, pixel_drop, pixel_clone, pixel_warn
 local pixel_data_get, pixel_data_put = pixel_data_get, pixel_data_put
+local pixel_outline = pixel_outline
 -- GPU にしか無い下地の説明（読み取り専用の使い回し）。
 local GPU_BASE = {"gpu"}
 -- require・obj.module（#2673 段階6a）。読むのは Godot 側（cutscene_script_require.gd）。翻訳した部品は「場所＋中身」で覚える。
@@ -1486,6 +1487,23 @@ function run_script_control(id, values)
         end
     end
 
+    -- ---- 輪郭の座標（outline.get、#2673 段階7） ----
+    -- loops, n = outline.get(しきい値, 粗さ)：今の物の絵の、不透明な所を囲む線。
+    -- loops[i] は {{x=, y=}, …}（絵の中心が 0,0）。1回の文で 4 回まで。
+    local outline_calls = 0
+    local outline_api = {get = function(threshold, tolerance)
+        local out = {}
+        outline_calls = outline_calls + 1
+        if outline_calls > 4 or px_open(0) == 0 then return out, 0 end
+        local loops = pixel_outline(0, threshold, tolerance)
+        for i = 1, #loops do
+            local flat, points = loops[i], {}
+            for j = 1, #flat - 1, 2 do points[#points + 1] = {x = flat[j], y = flat[j + 1]} end
+            out[i] = points
+        end
+        return out, #out
+    end}
+
     -- ---- 受け渡し札（getpixeldata・putpixeldata、#2673 段階3e） ----
     -- 札は中身の見えない表（__metatable で守る）。本物の札だけを tokens（弱い鍵の表）に覚え、番号は Godot 側の写しを指す。
     -- 文を動かすたびに作り直すので、文をまたぐと無効。自分で作った表・知らない表は false。
@@ -1659,6 +1677,7 @@ function run_script_control(id, values)
         o.pixeloption, o.getpixel, o.putpixel, o.copypixel = noop, zeros, noop, noop
         o.getpixeldata = function() return nil, 0, 0 end
         o.putpixeldata = function() return false end
+        outline_api.get = function() return {}, 0 end
     end
 
     -- カメラ制御の帯には物の絵が無い。描く・読み込む・効果・画素・shader は何もしない。
@@ -1669,11 +1688,12 @@ function run_script_control(id, values)
         o.load, o.copybuffer, o.clearbuffer, o.putpixeldata = no, no, no, no
         o.pixeloption, o.getpixel, o.putpixel, o.copypixel = noop, zeros, noop, noop
         o.getpixeldata = function() return nil, 0, 0 end
+        outline_api.get = function() return {}, 0 end
     end
 
     local sounds = {}
     local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk,
-        input = input_api, sound = make_sound(sounds)},
+        input = input_api, sound = make_sound(sounds), outline = outline_api},
         {__index = library, __metatable = false})
     -- ---- require("名前")（#2673 段階6a）：作品のフォルダの scripts/名前.lua を、この文と同じ囲いで動かす ----
     -- 1回の文の中で同じ名前は1回だけ動かす。部品は 32 個・合計 256 KiB・入れ子 8 段まで。命令数は本体と合計。
@@ -1735,7 +1755,7 @@ function run_script_control(id, values)
     local anchor_flags = {inout = true, xyz = true, screen = true, small = true, snap = true, target = true}
     local anchor_lines = {line = true, loop = true, star = true, arm = true}
     local anchor_reserved = {obj = true, rand = true, rand1 = true, mes = true, __chunk = true, require = true,
-        input = true, sound = true}
+        input = true, sound = true, outline = true}
 
     local function finite(v)
         return type(v) == "number" and v == v and v ~= huge and v ~= -huge
@@ -2496,7 +2516,7 @@ static func _compile_problem(source: String) -> String:
 		_vm.push_variant("script_compute", Callable(load("res://scripts/strategy/cutscene_script_control.gd"), "_compute_request"))
 		# 画素の関数（段階3a）。画素は Godot 側が持ち、Lua は Callable で読み書きする。VM を作る時に1回だけ渡す。
 		for name: String in ["pixel_open", "pixel_read", "pixel_put", "pixel_copy", "pixel_snapshot", "pixel_pending",
-				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put"]:
+				"pixel_drop", "pixel_clone", "pixel_warn", "pixel_data_get", "pixel_data_put", "pixel_outline"]:
 			_vm.push_variant(name, Callable(Pixels, name))
 		var status = _vm.do_string(DRIVER)
 		if not _vm.function_exists("run_script_control"):

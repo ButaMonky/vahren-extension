@@ -559,6 +559,36 @@ static func pixel_pending(idx: Variant) -> int:
 	return 1 if b != null and b.dirty else 0
 
 
+# ---- 輪郭（#2673 段階7） ----
+# 輪郭の点は、1回の呼び出しで合計この数まで。
+const OUTLINE_POINT_LIMIT := 4096
+
+
+# 不透明度が threshold（0〜254、既定 127）より濃い所を囲む線。戻り値：[[x1, y1, x2, y2, …], …]（絵の中心が 0,0）。
+# tolerance：線を粗くまとめる幅（画素、0.5〜100、既定 1）。内側の穴の線は出ない。
+static func pixel_outline(idx: Variant, threshold: Variant, tolerance: Variant) -> Array:
+	var b := _slot(idx)
+	if b == null:
+		return []
+	var image := Image.create_from_data(b.w, b.h, false, Image.FORMAT_RGBA8, b.cur)
+	var mask := BitMap.new()
+	mask.create_from_image_alpha(image, clampf(_num(threshold, 127.0), 0.0, 254.0) / 255.0)
+	var out := []
+	var total := 0
+	var half := Vector2(b.w, b.h) / 2.0
+	for loop: PackedVector2Array in mask.opaque_to_polygons(Rect2i(0, 0, b.w, b.h), clampf(_num(tolerance, 1.0), 0.5, 100.0)):
+		if total + loop.size() > OUTLINE_POINT_LIMIT:
+			_warn("outline", "輪郭の点は %d 個までです（残りの線は出ません）" % OUTLINE_POINT_LIMIT)
+			break
+		total += loop.size()
+		var flat := []
+		for point: Vector2 in loop:
+			flat.append(point.x - half.x)
+			flat.append(point.y - half.y)
+		out.append(flat)
+	return out
+
+
 # ---- 読む・書く ----
 # 1画素（0xAARRGGBB、透明度を掛けない色）。範囲外は 0。開いていなければ -1。
 static func pixel_read(idx: Variant, x: Variant, y: Variant) -> int:
