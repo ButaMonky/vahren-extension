@@ -17,7 +17,7 @@ var passed := 0
 var failed := 0
 var data := {}
 
-# 1.5 秒で部隊 A を遠い地点へ動かす。3 秒の時点で A が台本の移動をしていなければ（切替で取り消された場合）、
+# 1.5 秒で部隊 A を遠い地点へ動かす。12 秒の時点で A が台本の移動をしておらず、まだ着いていなければ（切替で取り消された場合）、
 #   改めて A の隊長の今いる所へ動かす（すぐ着く移動）。
 const SOURCE := """
 function on_start(ai)
@@ -26,14 +26,15 @@ function on_start(ai)
         ai.log("move", tostring(ai.move(ai.memo.a, 14.5, 2.5, 0)))
         ai.cancel(ai.memo.timer)
     end)
-    ai.memo.timer2 = ai.every(3, function(ai)
-        if not ai.moving(ai.memo.a) then
+    ai.memo.timer2 = ai.every(12, function(ai)
+        if not ai.moving(ai.memo.a) and not ai.memo.arrived then
             ai.log("move2", tostring(ai.move_to_unit(ai.memo.a, ai.leader(ai.memo.a), 0)))
         end
         ai.cancel(ai.memo.timer2)
     end)
 end
 function on_arrive(ai, s)
+    ai.memo.arrived = true
     ai.log("arrive", s, battle_tick())
 end
 function on_move_timeout(ai, s)
@@ -106,6 +107,14 @@ func _check_switch() -> void:
 	_check(_logged(sim, "arrive").is_empty() and _logged(sim, "timeout").is_empty(),
 		"切替で取り消された移動は on_arrive・on_move_timeout を呼ばない（%s %s）" % [_logged(sim, "arrive"), _logged(sim, "timeout")])
 	_check(not sim.ai_scripts.moves.has(a), "取り消された移動は見張りから外れる")
+	# 組み込みの作戦（軍の作戦）に戻る：次の見直しで敵を狙う命令（攻撃）を受ける。
+	var back := false
+	while sim.tick < RATE * 12 - 2:
+		sim.step()
+		if sim.squad_order[a] == 2:
+			back = true
+			break
+	_check(back, "取り消された後、軍の作戦の命令（敵を狙う）に戻る")
 	var arrive_tick := -1
 	for i in RATE * 20:
 		sim.step()
