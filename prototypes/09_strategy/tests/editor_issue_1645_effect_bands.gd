@@ -47,13 +47,15 @@ const EFFECTS := {
 		"座標": 0, "拡大率": 100, "透明度": 0, "回転": 0,
 		"領域拡張": 0, "ローテーション": 0, "反転": null},
 	"音声効果": {
-		"音量フェード": 0.5, "モノラル化": 0, "音量調整": 100},
+		"音量フェード": 0.5, "モノラル化": 0, "音量調整": 100,
+		# 実機に無い自前の音の効果（#1389、作者の決定）。
+		"エコー": 0.3, "残響": 50, "音の高さ": 0},
 	"カメラ効果": {
 		"手ぶれ": 10, "目標中心回転": 0, "目標サイズ固定視野角": 0},
 }
 
 
-# 全100項目を二つの解像度で開く。大画面では編集前の状態を記録する。
+# 全103項目（自前の音の効果3つを含む、#1389）を二つの解像度で開く。大画面では編集前の状態を記録する。
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -72,7 +74,7 @@ func _run() -> void:
 			for title: String in EFFECTS[group]:
 				await _effect(group, title, index if extent.x == 1920 else -1)
 				index += 1
-		_check(index == 100, "効果100種")
+		_check(index == 103, "効果103種")
 	_filter_list()
 	board.free()
 	print("フィルタ効果帯 成功 ", passed, " 失敗 ", failed)

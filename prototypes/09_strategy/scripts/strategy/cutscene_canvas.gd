@@ -111,6 +111,11 @@ var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
 # 音声フィルタ効果「モノラル化」用。定位のバスに一緒に置き、左右の差を消す（pan_pullout が 0 で左右が同じになる）。
 var _audio_monos: Dictionary[Variant, AudioEffectStereoEnhance] = {}
+# 効果（エコー・残響・音の高さ）を使う帯の覚え：{chain, stream, on}。on は効果のバスを作れたとき。
+var _audio_fx: Dictionary[Variant, Dictionary] = {}
+# 効果の部品のクラス名。試験は、部品が無い状態を作るために差し替える。
+var audio_effect_class := Cuts.AudioEffects.NATIVE_CLASS
+static var _audio_effect_notice_shown := false
 # Settings sliders affect only game presentation, not authoring previews.
 var apply_player_audio_settings := false
 # 下見の再生速度（#1210）。動画の進みを合わせ、1倍以外では音を鳴らさない。
@@ -291,6 +296,10 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
+	# 次の場面へ前の響きを持ち越さない。
+	for id: Variant in _audio_fx.keys():
+		if _audio_fx[id].on:
+			_stop_audio(id)
 	follow_store.clear()
 	_pixel_store.clear()
 	_pixel_resamples = 0
@@ -449,7 +458,8 @@ func follow_moving() -> bool:
 	return follow_store.values().any(func(entry: Dictionary) -> bool: return entry["moving"])
 
 
-func seek(time: float, playing := false, clock := {}) -> void:
+# seek_audio は、時刻を指定して移動したときに真（音の響きを残さない）。
+func seek(time: float, playing := false, clock := {}, seek_audio := false) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
 	_follow_scene_settings()
 	_last_playing = playing
@@ -493,7 +503,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 	if clock.has("scene"):
 		_collect_dialogue_frames(frame, _dialogue_frames)
 	_apply_frame(frame, _composition_resolution(frame.count))
-	_sync_audio(sounds if is_equal_approx(preview_speed, 1.0) else [], at, rewind)
+	_sync_audio(sounds if is_equal_approx(preview_speed, 1.0) else [], at, rewind, seek_audio)
 	# クリック待ち・選択画面の待ちは playing が偽だが、下見の再生は続いている。
 	_sync_script_sounds(at, playing or bool(clock.get("play_loops", false)))
 	if not playing and not _inside_composition and ScriptShader.deferred_count() != deferred and is_inside_tree() \
@@ -3853,6 +3863,11 @@ func stop_message_voice(track: String, row: String, path: Array = []) -> void:
 func pause_dialogue_audio(paused: bool) -> void:
 	for player: AudioStreamPlayer in _playing.values():
 		player.stream_paused = paused
+	# 響きも一緒に止める。
+	for id: Variant in _audio_fx:
+		var index := AudioServer.get_bus_index(_playing[id].bus) if _playing.has(id) else -1
+		if _audio_fx[id].on and index > 0:
+			AudioServer.set_bus_mute(index, paused)
 	_script_sound_dialogue_paused = paused
 	_apply_script_sound_pause()
 
@@ -4445,7 +4460,7 @@ static func _load_native_audio(path: String, header: String) -> AudioStreamWAV:
 
 
 # 同じ素材時刻が続く分割の境目は、再生中の音声プレーヤーを使い続ける。
-func _sync_audio(frames: Array, at: float, rewind := false) -> void:
+func _sync_audio(frames: Array, at: float, rewind := false, seek_audio := false) -> void:
 	var mix: Dictionary = shot.get("audio_mix", {})
 	var duck := float(mix.get("duck_music", 100.0)) / 100.0
 	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
@@ -4454,6 +4469,8 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 	for frame: Dictionary in frames:
 		var stream := _audio_frame_stream(frame)
 		if stream == null:
+			if not rewind and not seek_audio and _audio_tail_continues(frame, at):
+				active[frame.id] = _audio_origins[frame.id]
 			continue
 		var offset := _audio_frame_offset(frame, stream.get_length())
 		if frame.get("message_voice", false) and offset >= stream.get_length():
@@ -4461,7 +4478,16 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var rate := float(frame.get("video_rate",1.0))
 		var origin := offset - float(frame.get("audio_clock", at)) * rate
 		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
+		var wrapped: bool = source_jumped and _audio_loop_wrapped(frame, stream, float(_audio_origins[frame.id]) - origin)
 		active[frame.id] = origin
+		var chain: Array = frame.pose.get("audio_chain", [])
+		if _playing.has(frame.id):
+			var fx: Dictionary = _audio_fx.get(frame.id, {})
+			var moved: bool = rewind or seek_audio or (source_jumped and not wrapped) or _playing[frame.id].stream != stream \
+					or (not wrapped and _playing[frame.id].playing and absf(_playing[frame.id].get_playback_position() - offset) > 0.25)
+			# 効果の中身が変わった・別の時刻へ移った帯は、前の響きごと作り直す。
+			if chain != fx.get("chain", []) or (fx.get("on", false) and moved):
+				_stop_audio(frame.id)
 		var player: AudioStreamPlayer
 		if _playing.has(frame.id):
 			player = _playing[frame.id]
@@ -4469,6 +4495,8 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 			player = AudioStreamPlayer.new()
 			add_child(player)
 			_playing[frame.id] = player
+			if not chain.is_empty():
+				_route_audio_effects(frame, player, chain, stream)
 		_sync_audio_pan(frame, player)
 		player.pitch_scale = rate
 		if player.stream != stream:
@@ -4508,6 +4536,12 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 		return
 	if amount == 0.0 and mono == null and frame.track.get("keys", {}).get("pan", []).is_empty():
 		return
+	_add_audio_bus(frame.id, player, amount, pullout, null)
+
+
+# そのプレーヤーだけのバスを作る。順番は、効果→モノラル化→左右の定位。作れたら真。
+# 後から効果を足すと Godot がバスの響きを作り直すので、必要な物は作るときに全部そろえる。
+func _add_audio_bus(id: Variant, player: AudioStreamPlayer, amount: float, pullout: float, first: AudioEffect) -> bool:
 	var bus := "CutscenePan_%d" % player.get_instance_id()
 	while AudioServer.get_bus_index(bus) >= 0:
 		bus += "_"
@@ -4521,22 +4555,81 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 		AudioServer.set_bus_send(index, send)
 	AudioServer.unlock()
 	if not added:
-		return
+		return false
 	# 改名・効果の登録・削除は Godot がロックを取る。
 	AudioServer.set_bus_name(index, bus)
+	if first != null:
+		AudioServer.add_bus_effect(index, first)
 	# モノラル化（左右をまとめる）を先に、定位を後に掛ける。モノラル化の無い音は左右をそのまま通す。
 	var merge := AudioEffectStereoEnhance.new()
 	merge.pan_pullout = pullout
 	merge.time_pullout_ms = 0.0
 	merge.surround = 0.0
 	AudioServer.add_bus_effect(index, merge)
-	_audio_monos[frame.id] = merge
-	effect = AudioEffectPanner.new()
+	_audio_monos[id] = merge
+	var effect := AudioEffectPanner.new()
 	effect.pan = amount
 	AudioServer.add_bus_effect(index, effect)
-	_audio_panners[frame.id] = effect
+	_audio_panners[id] = effect
 	player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	player.bus = bus
+	return true
+
+
+# 効果を使う帯を、C++ の効果を先頭に置いたバスへ送る。使えないときは元の音の道のまま鳴らす。
+func _route_audio_effects(frame: Dictionary, player: AudioStreamPlayer, chain: Array, stream: AudioStream) -> void:
+	var on := false
+	var native: AudioEffect = null
+	if ClassDB.class_exists(audio_effect_class):
+		native = ClassDB.instantiate(audio_effect_class) as AudioEffect
+	if native != null and native.call(&"configure", chain, roundi(AudioServer.get_mix_rate())):
+		var pullout := 0.0 if frame.pose.get("mono") != null else 1.0
+		on = _add_audio_bus(frame.id, player, float(frame.pose.pan) / Cuts.AUDIO_PAN_LIMIT, pullout, native)
+	_audio_fx[frame.id] = {"chain": chain.duplicate(true), "stream": stream, "on": on}
+	if not on:
+		_show_audio_effect_notice()
+
+
+# 効果を使えないことを、画面に1回だけ出す。
+func _show_audio_effect_notice() -> void:
+	if _audio_effect_notice_shown:
+		return
+	_audio_effect_notice_shown = true
+	var message := "音の効果を使えないため、元の音で鳴らしています"
+	push_warning(message)
+	var label := Label.new()
+	label.name = "AudioEffectNotice"
+	label.text = message
+	label.position = Vector2(16, 16)
+	label.z_index = 100
+	label.add_theme_font_size_override("font_size", 28)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 8)
+	add_child(label)
+	get_tree().create_timer(5.0).timeout.connect(label.queue_free)
+
+
+# 素材が終わった後も、帯が続くあいだは効果の響きを残す。
+func _audio_tail_continues(frame: Dictionary, at: float) -> bool:
+	var fx: Dictionary = _audio_fx.get(frame.id, {})
+	if not fx.get("on", false) or fx.chain != frame.pose.get("audio_chain", []) or _audio_loop_active(frame):
+		return false
+	var stream := _audio_source_stream(frame.source)
+	if stream != fx.stream or float(frame.offset) < stream.get_length():
+		return false
+	var origin := float(frame.offset) - float(frame.get("audio_clock", at)) * float(frame.get("video_rate", 1.0))
+	return absf(float(_audio_origins.get(frame.id, INF)) - origin) <= 0.000001
+
+
+# 繰り返しの折り返しで素材の位置が戻っただけなら、響きは続ける。
+func _audio_loop_wrapped(frame: Dictionary, stream: AudioStream, jump: float) -> bool:
+	if not _audio_loop_active(frame):
+		return false
+	var span := stream.get_length() - audio_loop_start(frame.track)
+	if span <= 0.0 or jump <= 0.0:
+		return false
+	var rest := fposmod(jump, span)
+	return minf(rest, span - rest) < 0.001
 
 
 # 保持していたプレーヤーと、そのプレーヤーだけの定位バスを解放する。
@@ -4546,13 +4639,30 @@ func _stop_audio(id: Variant) -> void:
 
 
 func _release_player(id: Variant, player: AudioStreamPlayer) -> void:
+	var fx: Dictionary = _audio_fx.get(id, {})
+	_audio_fx.erase(id)
+	var bus := player.bus
+	var index := AudioServer.get_bus_index(bus)
+	# 止めた直後の短いフェードが外へ出ないよう、効果のバスは先に消音する。
+	if fx.get("on", false) and index > 0:
+		AudioServer.set_bus_mute(index, true)
 	player.stop()
 	_audio_monos.erase(id)
-	if _audio_panners.erase(id):
-		var index := AudioServer.get_bus_index(player.bus)
-		if index > 0:
+	if _audio_panners.erase(id) and index > 0:
+		if fx.get("on", false) and is_inside_tree():
+			# すぐ消すとフェードが Master に流れるので、次のミックスの後で返す。
+			var delay := maxf(0.08, AudioServer.get_time_to_next_mix() * 2.0)
+			get_tree().create_timer(delay, true, false, true).timeout.connect(_remove_audio_bus.bind(bus))
+		else:
 			AudioServer.remove_bus(index)
 	player.queue_free()
+
+
+# 場面が閉じた後でも呼べるように static にする。
+static func _remove_audio_bus(bus: StringName) -> void:
+	var index := AudioServer.get_bus_index(bus)
+	if index > 0:
+		AudioServer.remove_bus(index)
 
 
 # ---- 台本の効果音（#2673 段階7e） ----

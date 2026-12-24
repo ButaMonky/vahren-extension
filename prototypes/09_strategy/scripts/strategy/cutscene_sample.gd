@@ -1705,6 +1705,8 @@ static func _mix_audio_gain(sound: Dictionary, gain: Dictionary) -> void:
 	pose.pan = clampf(float(pose.get("pan", 0.0)) + float(gain.pan), -AUDIO_PAN_LIMIT, AUDIO_PAN_LIMIT)
 	if gain.has("mono"):
 		pose.mono = gain.mono
+	if gain.has("audio_chain"):
+		AudioEffects.append_chain(pose, gain.audio_chain)
 	sound.pose = pose
 
 
@@ -1871,8 +1873,10 @@ static func _filter_item(band: Dictionary, local: float, clock: Dictionary) -> D
 	var age := Motion.key_time(band, local, clock) - key_origin(band)
 	var pose := _track_pose(band, age)
 	var properties := {}
+	# エコー・残響・音の高さはキーで変えない（値を変えるたびに響きが切れるため）。
+	var fixed: bool = band.filter_name in AudioEffects.FIXED_TITLES
 	for key: String in FilterObjects.defaults(band.filter_name):
-		properties[key] = pose.get(key, band.get("properties", {}).get(key))
+		properties[key] = band.get("properties", {}).get(key) if fixed else pose.get(key, band.get("properties", {}).get(key))
 	var audio: bool = band.get("kind") in [FilterObjects.AUDIO, FilterObjects.AUDIO_EFFECT]
 	var item := {"kind": FilterObjects.AUDIO_EFFECT if audio else FilterObjects.EFFECT, "enabled": true,
 		"filter_name": band.filter_name, "filter_options": band.filter_options, "properties": properties,

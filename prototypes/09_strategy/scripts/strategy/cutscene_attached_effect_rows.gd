@@ -5,6 +5,7 @@ const Selection := preload("cutscene_effect_selection.gd")
 const Attached := preload("cutscene_attached_effects.gd")
 const Fields := Attached.Filters.Fields
 const Options := preload("cutscene_filter_options.gd")
+const AudioEffects := preload("cutscene_audio_effects.gd")
 const Icon := preload("cutscene_heading_icon.gd")
 const SliderRow := preload("cutscene_track_bar.gd")
 const Caption := preload("cutscene_number_caption.gd")
@@ -49,6 +50,11 @@ static func build(board: Control, track: Dictionary) -> void:
 				Options.add_option(board, stack, item, key, group)
 			var row := stack.get_child(-1)
 			row.set_meta(&"attached_effect", item)
+		if item.filter_name in AudioEffects.FIXED_TITLES:
+			var note := AudioEffects.note(item.filter_name)
+			stack.add_child(note, true)
+			panel.register_item(group, note)
+			note.set_meta(&"attached_effect", item)
 
 
 static func _toggle(board: Control, item: Dictionary) -> void:

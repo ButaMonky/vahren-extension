@@ -10,6 +10,7 @@ on:
       - 'prototypes/09_strategy/bin/**'
       - 'tools/build_native.sh'
       - 'tools/godot_cpp_build_profile.json'
+      - 'prototypes/09_strategy/tests/check_cutscene_native_audio_effects.gd'
       - '.github/workflows/native.yml'
   workflow_dispatch:
 
@@ -21,6 +22,7 @@ permissions:
   contents: read
 
 env:
+  VAHREN_REQUIRE_CUTSCENE_AUDIO_NATIVE: '1'
   GOLDEN: check_determinism,check_switch,check_strategy,check_climb,check_effects,check_terrain_effects,check_move_types
 
 jobs:
@@ -43,6 +45,9 @@ jobs:
       - name: Golden checks with the rebuilt .so
         shell: pwsh
         run: ./tools/run_tests.ps1 -Godot $env:GODOT_EXE -Tests $env:GOLDEN.Split(',') -ExtraArgs '--audio-driver Dummy'
+      - name: Cutscene audio effects with the rebuilt .so
+        shell: pwsh
+        run: ./tools/run_tests.ps1 -Godot $env:GODOT_EXE -Tests check_cutscene_native_audio_effects -ExtraArgs '--audio-driver Dummy'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-bin
@@ -71,3 +76,6 @@ jobs:
         run: |
           Copy-Item "$env:RUNNER_TEMP/native-bin/libbattle.windows.x86_64.dll" prototypes/09_strategy/bin/libbattle.windows.x86_64.dll -Force
           ./tools/run_tests.ps1 -Godot $env:GODOT_EXE -Tests $env:GOLDEN.Split(',') -ExtraArgs '--audio-driver Dummy'
+      - name: Cutscene audio effects with the rebuilt .dll
+        shell: pwsh
+        run: ./tools/run_tests.ps1 -Godot $env:GODOT_EXE -Tests check_cutscene_native_audio_effects -ExtraArgs '--audio-driver Dummy'

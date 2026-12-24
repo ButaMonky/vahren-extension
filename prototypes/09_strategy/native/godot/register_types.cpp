@@ -25,6 +25,8 @@ static void initialize_battle_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(LayerNative);
 	GDREGISTER_CLASS(AutoPlacementNative);
 	GDREGISTER_CLASS(AudioNative);
+	GDREGISTER_CLASS(CutsceneAudioEffectInstanceNative);
+	GDREGISTER_CLASS(CutsceneAudioEffectNative);
 }
 
 static void uninitialize_battle_module(ModuleInitializationLevel p_level) {

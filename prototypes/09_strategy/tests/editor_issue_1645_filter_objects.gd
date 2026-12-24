@@ -30,7 +30,9 @@ const FIRST := {
 	"基本効果": {
 		"ローテーション": 0, "反転": null},
 	"音声効果": {
-		"音量フェード": 0.5, "モノラル化": 0, "音量調整": 100},
+		"音量フェード": 0.5, "モノラル化": 0, "音量調整": 100,
+		# 実機に無い自前の音の効果（#1389、作者の決定）。
+		"エコー": 0.3, "残響": 50, "音の高さ": 0},
 	"アニメーション効果": {
 		"リール回転": 0, "粒子化": 0},
 }
@@ -56,7 +58,7 @@ func _run() -> void:
 			for title: String in FIRST[group]:
 				await _exercise(group, title, index if extent.x == 1920 else -1)
 				index += 1
-		_check(index == 51, "全51項目（実機の50と自前の1）")
+		_check(index == 54, "全54項目（実機の50と自前の4）")
 	board.free()
 	print("フィルタオブジェクト 成功 ", passed, " 失敗 ", failed)
 	quit(int(failed > 0))

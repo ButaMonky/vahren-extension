@@ -1,7 +1,7 @@
 # 実寸比較1642/追加一覧2314/items.tsv の第2列と第3列をタブで結び、各行末を LF にした UTF-8。
 extends "res://tests/editor_issue_1645_band_menu.gd"
 
-const OWN := ["スクリプト(シーンチェンジ)", "マウスに合わせて動く"]
+const OWN := ["エコー", "残響", "音の高さ", "スクリプト(シーンチェンジ)", "マウスに合わせて動く"]
 const EXPECTED_SHA := "29781c6144544784cff8056247d1b13d7d3ac53e53f18758b3668a391bae0c14"
 const OUTPUTS := ["標準描画", "音声再生", "映像再生", "基本出力", "仮想バッファ出力"]
 const Alias := preload("res://scripts/strategy/cutscene_alias.gd")
