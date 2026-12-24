@@ -162,6 +162,7 @@ public:
 			const PackedByteArray &pick_mask = PackedByteArray(), const Callable &pick_eval = Callable());
 	PackedByteArray capture_checkpoint() const;
 	bool restore_checkpoint(const PackedByteArray &data);
+	bool adopt_registered_from(Object *other);
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }
 	void set_squad_hold(int squad, bool on) { battle.set_squad_hold(squad, on); }
 	void release_squad(int squad) { battle.release_squad(squad); }

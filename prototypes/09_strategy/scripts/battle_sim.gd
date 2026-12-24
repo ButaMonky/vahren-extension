@@ -7213,6 +7213,9 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	# 原作式の技の表は途中保存に入らないので、開始時までと同じ呼び出しで登録し直す（#2770）。
 	for call: Array in _checkpoint_start.get("classic_calls", []):
 		candidate._classic_call(call[0], call[1])
+	# 途中保存に入らない型の欄（逃げる・押し合いの半径・召喚の上限など）も、今の戦闘が登録した値を写す（#2817）。
+	if candidate.native.has_method(&"adopt_registered_from"):
+		candidate.native.adopt_registered_from(native)
 	candidate.rules = rules
 	candidate.dt = dt
 	candidate.types = _checkpoint_start.types.duplicate()

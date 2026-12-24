@@ -1152,6 +1152,8 @@ public:
 	std::string checksum() const;
 	std::vector<uint8_t> capture_checkpoint() const;
 	bool restore_checkpoint(const uint8_t *data, size_t size);
+	// 地図切替の後の読み戻しで作る新しい計算へ、途中保存に入らない登録した欄を写す（#2817、battle_checkpoint.cpp）。
+	void adopt_registered(const Battle &from);
 	std::vector<Vec2> find_path(int sx, int sy, int gx, int gy, bool fly);
 	// Godot に各マスの歩行区域を渡すための読み取り口。
 	const std::vector<int> &regions() const { return region; }
@@ -1187,6 +1189,7 @@ private:
 	std::vector<Zone> zones;
 	std::vector<Hazard> hazards;
 	std::vector<UnitType> types;
+	void keep_registered(const Battle &from, size_t count, size_t effects);   // 途中保存に入らない登録した欄を写す（battle_checkpoint.cpp）
 	Rules rules;
 	Rng rng;
 	float dt = 1.0f / 30.0f;
