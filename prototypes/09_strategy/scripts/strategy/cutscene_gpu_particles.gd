@@ -125,12 +125,18 @@ var _births: Array = []
 var _children: Node2D
 
 
-# 設定と（絵から出すときは）絵を渡して、粒を作る。原点（0,0）は絵の左上（絵が無いときは発生源の中心）。
-func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable(),
+# 粒を作らずに、setup が返す問題だけを調べる（問題が無ければ空の文字）。
+static func source_problem(settings: Dictionary, texture: Texture2D = null, resolver := Callable(),
 		font_resolver := Callable()) -> String:
+	return _prepare(settings, texture, resolver, font_resolver).problem
+
+
+# 粒を作る前の確認と読み込み。{problem} か {problem:"", next, texture, image, map_image, sprite, child_sprite}。
+static func _prepare(settings: Dictionary, texture: Texture2D, resolver: Callable,
+		font_resolver: Callable) -> Dictionary:
 	var problem := validate(settings)
 	if not problem.is_empty():
-		return problem
+		return {"problem": problem}
 	var next := merged(settings)
 	var image: Image
 	var map_image: Image
@@ -141,28 +147,45 @@ func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable
 		if not font_path.is_empty():
 			font = font_resolver.call(font_path) if font_resolver.is_valid() else load_font(font_path)
 			if font == null:
-				return "文字に使う書体を開けません：%s" % font_path
+				return {"problem": "文字に使う書体を開けません：%s" % font_path}
 		texture = TextSource.texture(options, font)
 		if texture == null:
-			return "文字の絵を作れません。文字数と大きさ、書体を確認してください。"
+			return {"problem": "文字の絵を作れません。文字数と大きさ、書体を確認してください。"}
 	if next.emitter.kind in IMAGE_KINDS:
 		var step := int(next.emitter.get("step", 1))
 		if texture == null:
-			return "発生源のPNGを選んでください。"
+			return {"problem": "発生源のPNGを選んでください。"}
 		if ceilf(texture.get_width() / float(step)) * ceilf(texture.get_height() / float(step)) > MAX_SOURCE_SAMPLES:
-			return "元絵の調べる画素が多すぎます。画素の間隔を広げてください。"
+			return {"problem": "元絵の調べる画素が多すぎます。画素の間隔を広げてください。"}
 		image = _read_source_image(texture)
 		if image == null:
-			return "発生源のPNGを読み込めません。"
+			return {"problem": "発生源のPNGを読み込めません。"}
 		var map_path := String(next.emitter.get("maps", {}).get("image", ""))
 		map_image = image if map_path.is_empty() else _read_source_image(_png_texture(map_path, resolver))
 		if map_image == null:
-			return "明るさの地図のPNGを読み込めません：%s" % map_path
+			return {"problem": "明るさの地図のPNGを読み込めません：%s" % map_path}
 	var kids: Dictionary = next.children
 	var sprite := _sprite_texture(next, texture, resolver)
 	var child_sprite := _sprite_texture(kids, texture, resolver)
 	if (next.shape == "sprite" and sprite == null) or (kids.get("shape") == "sprite" and child_sprite == null):
-		return "粒に使うPNGを読み込めません。"
+		return {"problem": "粒に使うPNGを読み込めません。"}
+	return {"problem": "", "next": next, "texture": texture, "image": image, "map_image": map_image,
+		"sprite": sprite, "child_sprite": child_sprite}
+
+
+# 設定と（絵から出すときは）絵を渡して、粒を作る。原点（0,0）は絵の左上（絵が無いときは発生源の中心）。
+func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable(),
+		font_resolver := Callable()) -> String:
+	var ready := _prepare(settings, texture, resolver, font_resolver)
+	if not String(ready.problem).is_empty():
+		return ready.problem
+	var next: Dictionary = ready.next
+	var image: Image = ready.image
+	var map_image: Image = ready.map_image
+	var sprite: Texture2D = ready.sprite
+	var child_sprite: Texture2D = ready.child_sprite
+	var kids: Dictionary = next.children
+	texture = ready.texture
 	config = next
 	source_texture = texture if image != null else null
 	_image_size = Vector2(image.get_size()) if image != null else Vector2.ZERO

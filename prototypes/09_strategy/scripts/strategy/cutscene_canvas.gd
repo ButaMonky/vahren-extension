@@ -157,6 +157,11 @@ var _particle_layer: Control
 var _particle_outputs := {}
 var _gpu_bands := {}
 var _gpu_fonts := {}
+# ボーンの人物を粒の発生源にするための絵の覚え。鍵は姿勢、値は {surface（描いている間だけ）, painted, texture, origin, problem, figure, stamp, used}。
+# 子画面も一番上の画面（_gpu_root）の覚えを使い、絵が出来たら一番上が同じ時刻で描き直す。
+var _gpu_figures := {}
+var _gpu_root: Control
+var _gpu_copies := {}  # ワイプで消える人物の「消えていく写し」を出せるか（帯と相手ごと）
 var _particle_resolution := Vector2i.ZERO
 var _particle_map_projector: Callable
 var _particle_map_transform: Variant = null
@@ -338,6 +343,8 @@ func present(document: Dictionary) -> void:
 		_remove_output(entry.clip)
 	_gpu_bands.clear()
 	_gpu_fonts.clear()
+	_gpu_copies.clear()
+	_refresh_gpu_figures()
 	_particle_map_views.clear()
 	_pose = {}
 	_frame_buffer_draw_pose = {}
@@ -389,7 +396,8 @@ func _resample_pixels() -> void:
 
 # 今のコマに、読み戻しを待っている物が無ければ真。1コマだけ描いて使う道は、真になるまで同じ時刻で描き直してから使う。
 func pixels_settled() -> bool:
-	return _pixel_store.settled() and not (is_inside_tree() and get_tree().process_frame.is_connected(_resample_shaders))
+	return _pixel_store.settled() and not (is_inside_tree() and get_tree().process_frame.is_connected(_resample_shaders)) \
+		and _gpu_figures_settled()
 
 
 # シェーダーの翻訳を次のコマに回した時（#2673 段階6d）：止めたままでも、次のコマで同じ時刻を採時し直す。
@@ -522,10 +530,12 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	_sample_count += 1
 	ScriptShader.scope = "%d:%d" % [get_instance_id(), _sample_count]
 	ScriptInput.use(input_snapshot, follow, str(follow_path))
+	Cuts.use_gpu_copy_check(_gpu_copy_ready)
 	if script_sound and _script_sound_quiet == 0 and not _script_sound_presenting:
 		ScriptSound.use(_script_sound_requests, document, shot, str(follow_path))
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	ScriptSound.use(null)
+	Cuts.use_gpu_copy_check(Callable())
 	Pixels.use(null)
 	ScriptInput.use({})
 	ScriptShader.scope = ""
@@ -1166,15 +1176,30 @@ func _sync_gpu_bands(frames: Array) -> bool:
 			input.append_array([link.target, link.get("follow", {}), frame.track.start, frame.track.end, frame.track.get("key_start"),
 				frame.track.get("keys", {}), frame.track.get("properties", {})])
 		if entry.input != input:
-			entry.input = input.duplicate(true)
 			var settings: Dictionary = frame.track.gpu
 			var texture := _texture(frame.source) if not frame.source.is_empty() else null
-			entry.linked = {} if link.is_empty() else Cuts.gpu_linked(frame.track, link.target, link.get("follow", {}))
-			if not entry.linked.is_empty():
-				settings = entry.linked.gpu
-				if entry.linked.object:
-					texture = _texture(entry.linked.source) if not String(entry.linked.source).is_empty() else null
-			var linked_problem: String = entry.linked.get("problem", "")
+			var linked: Dictionary = {} if link.is_empty() else Cuts.gpu_linked(frame.track, link.target, link.get("follow", {}))
+			var linked_problem: String = linked.get("problem", "")
+			if not linked.is_empty():
+				settings = linked.gpu
+				if linked.object:
+					var source := String(linked.source)
+					if source.get_extension().to_lower() != "json":
+						texture = _texture(source) if not source.is_empty() else null
+					elif linked_problem.is_empty():
+						var figure := _gpu_figure(linked.figure)
+						if figure.is_empty():
+							# 人物の絵を描いている間は帯を隠す。input を残さないので、次の機会に作り直す。
+							dirty = dirty or entry.clip.visible
+							entry.clip.hide()
+							entry.input = []
+							entry.problem = ""
+							continue
+						texture = figure.texture
+						linked_problem = figure.problem
+						linked["origin"] = figure.origin
+			entry.input = input.duplicate(true)
+			entry.linked = linked
 			entry.problem = linked_problem if not linked_problem.is_empty() \
 				else particles.setup(settings, texture, _texture, _gpu_font)
 			var wipe: Sprite2D = entry.wipe
@@ -1217,15 +1242,168 @@ func _sync_gpu_bands(frames: Array) -> bool:
 
 
 # 付いていく帯の置き方：付ける先の開始時の位置（＋ずれ）に原点を置き、帯自身の回転・拡大を掛ける。
-# 舞台の物から出すときは、絵の左上が原点（image と同じ）なので、絵の中心が付ける先の位置に重なるようずらす。
+# 舞台の物から出すときは、絵の左上が原点（image と同じ）なので、人物の基準点が付ける先の位置に重なるようずらす。
+# 基準点は、一枚絵では絵の中心、ボーンの人物では動きの文書の原点（linked.origin）。
 func _gpu_linked_transform(entry: Dictionary, pose: Dictionary) -> Transform2D:
 	var linked: Dictionary = entry.linked
 	var placed: Transform2D = linked.anchor * Transform2D(deg_to_rad(float(pose.get("rotation", 0.0))),
 		Vector2.ONE * float(pose.get("scale", 1.0)), 0.0, Vector2.ZERO)
 	var texture: Texture2D = entry.node.source_texture
 	if linked.object and texture != null:
-		placed = placed * Transform2D(0.0, -texture.get_size() * 0.5)
+		var origin: Vector2 = linked.get("origin", texture.get_size() * 0.5)
+		placed = placed * Transform2D(0.0, -origin)
 	return placed
+
+
+# ボーンの人物の、帯の開始時の姿勢の絵を返す（カメラ・帯の位置・回転・拡大を含まない人物そのもの）。
+# 絵は別の描き先に1回描くので、描き上がる前は空の辞書を返す。
+func _gpu_figure(figure: Dictionary) -> Dictionary:
+	if _gpu_root != null:
+		return _gpu_root._gpu_figure(figure)
+	var p: Dictionary = figure.pose
+	var rig := _rig(figure.source)
+	var key := [figure.source, figure.offset, p.get("clip"), p.get("clip_offset"), p.get("facing"), p.get("expression"),
+		p.get("mouth"), p.get("expression_motion"), p.get("expression_progress"), p.get("silhouette"),
+		Cuts.expression_axes(p, rig.get("clips", {}))]
+	if not _gpu_figures.has(key):
+		var made := _start_gpu_figure(figure)
+		made["figure"] = figure.duplicate(true)
+		made["stamp"] = _gpu_figure_stamp(figure)
+		_gpu_figures[key] = made
+	var entry: Dictionary = _gpu_figures[key]
+	entry["used"] = true
+	return entry if entry.surface == null else {}
+
+
+# 絵の元（部品の並びと画像ファイルの更新時刻）。開き直したときに、変わった絵だけを作り直す。
+func _gpu_figure_stamp(figure: Dictionary) -> Array:
+	var rig_path := Rig.image_path(SOURCE_BASE, figure.source)
+	var stamp := []
+	for pair: Array in _rig_parts(figure, {}):
+		var part: Dictionary = pair[0]
+		var path := Rig.image_path(rig_path, part.image)
+		stamp.append([part.duplicate(true), FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0])
+	return stamp
+
+
+# 作品を開き直すとき、前回から使っていない絵と、元が変わった絵の覚えを捨てる。
+func _refresh_gpu_figures() -> void:
+	for key: Array in _gpu_figures.keys():
+		var entry: Dictionary = _gpu_figures[key]
+		if entry.used and entry.stamp == _gpu_figure_stamp(entry.figure):
+			entry.used = false
+			continue
+		if entry.surface != null:
+			_remove_output(entry.surface)
+		_gpu_figures.erase(key)
+
+
+# 採時が、ワイプで立ち絵を消してよいか聞く。写しを出せないうち（絵を描いている間・帯に問題がある）は消さない。
+func _gpu_copy_ready(track: Dictionary, target: Dictionary, follow: Dictionary) -> bool:
+	var key := [track, target, follow]
+	if _gpu_copies.has(key):
+		return _gpu_copies[key]
+	var linked := Cuts.gpu_linked(track, target, follow)
+	var ready: bool = String(linked.problem).is_empty()
+	if ready:
+		var source := String(linked.source)
+		var texture: Texture2D = null
+		if source.get_extension().to_lower() == "json":
+			var figure := _gpu_figure(linked.figure)
+			if figure.is_empty():
+				return false
+			ready = String(figure.problem).is_empty()
+			texture = figure.texture
+		elif not source.is_empty():
+			texture = _texture(source)
+		if ready:
+			ready = Cuts.Gpu.source_problem(linked.gpu, texture, _texture, _gpu_font).is_empty()
+	_gpu_copies[key] = ready
+	return ready
+
+
+# 部品の外接矩形の大きさの透明な描き先を作り、人物を描き始める。
+func _start_gpu_figure(figure: Dictionary) -> Dictionary:
+	var entry := {"surface": null, "painted": false, "texture": null, "origin": Vector2.ZERO, "problem": ""}
+	var bounds := Rect2()
+	var first := true
+	for pair: Array in _rig_parts(figure, {}):
+		var image: Texture2D = pair[1]
+		for point: Vector2 in RigArt.part_geometry(pair[0], image.get_size()).points:
+			bounds = Rect2(point, Vector2.ZERO) if first else bounds.expand(point)
+			first = false
+	var corner := bounds.position.floor() - Vector2.ONE
+	var size := bounds.end.ceil() + Vector2.ONE - corner
+	if first:
+		entry.problem = "人物の絵を描けません。動きの文書と部品の画像を確認してください。"
+		return entry
+	if not size.is_finite() or maxf(size.x, size.y) > 4096.0:
+		entry.problem = "人物の絵が大きすぎます（縦横 4096 画素まで）。"
+		return entry
+	var surface := _new_surface(Vector2i(size))
+	if is_inside_tree():
+		surface.canvas_item_default_texture_filter = get_viewport().canvas_item_default_texture_filter
+	var painter := Node2D.new()
+	painter.texture_filter = texture_filter
+	entry.surface = surface
+	entry.origin = -corner
+	painter.draw.connect(_paint_gpu_figure.bind(painter, figure.duplicate(true), entry))
+	surface.add_child(painter)
+	surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(surface, false, Node.INTERNAL_MODE_BACK)
+	if not RenderingServer.frame_post_draw.is_connected(_on_gpu_figures_drawn):
+		RenderingServer.frame_post_draw.connect(_on_gpu_figures_drawn)
+	return entry
+
+
+func _paint_gpu_figure(painter: Node2D, figure: Dictionary, entry: Dictionary) -> void:
+	var light := 1.0 - clampf(float(figure.pose.get("silhouette", 0.0)) / 100.0, 0.0, 1.0)
+	_draw_portrait_figure(figure, Transform2D.IDENTITY, Transform2D(0.0, entry.origin), Color(light, light, light, 1.0),
+		Rect2(), painter, false, {})
+	entry.painted = true
+
+
+# 描き上がった人物の絵を取り出し、待っていた帯の粒を作る。
+func _on_gpu_figures_drawn() -> void:
+	var done := false
+	var waiting := false
+	for entry: Dictionary in _gpu_figures.values():
+		if entry.surface == null:
+			continue
+		if not entry.painted:
+			waiting = true
+			continue
+		var image: Image = entry.surface.get_texture().get_image()
+		if image == null or image.is_empty():
+			entry.problem = "人物の絵を取り出せません。"
+		else:
+			entry.texture = ImageTexture.create_from_image(_straight_alpha(image))
+		_remove_output(entry.surface)
+		entry.surface = null
+		done = true
+	if not waiting:
+		RenderingServer.frame_post_draw.disconnect(_on_gpu_figures_drawn)
+	# 同じ時刻を採時し直す（子画面・発光・効果の描き直しまで伝わる）。再生中は次のコマの採時が使う。
+	if done and not _last_playing and not shot.is_empty():
+		seek(seconds, false, _last_clock)
+
+
+# 透明な描き先の色は濃さを掛けた値なので、半透明の画素は元の色に戻す。
+static func _straight_alpha(image: Image) -> Image:
+	image.convert(Image.FORMAT_RGBA8)
+	var bytes := image.get_data()
+	for i in range(3, bytes.size(), 4):
+		var alpha := bytes[i]
+		if alpha == 0 or alpha == 255:
+			continue
+		for c in range(i - 3, i):
+			bytes[c] = mini(255, roundi(bytes[c] * 255.0 / alpha))
+	return Image.create_from_data(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8, bytes)
+
+
+# 描き上がりを待っている人物の絵が無いか。
+func _gpu_figures_settled() -> bool:
+	return _gpu_figures.values().all(func(entry: Dictionary) -> bool: return entry.surface == null)
 
 
 # 同じ作品で使う外部書体は、下見を開き直すまで共有する。
@@ -2565,6 +2743,7 @@ func _new_composition(resolution: Vector2i, preview := false) -> SubViewport:
 	canvas._textures = _textures
 	canvas._rigs = _rigs
 	canvas._sprite_bank = _sprite_bank
+	canvas._gpu_root = self if _gpu_root == null else _gpu_root
 	canvas.size = resolution
 	surface.add_child(canvas)
 	add_child(surface)
@@ -4132,21 +4311,9 @@ func _draw_portrait_figure(frame: Dictionary, pose_transform: Transform2D, fitte
 			painter.draw_set_transform_matrix(fitted_pose)
 			painter.draw_texture(image, -pivot, ink)
 		return
-	var rig := _rig(frame.source)
-	if rig.is_empty():
-		return
-	var callback := Rig.sample(rig, motion.get("clip", p.clip), motion.get("time", p.get("clip_offset", frame.offset)),
-		motion.get("facing", p.facing), null, p.expression, p.mouth, true,
-		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)}, Cuts.expression_axes(p, rig.get("clips", {})))
-	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
-	for part: Dictionary in callback.parts:
-		var image := _texture(Rig.image_path(rig_path, part.image))
-		if image == null and part.has("mouth_fallback") and not part.mouth_fallback.is_empty():
-			image = _texture(Rig.image_path(rig_path, part.mouth_fallback))
-			# 口の代わりに描く PNG と、その画像の支点を一緒に戻す。
-			part.pivot = part.mouth_fallback_pivot
-		if image == null:
-			continue
+	for pair: Array in _rig_parts(frame, motion):
+		var part: Dictionary = pair[0]
+		var image: Texture2D = pair[1]
 		if clipped:
 			var art := RigArt.part_geometry(part, image.get_size())
 			var points: PackedVector2Array = art.points
@@ -4156,6 +4323,28 @@ func _draw_portrait_figure(frame: Dictionary, pose_transform: Transform2D, fitte
 			_draw_clipped_image(image, art, limits, ink, painter)
 		else:
 			RigArt.draw_part(painter, part, image, fitted_pose, ink)
+
+
+# ボーンの人物の、このコマで描く部品と画像の組（描く順）。粒の発生源の絵も同じ一覧から作る。
+func _rig_parts(frame: Dictionary, motion: Dictionary) -> Array:
+	var rig := _rig(frame.source)
+	if rig.is_empty():
+		return []
+	var p: Dictionary = frame.pose
+	var callback := Rig.sample(rig, motion.get("clip", p.clip), motion.get("time", p.get("clip_offset", frame.offset)),
+		motion.get("facing", p.facing), null, p.expression, p.mouth, true,
+		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)}, Cuts.expression_axes(p, rig.get("clips", {})))
+	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
+	var pairs := []
+	for part: Dictionary in callback.parts:
+		var image := _texture(Rig.image_path(rig_path, part.image))
+		if image == null and part.has("mouth_fallback") and not part.mouth_fallback.is_empty():
+			image = _texture(Rig.image_path(rig_path, part.mouth_fallback))
+			# 口の代わりに描く PNG と、その画像の支点を一緒に戻す。
+			part.pivot = part.mouth_fallback_pivot
+		if image != null:
+			pairs.append([part, image])
+	return pairs
 
 
 # 画像を切り出さず、現在のコマの矩形だけを共通のテクスチャから描く。

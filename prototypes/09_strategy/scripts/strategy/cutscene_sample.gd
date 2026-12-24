@@ -42,7 +42,7 @@ const Gpu := preload("cutscene_gpu_particles.gd")
 const GPU_ATTACH_KINDS := ["portrait", "frame_clip", "text", "particle", "composition"]
 # 付いていく先の動きを調べる間隔（秒）。キーが MAX_KEYS を超えるときは間隔を広げる。
 const GPU_ATTACH_STEP := 1.0 / 30.0
-const GPU_OBJECT_PROBLEM := "骨の付いた人物などは、まだ発生源に選べません。一枚絵（PNG）の立ち絵を選んでください。"
+const GPU_OBJECT_PROBLEM := "部隊・動画などは、まだ発生源に選べません。一枚絵（PNG）かボーンの人物（.json）の立ち絵を選んでください。"
 const PARTICLE_SPACES := {"camera": "演出カメラ", "screen": "画面に固定", "battle": "戦場の地点・マス"}
 const CAMERA_SHAKE := "camera_shake"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
@@ -2800,7 +2800,7 @@ static func gpu_link_uses(shot: Dictionary, id: String) -> bool:
 		return ids.object == id or ids.attach == id)
 
 
-# 発生源にできる物か（今回は一枚絵の立ち絵だけ）。問題が無ければ空の文字。
+# 発生源にできる物か（一枚絵かボーンの人物の立ち絵）。問題が無ければ空の文字。
 static func gpu_object_problem(track: Dictionary, target: Dictionary) -> String:
 	if not gpu_link_ids(track).is_object:
 		return ""
@@ -2809,7 +2809,7 @@ static func gpu_object_problem(track: Dictionary, target: Dictionary) -> String:
 	if target.is_empty():
 		return "発生源の帯「%s」がありません。" % gpu_link_ids(track).object
 	var source := String(target.get("source", ""))
-	if target.get("kind") != "portrait" or target.has("troop") or source.get_extension().to_lower() != "png":
+	if target.get("kind") != "portrait" or target.has("troop") or source.get_extension().to_lower() not in ["png", "json"]:
 		return GPU_OBJECT_PROBLEM
 	return ""
 
@@ -2828,6 +2828,14 @@ static func _gpu_link_frame(shot: Dictionary, track: Dictionary, frame: Dictiona
 	frame["gpu_link"] = link
 
 
+# 描く側が「消えていく写しを出せるか」を答える（帯・発生源の帯・付いていく先の帯 → 真偽）。指定が無ければ出せるとみなす。
+static var _gpu_copy_check := Callable()
+
+
+static func use_gpu_copy_check(check: Callable) -> void:
+	_gpu_copy_check = check
+
+
 # ワイプが始まった後は、発生源の立ち絵を描かない（GPU帯の中の「消えていく写し」が代わりに描く）。
 # 帯が終わった後も、付ける先の人物は消えたままにする。写しの不透明度に、立ち絵のその時の不透明度を渡す。
 static func _hide_wiped_objects(shot: Dictionary, at: float, duration: float, clock: Dictionary, waits: Dictionary,
@@ -2843,6 +2851,10 @@ static func _hide_wiped_objects(shot: Dictionary, at: float, duration: float, cl
 			continue
 		var target := _find_track(tracks, ids.object)
 		if not gpu_object_problem(track, target).is_empty():
+			continue
+		# 写しを出せないうちは、人物を消さない。
+		var follow := {} if String(ids.attach).is_empty() else _find_track(tracks, ids.attach)
+		if _gpu_copy_check.is_valid() and not _gpu_copy_check.call(track, target, follow):
 			continue
 		var band := {}
 		for frame: Dictionary in result.gpu_particles:
@@ -2888,7 +2900,8 @@ static func _gpu_band_offset(shot: Dictionary, track: Dictionary, at: float, dur
 # 帯の基準＝GPU帯の開始時の付ける先の姿勢。object の発生源は絵の帯の回転・拡大も帯に掛ける（絵の形に重ねる）。
 # follow は object の帯に別の付いていく先があるときの帯（位置だけそちらに従う）。
 # 戻り値：gpu（粒を作る設定）、anchor（帯の原点を置く舞台の行列。帯自身の回転・拡大より外側）、
-# object（絵の左上を原点にするか）、source（発生源の PNG）、own_keys（帯の元の道筋）、problem（帯の問題）。
+# object（絵の左上を原点にするか）、source（発生源の PNG かボーンの人物の文書）、own_keys（帯の元の道筋）、problem（帯の問題）。
+# object の帯には figure（帯の開始時の発生源の1コマ：source・pose・offset）も付ける。ボーンの人物の絵を作るのに使う。
 static func gpu_linked(track: Dictionary, target: Dictionary, follow := {}) -> Dictionary:
 	var gpu: Dictionary = track.get("gpu", {}).duplicate(true)
 	var ids := gpu_link_ids(track)
@@ -2915,6 +2928,7 @@ static func gpu_linked(track: Dictionary, target: Dictionary, follow := {}) -> D
 	var target_linear := Transform2D.IDENTITY
 	if ids.is_object:
 		var shape := _track_pose(target, start - key_origin(target))
+		out["figure"] = {"source": out.source, "pose": shape, "offset": start - key_origin(target)}
 		target_linear = Transform2D(deg_to_rad(float(shape.get("rotation", 0.0))), Vector2.ONE * float(shape.get("scale", 1.0)), 0.0, Vector2.ZERO)
 	out.anchor = Transform2D(target_linear.x, target_linear.y, base_point + offset)
 	# 舞台の動き → 帯の単位：付ける先（object のとき）と帯自身の、開始時の回転・拡大を戻す。
