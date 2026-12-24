@@ -104,6 +104,7 @@ var vt_combat := false
 var _vt_attr_index := {}
 # 原作式の技の Lua の fire（#1496）：「技ID#部品名」→ 登録した部品の番号、作品の技の一覧（skill_part で使う）。
 var _classic_ref_index := {}
+var _classic_calls: Array = []   # 原作式の技を C++ に登録した呼び出し [名前, 引数]（#2770）
 var _classic_skills := {}
 # レベルで覚える技（#2672）。型の番号 → [[レベル, 型の番号], ...]（レベルの小さい順）。戦闘の開始時と型を足した時に作る。
 var _learn_chains := {}
@@ -907,6 +908,7 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	target_warnings.clear()
 	_classic_ref_index.clear()
+	_classic_calls.clear()
 	classic_devour_flash_parts.clear()
 	classic_part_looks = []
 	classic_drop_landing_parts.clear()
@@ -1024,7 +1026,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	for row: Dictionary in pending_skills:
 		_register_classic_skill(row.number, row.label, row.classic, type_index)
 	for id in pending_profiles:
-		if not native.set_unit_type_classic_alternates(type_index[id], pending_profiles[id]):
+		if not _classic_call(&"set_unit_type_classic_alternates", [type_index[id], pending_profiles[id]]):
 			_target_warn("兵種 %s のほかの技（classic_skills）を登録できませんでした。1つ目の技だけで戦います。" % id)
 	# 覚える技（#2672）のある兵種は、覚えた後の型もここで作る（型の番号が開始時に決まり、途中保存がそのまま読める）。
 	for id in unit_defs:
@@ -4656,12 +4658,12 @@ func _add_learned_extras(index: int, more: Array, id: String, def: Dictionary, p
 		var profiles := PackedInt32Array()
 		for entry: Dictionary in more:
 			profiles.append(_add_motion_type(id, def, path, rig, entry.skill, type_index, {"classic": entry.classic}))
-		if not native.set_unit_type_classic_alternates(index, profiles):
+		if not _classic_call(&"set_unit_type_classic_alternates", [index, profiles]):
 			_target_warn("ほかの技（leader_classic_more）を登録できませんでした。1つ目の技だけで戦います。")
 	# 突撃（#1929）：突撃の技の型を作り、地形の値と一緒に C++ へ渡す。
 	if not charge.is_empty() and native.has_method(&"set_unit_type_classic_charge"):
 		var profile := _add_motion_type(id, def, path, rig, charge.skill, type_index, {"classic": charge.classic})
-		if not native.set_unit_type_classic_charge(index, profile, _classic_consti(charge.consti)):
+		if not _classic_call(&"set_unit_type_classic_charge", [index, profile, _classic_consti(charge.consti)]):
 			_target_warn("突撃の技（leader_classic_charge）を登録できませんでした。突撃しません。")
 
 
@@ -5093,7 +5095,7 @@ func _status_troop_types(squads: Array, unit_defs: Dictionary, type_index: Dicti
 					made[key] = _add_motion_type(id, adjusted, path, rig)
 				else:
 					made[key] = profiles[0]
-					if profiles.size() > 1 and not native.set_unit_type_classic_alternates(profiles[0], profiles.slice(1)):
+					if profiles.size() > 1 and not _classic_call(&"set_unit_type_classic_alternates", [profiles[0], profiles.slice(1)]):
 						_target_warn("部下の補正後の技を登録できませんでした。")
 				if adjusted.has("learn"):
 					_add_chain(made[key], _type_classic_list(adjusted), _learn_rows(id, adjusted),
@@ -5326,6 +5328,14 @@ static func _classic_misya_flash_look_fields(ref: String, part: Dictionary) -> D
 	return look
 
 
+# 原作式の技を C++ に登録する呼び出しは、ここを通して記録する（#2770）。
+# 途中保存には技の表（部品・つなぎ・兵種の技の番号）が入らないため、地図を切り替えた後の保存を読むときに
+# 新しく作る計算（_checkpoint_candidate）へ、開始時までの呼び出しを同じ順で繰り返して同じ番号の表を作り直す。
+func _classic_call(method: StringName, args: Array) -> Variant:
+	_classic_calls.append([method, args.duplicate(true)])
+	return native.callv(method, args)
+
+
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
 # 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
 func _register_classic_skill(type_number: int, label: String, classic: Dictionary, known_types := {}) -> void:
@@ -5368,7 +5378,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var cutin_number := _classic_cutin_number(part, ref)
 		if cutin_number >= 0:
 			native_fields["cutin"] = cutin_number
-		var number: int = native.add_classic_part(native_fields)
+		var number: int = _classic_call(&"add_classic_part", [native_fields])
 		numbers.append(number)
 		var look_fields := _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part))
 		_note_classic_look(number, _classic_hude_ground_look_fields(ref, _classic_stone_cloud_look_fields(ref, look_fields)))
@@ -5381,16 +5391,16 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var targets := PackedInt32Array()
 		for to: int in link[2]:
 			targets.append(numbers[to])
-		native.set_classic_part_next(numbers[link[0]], link[1], targets)
+		_classic_call(&"set_classic_part_next", [numbers[link[0]], link[1], targets])
 	for i in mini(names.size(), numbers.size()):
 		# 外部から元の技を指定したときに、部下用の音声を除いた部品で置き換えない。
 		if classic.get("leader_grant", false) and "@" in str(parts[i].get("msg", "")):
 			continue
 		if numbers[i] >= 0 and not _classic_ref_index.has(names[i]):
 			_classic_ref_index[names[i]] = numbers[i]
-	var skill_number: int = native.add_classic_skill(numbers[int(classic.get("entry", 0))])
-	if skill_number < 0 or not native.set_unit_type_classic_skill(type_number, skill_number,
-			float(classic.get("range_min", 0.0)), float(classic.get("check", 0.0))):
+	var skill_number: int = _classic_call(&"add_classic_skill", [numbers[int(classic.get("entry", 0))]])
+	if skill_number < 0 or not _classic_call(&"set_unit_type_classic_skill", [type_number, skill_number,
+			float(classic.get("range_min", 0.0)), float(classic.get("check", 0.0))]):
 		_target_warn("原作式の技（%s）を兵種に登録できませんでした。普通の兵として出します。" % label)
 		return
 	classic_enabled = true
@@ -5401,7 +5411,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		if not gun.is_empty():
 			if not _gun_keys.has(gun[0]):
 				_gun_keys[gun[0]] = _gun_keys.size()
-			if int(_gun_keys[gun[0]]) >= GUN_KEYS or not native.set_unit_type_classic_gun_delay(type_number, int(_gun_keys[gun[0]]), gun[1]):
+			if int(_gun_keys[gun[0]]) >= GUN_KEYS or not _classic_call(&"set_unit_type_classic_gun_delay", [type_number, int(_gun_keys[gun[0]]), gun[1]]):
 				_target_warn("原作式の技（%s）の gun_delay を登録できませんでした。待ち無しで使います。" % label)
 
 
@@ -6536,7 +6546,7 @@ func prepare_checkpoint() -> bool:
 			"structure_types": structures._type_of.duplicate(), "structures": structures.checkpoint_state(),
 			"kinds": _kind_index.duplicate(), "effects": effect_names.duplicate(),
 			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
-			"gates_closed": map.gates_closed}
+			"gates_closed": map.gates_closed, "classic_calls": _classic_calls.duplicate()}
 	if not _battle_chapter_values.is_empty():
 		_checkpoint_initial.append({"chapter_values": _battle_chapter_values.duplicate()})
 	return true
@@ -7195,6 +7205,9 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	candidate.native = ClassDB.instantiate("BattleNative")
 	if not candidate.native.restore_checkpoint(_checkpoint_start.native):
 		return null
+	# 原作式の技の表は途中保存に入らないので、開始時までと同じ呼び出しで登録し直す（#2770）。
+	for call: Array in _checkpoint_start.get("classic_calls", []):
+		candidate._classic_call(call[0], call[1])
 	candidate.rules = rules
 	candidate.dt = dt
 	candidate.types = _checkpoint_start.types.duplicate()
