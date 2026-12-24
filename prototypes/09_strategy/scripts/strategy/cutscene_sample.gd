@@ -459,7 +459,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		return "演出の長さを指定してください。"
 	if not shot.get("tracks") is Array:
 		return "演出のトラックがありません。"
-	if shot.get("layer_order", "free") != "free":
+	var order: Variant = shot.get("layer_order", "free")
+	if not order is String or order != "free":
 		return "演出のレイヤーの順番を確認してください。"
 	if shot.has("editor_scenes"):
 		var entries: Variant = shot.editor_scenes

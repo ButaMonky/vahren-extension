@@ -160,7 +160,13 @@ func _run() -> void:
 		"絶対パス": good.replace("./assets/0001.png", ProjectSettings.globalize_path(outside)),
 		"user": good.replace("./assets/0001.png", outside), "res上": good.replace("./assets/0001.png", "res://../x.png"),
 		"無い素材": good.replace("./assets/0001.png", "./assets/9999.png"),
-		"Lua場面": good.replace("\"kind\": \"end\"", "\"kind\": \"lua_effect\"")}
+		"Lua場面": good.replace("\"kind\": \"end\"", "\"kind\": \"lua_effect\""),
+		"版が文字": good.replace("\"cutscene_pack\": 1", "\"cutscene_pack\": \"1\""),
+		"版が真偽": good.replace("\"cutscene_pack\": 1", "\"cutscene_pack\": true"),
+		"種類が数": good.replace("\"kind\": \"end\"", "\"kind\": 1"),
+		"帯の種類が数": good.replace("\"kind\": \"background\"", "\"kind\": 1"),
+		"順番が数": good.replace("\"duration\":", "\"layer_order\": 1, \"duration\":"),
+		"知らない帯と型違い": good.replace("\"duration\":", "\"layer_order\": 1, \"duration\":").replace("\"background\"", "\"zzz\"")}
 	for case: String in cases:
 		var bad := BASE + "/in_" + case
 		DirAccess.make_dir_recursive_absolute(bad + "/assets")

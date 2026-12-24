@@ -13,6 +13,18 @@ const COMMANDS: Array[String] = [EXPORT, IMPORT]
 const PACK_ID := "pack"
 const STORE := "user://cutscene_packs"
 const JSON_LIMIT := 32 * 1024 * 1024
+
+
+# 検査の途中で起きたスクリプトエラーを数える。
+class Trap extends Logger:
+	var count := 0
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String,
+			_editor_notify: bool, error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_SCRIPT:
+			count += 1
+
+
 # 文章と区別して、ファイルの場所だと判断する拡張子。
 const FILE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp", "bmp", "svg", "gif", "wav", "ogg", "mp3", "flac",
 	"aac", "m4a", "opus", "ogv", "mp4", "webm", "avi", "mov", "ttf", "otf", "woff", "woff2", "json", "glb", "gltf",
@@ -105,7 +117,8 @@ static func read(folder: String) -> Dictionary:
 	if json.parse(file.get_as_text()) != OK:
 		return _refuse("「%s」が壊れています（%d行）。" % [Assets.FILE_NAME, json.get_error_line() + 1])
 	var data: Variant = json.data
-	if not data is Dictionary or data.get("cutscene_pack") != 1.0 or not data.get("events") is Array \
+	var version: Variant = data.get("cutscene_pack") if data is Dictionary else null
+	if not (version is float or version is int) or version != 1 or not data.get("events") is Array \
 			or data.events.size() != 1 or not data.events[0] is Dictionary:
 		return _refuse("まとめた演出の形式ではありません。")
 	var source: Dictionary = data.events[0]
@@ -116,6 +129,8 @@ static func read(folder: String) -> Dictionary:
 	for node: Variant in source.nodes:
 		if not node is Dictionary or not node.get("id") is String:
 			return _refuse("まとめた演出の場面を読めません。")
+		if not node.get("kind") is String:
+			return _refuse("まとめた演出の場面を読めません。")
 		if node.get("kind") == "shot" and node.get("shot") is Dictionary and node.get("next") is String:
 			var shot: Dictionary = node.shot
 			shot.erase("editor_scenes")
@@ -125,18 +140,28 @@ static func read(folder: String) -> Dictionary:
 		else:
 			return _refuse("まとめた演出に入れられない種類の場面があります。")
 	var event := {"id": PACK_ID, "name": source.name, "start": source.start, "nodes": nodes}
-	var invalid := Flow.validate(event)
-	if not invalid.is_empty():
-		return _refuse(invalid)
+	# 型のおかしい値で検査が途中で打ち切られると「問題なし」に見えるので、打ち切りを数えて断る。
+	var trap := Trap.new()
+	OS.add_logger(trap)
+	var problem := _inspect(folder, event)
+	OS.remove_logger(trap)
+	if trap.count > 0:
+		return _refuse("まとめた演出の中身の形が正しくないため、取り込めません。")
+	if not problem.is_empty():
+		return _refuse(problem)
+	return {"payload": {"cutscene_pack": 1, "events": [event], "folder": folder}, "problem": ""}
+
+
+static func _inspect(folder: String, event: Dictionary) -> String:
+	var problem := Flow.validate(event)
+	if not problem.is_empty():
+		return problem
 	_shorten_video_names(event)
 	var trial := {"events": [event]}
 	var broken := Composition.issues(trial)
 	if not broken.is_empty():
-		return _refuse(String(broken[0].problem))
-	var problem := _asset_problem(folder, trial)
-	if not problem.is_empty():
-		return _refuse(problem)
-	return {"payload": {"cutscene_pack": 1, "events": [event], "folder": folder}, "problem": ""}
+		return String(broken[0].problem)
+	return _asset_problem(folder, trial)
 
 
 # read の結果を作品へ足す。素材は新しい置き場へ写し、失敗したら作品も置き場も元のままにする。
@@ -260,7 +285,7 @@ static func open(board: Control, label: String) -> void:
 	list.name = "StoryScenePackageContents"
 	list.editable = false
 	list.custom_minimum_size = Vector2(640, 360)
-	list.text = "入れる場面（%d）\n%s\n\n入れる素材（%d）\n%s\n\nLua のスクリプトは入れません。" % [
+	list.text = "入れる場面（%d）\n%s\n\n入れる素材（%d）\n%s\n\n帯の中に書いたスクリプトは、そのまま入ります。scripts フォルダーの Lua ファイルは入りません。" % [
 		collected.scenes.size(), "\n".join(PackedStringArray(collected.scenes)),
 		collected.assets.size(), "\n".join(PackedStringArray(collected.assets))]
 	confirm.add_child(list)
@@ -299,7 +324,7 @@ static func _finish_import(folder: String, board: Control, chooser: FileDialog) 
 	chooser.queue_free()
 	var problem := import_into(board, folder)
 	AppMenu.show_info(board, IMPORT, problem if not problem.is_empty() else
-		"取り込んで、今の再生位置にシーンの帯を置きました。\n「元に戻す」で帯は消えますが、足したイベントは作品に残ります。\nイベントの一覧には、イベントを選び直すと表示されます。")
+		"取り込んで、今の再生位置にシーンの帯を置きました。\n「元に戻す」で帯は消えますが、足したイベントは作品に残ります。\nイベントの一覧には、イベントを選び直すと表示されます。\n帯の中にスクリプトがあると下見で動きます。信頼できる相手の演出だけを取り込んでください。")
 
 
 # 演出の履歴を戻しても足したイベントは残るので、イベントエディターに未保存として覚えさせる。
