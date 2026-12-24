@@ -8506,6 +8506,7 @@ func _track_settings(track: Dictionary) -> void:
 		_motion_edit_button = _button(_fields, "現在の姿勢をボーン編集…", _open_scene_motion)
 		_motion_edit_button.name = &"StoryEditMotion"
 		_portrait_frame_settings(track)
+		preload("cutscene_troop.gd").add_settings(self, track)
 	elif track.kind == Cuts.FRAME_CLIP and not _has_media_settings(track):
 		_frame_clip_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:

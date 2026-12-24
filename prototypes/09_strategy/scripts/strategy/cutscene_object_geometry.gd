@@ -213,6 +213,27 @@ static func _image(texture: Texture2D, source: Rect2, dest: Rect2) -> Dictionary
 
 
 static func _portrait(canvas: Canvas, frame: Dictionary) -> Dictionary:
+	if not frame.has("troop"):
+		return _portrait_figure(canvas, frame, {})
+	# 部隊の選択枠は全員を囲む。1人で反転も無ければ、立ち絵と同じ形（透明な所の判定も同じ）。
+	var troop: Dictionary = frame.troop
+	var bounds := Rect2()
+	for index in troop.members.size():
+		var art := _portrait_figure(canvas, frame, {"clip": troop.clip, "facing": troop.facing,
+			"time": Canvas.Cuts.Troop.member_seconds(frame, index)})
+		if art.is_empty():
+			return {}
+		if troop.members.size() == 1 and troop.mirror > 0.0:
+			return art
+		var single := Rect2(art.quad[0], Vector2.ZERO)
+		for point: Vector2 in art.quad:
+			single = single.expand(point)
+		var placed := Canvas.Cuts.Troop.member_transform(troop, index) * single
+		bounds = placed if index == 0 else bounds.merge(placed)
+	return {"quad": _corners(bounds)}
+
+
+static func _portrait_figure(canvas: Canvas, frame: Dictionary, motion: Dictionary) -> Dictionary:
 	if not canvas._mask_available(frame.get("mask", {})):
 		return {}
 	if canvas.has_art(frame):
@@ -230,7 +251,8 @@ static func _portrait(canvas: Canvas, frame: Dictionary) -> Dictionary:
 	if rig.is_empty():
 		return {}
 	var p: Dictionary = frame.pose
-	var sampled := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null,
+	var sampled := Rig.sample(rig, motion.get("clip", p.clip), motion.get("time", p.get("clip_offset", frame.offset)),
+			motion.get("facing", p.facing), null,
 			p.expression, p.mouth, true, {"clip": p.expression_motion, "progress": p.expression_progress},
 			Cuts.expression_axes(p, rig.get("clips", {})))
 	var rig_path := Rig.image_path(Canvas.SOURCE_BASE, frame.source)
