@@ -28,6 +28,7 @@ const MediaMenu := preload("cutscene_media_menu.gd")
 const AppMenu := preload("cutscene_app_menu.gd")
 const FileMenu := preload("cutscene_file_menu.gd")
 const ExportMenu := preload("cutscene_export_menu.gd")
+const ScenePackage := preload("cutscene_scene_package.gd")
 const LayoutPresets := preload("cutscene_layout_presets.gd")
 const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
 const REFERENCED_SCENE := "オブジェクトが参照しているシーンに移動"
@@ -136,6 +137,8 @@ func setup(editor: Control) -> void:
 		actions[label] = FileMenu.apply.bind(board, label)
 	for label: String in ExportMenu.labels():
 		actions[label] = ExportMenu.apply.bind(board, label)
+	for label: String in ScenePackage.COMMANDS:
+		actions[label] = ScenePackage.open.bind(board, label)
 	actions[LayoutPresets.CREATE] = func(): LayoutPresets.ask_name(board, actions)
 	for label: String in HEIGHT_STEP:
 		actions[label] = _height.bind(HEIGHT_STEP[label])
@@ -256,7 +259,8 @@ func _enter_referenced_scene() -> void:
 
 # 選択と履歴の状態を、開く直前と実行前に確認する。
 func _available(command: String) -> bool:
-	if command == AUX_BARS or command == LOG_SETTINGS or AppMenu.commands().has(command):
+	if command == AUX_BARS or command == LOG_SETTINGS or AppMenu.commands().has(command) \
+			or ScenePackage.COMMANDS.has(command):
 		return true
 	if FileMenu.labels().has(command):
 		return FileMenu.available(board, command)
