@@ -107,6 +107,7 @@ var _classic_ref_index := {}
 var _classic_skills := {}
 # レベルで覚える技（#2672）。型の番号 → [[レベル, 型の番号], ...]（レベルの小さい順）。戦闘の開始時と型を足した時に作る。
 var _learn_chains := {}
+var _learn_diff := {}   # 覚えた後の型の番号 → {"add": 覚えた技ID, "drop": 置き換えて消えた技ID}（情報の窓用、#2786）
 var _learn_floor := {}   # leader_level の無い隊長のユニット → 兵種の classic_level
 # 原作式の技の部品の番号（C++ の番号）→ 部品の元の欄（絵・色など）。画面（battle_view.gd）が弾の見た目を引く（#1689 の残り）。
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
@@ -981,6 +982,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	type_ids.clear()
 	_learn_chains.clear()
 	_learn_floor.clear()
+	_learn_diff.clear()
 	motion_rigs.clear()
 	area_pulses_enabled = false
 	var type_index := {}
@@ -4618,7 +4620,10 @@ func _add_chain(base: int, entries: Array, learn_rows: Array, build: Callable) -
 				learned.append(by_id[id])
 			else:
 				learned.append_array(_type_classic_list({"classic_skills": [id]}))
-		chain.append([row.level, build.call(learned)])
+		var built: int = build.call(learned)
+		_learn_diff[built] = {"add": ids.filter(func(id: String) -> bool: return not id in base_ids),
+			"drop": base_ids.filter(func(id: String) -> bool: return not id in ids)}
+		chain.append([row.level, built])
 	if chain.size() > 1:
 		for link: Array in chain:
 			_learn_chains[link[1]] = chain
@@ -4658,6 +4663,22 @@ func _add_learned_extras(index: int, more: Array, id: String, def: Dictionary, p
 		var profile := _add_motion_type(id, def, path, rig, charge.skill, type_index, {"classic": charge.classic})
 		if not native.set_unit_type_classic_charge(index, profile, _classic_consti(charge.consti)):
 			_target_warn("突撃の技（leader_classic_charge）を登録できませんでした。突撃しません。")
+
+
+# 情報の窓用（#2786）：このユニットが覚えた技と、置き換えて持たなくなった技。[{"id", "name"}]。
+func learned_skills(unit: int) -> Array:
+	return _learn_diff_rows(unit, "add")
+
+
+func replaced_skills(unit: int) -> Array:
+	return _learn_diff_rows(unit, "drop")
+
+
+func _learn_diff_rows(unit: int, key: String) -> Array:
+	if unit < 0 or unit >= utype.size():
+		return []
+	return (_learn_diff.get(utype[unit], {}).get(key, []) as Array).map(
+		func(id: String) -> Dictionary: return {"id": id, "name": skill_display(id)})
 
 
 # 型 kind のユニットがレベル level で持つべき型。技は増える方向にだけ替える。
@@ -7185,6 +7206,9 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 		for kind: int in _learn_chains:
 			if kind < _checkpoint_start.types.size():
 				candidate._learn_chains[kind] = _learn_chains[kind]
+		for kind: int in _learn_diff:
+			if kind < _checkpoint_start.types.size():
+				candidate._learn_diff[kind] = _learn_diff[kind]
 	candidate.effect_ids.assign(effect_ids)
 	candidate.tag_ids.assign(tag_ids)
 	candidate.move_ids.assign(move_ids)
@@ -7262,6 +7286,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	native = candidate.native
 	if not _learn_chains.is_empty():
 		_learn_chains = candidate._learn_chains
+	_learn_diff = candidate._learn_diff
 	_rewound_ticks = candidate._rewound_ticks
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers

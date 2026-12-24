@@ -100,6 +100,17 @@ static func skill_list(def: Dictionary) -> Array:
 	return out
 
 
+# rows（skill_list の結果）から gone（[{"id", "name"}]）の技を外す（#2786）。
+#   技の ID がある行は ID（"__" より前）で、無い行は名前で比べる。
+static func remove_skills(rows: Array, gone: Array) -> void:
+	for skill: Dictionary in gone:
+		var base := String(skill.id).get_slice("__", 0)
+		for i in range(rows.size() - 1, -1, -1):
+			var id := String(rows[i].get("detail", {}).get("id", ""))
+			if (id.get_slice("__", 0) == base) if not id.is_empty() else rows[i].name == skill.name:
+				rows.remove_at(i)
+
+
 # 0.67 0x5A0450 の通常6種。hide_help=on は自動の数値説明を省くが、作者の本文は残す。
 # 未指定の技や旧形式は名前だけ。技の計算式や使用者ごとの補正値はここでは推定しない。
 static func _skill_tooltip(title: String, detail: Dictionary) -> String:
