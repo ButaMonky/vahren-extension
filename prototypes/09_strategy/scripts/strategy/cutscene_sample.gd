@@ -2828,6 +2828,14 @@ static func _gpu_link_frame(shot: Dictionary, track: Dictionary, frame: Dictiona
 	frame["gpu_link"] = link
 
 
+# 描く側が「消えていく写しを出せるか」を答える（帯・発生源の帯・付いていく先の帯 → 真偽）。指定が無ければ出せるとみなす。
+static var _gpu_copy_check := Callable()
+
+
+static func use_gpu_copy_check(check: Callable) -> void:
+	_gpu_copy_check = check
+
+
 # ワイプが始まった後は、発生源の立ち絵を描かない（GPU帯の中の「消えていく写し」が代わりに描く）。
 # 帯が終わった後も、付ける先の人物は消えたままにする。写しの不透明度に、立ち絵のその時の不透明度を渡す。
 static func _hide_wiped_objects(shot: Dictionary, at: float, duration: float, clock: Dictionary, waits: Dictionary,
@@ -2843,6 +2851,10 @@ static func _hide_wiped_objects(shot: Dictionary, at: float, duration: float, cl
 			continue
 		var target := _find_track(tracks, ids.object)
 		if not gpu_object_problem(track, target).is_empty():
+			continue
+		# 写しを出せないうちは、人物を消さない。
+		var follow := {} if String(ids.attach).is_empty() else _find_track(tracks, ids.attach)
+		if _gpu_copy_check.is_valid() and not _gpu_copy_check.call(track, target, follow):
 			continue
 		var band := {}
 		for frame: Dictionary in result.gpu_particles:

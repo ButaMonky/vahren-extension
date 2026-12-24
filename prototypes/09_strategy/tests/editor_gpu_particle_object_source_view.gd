@@ -51,6 +51,8 @@ func _run() -> void:
 	await _check_bone(PreviewCanvas, "ボーン_下見のキャンバス")
 	await _check_bone_glow()
 	await _check_bone_export()
+	await _check_first_frame()
+	await _check_unusable()
 	await _check_panel()
 	print("GPU粒子の舞台の物（画面）　成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed else 0)
@@ -255,10 +257,9 @@ func _blank(image: Image, region: Rect2i) -> Image:
 
 func _check_bone_glow() -> void:
 	var scene := _bone_scene()
-	scene.tracks.append({"kind": Cuts.REGION_GLOW, "id": "glow", "start": 0.0, "end": 4.0,
-		"region": {"x": 0, "y": 0, "width": 1920, "height": 1080},
-		"properties": {"strength": 120.0, "threshold": 60.0, "radius": 24.0, "feather": 0.0}})
+	scene.tracks.append(_glow_track())
 	var made := _stage(Canvas, scene)
+	var surface: SubViewport = made[0]
 	var canvas: Control = made[1]
 	canvas.seek(1.8)
 	await _settle()
@@ -266,8 +267,88 @@ func _check_bone_glow() -> void:
 	var entry: Dictionary = child._gpu_bands.get("vanish", {}) if child != null else {}
 	_check(not entry.is_empty() and entry.problem.is_empty() and entry.node.count > 0 and entry.clip.visible,
 		"ボーン：発光の子画面でも粒を作れる")
-	_save(made[0].get_texture().get_image(), "bone_glow_1.8")
-	made[0].free()
+	var paused := surface.get_texture().get_image()
+	# 時刻を動かして戻せば発光は必ず掛け直される。止めたまま描き上がった絵も、これと同じになる。
+	await _draw(canvas, 1.75)
+	await _draw(canvas, 1.8)
+	await _settle()
+	var redrawn := surface.get_texture().get_image()
+	var lit := 0
+	for y in paused.get_height():
+		for x in paused.get_width():
+			if paused.get_pixel(x, y).get_luminance() > paused.get_pixel(2, 2).get_luminance() + 0.2:
+				lit += 1
+	var differ := _differing(paused, redrawn, 0.08)
+	_check(lit > 500 and differ < lit / 10, "ボーン：止めたままでも発光の絵に粒の明るさが出る（明るい画素 %d、描き直しとの違い %d）" % [lit, differ])
+	_save(paused, "bone_glow_1.8")
+	surface.free()
+
+
+func _glow_track() -> Dictionary:
+	return {"kind": Cuts.REGION_GLOW, "id": "glow", "start": 0.0, "end": 4.0,
+		"region": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+		"properties": {"strength": 120.0, "threshold": 60.0, "radius": 24.0, "feather": 0.0}}
+
+
+# ワイプ開始0秒でも、絵が描き上がる前のコマは立ち絵が見えている。開き直しても絵の覚えは残る。
+func _check_first_frame() -> void:
+	var shot := _bone_scene()
+	shot.tracks[2].gpu.emitter.wipe.start = 0.0
+	var made := _stage(Canvas, shot)
+	var surface: SubViewport = made[0]
+	var canvas: Control = made[1]
+	var reference_made := _stage(Canvas, _bone_scene(false))
+	var plain_surface: SubViewport = reference_made[0]
+	var plain: Control = reference_made[1]
+	plain.seek(1.0)
+	canvas.seek(1.0)
+	_check(_hero_opacity(canvas) == 1.0 and not canvas.pixels_settled(), "ワイプ0秒：描き上がる前は立ち絵を消さない")
+	await RenderingServer.frame_post_draw
+	var first := surface.get_texture().get_image()
+	var reference := plain_surface.get_texture().get_image()
+	var differ := _differing(first, reference, 0.06)
+	_check(differ < 200, "ワイプ0秒：最初のコマに人物が見えている（違う画素 %d）" % differ)
+	await _settle()
+	_check(_hero_opacity(canvas) == 0.0 and canvas._gpu_bands.vanish.clip.visible, "ワイプ0秒：描き上がったら立ち絵の代わりに帯を出す")
+	canvas.present(shot)
+	canvas.seek(1.0)
+	_check(_hero_opacity(canvas) == 0.0 and canvas.pixels_settled(), "開き直しても同じ人物の絵は描き直さない")
+	surface.free()
+	plain_surface.free()
+
+
+# 写しを作れない人物（画素が多すぎる・絵が 4096 画素を超える）は、帯の終了後も消さない。
+func _check_unusable() -> void:
+	var path := "user://gpu_particle_wide.png"
+	var wide := Image.create(4200, 16, false, Image.FORMAT_RGBA8)
+	wide.fill(Color.WHITE)
+	wide.save_png(path)
+	var big := _bone_scene()
+	big.tracks[2].gpu.emitter.step = 1
+	var too_wide := _scene()
+	too_wide.tracks[1].source = path
+	for case: Array in [["画素が多すぎるボーンの人物", big], ["大きすぎる一枚絵", too_wide]]:
+		var made := _stage(Canvas, case[1])
+		var canvas: Control = made[1]
+		canvas.seek(1.8)
+		await _settle()
+		var problem: String = canvas.gpu_band_problem("vanish")
+		_check(not problem.is_empty() and _hero_opacity(canvas) == 1.0, "%s：帯に問題があれば立ち絵を残す：%s" % [case[0], problem])
+		if case[1] == big:
+			big.tracks[2].end = 2.0
+			canvas.present(big)
+			canvas.seek(3.0)
+			await _settle()
+			_check(_hero_opacity(canvas) == 1.0, "%s：帯の終了後も立ち絵を残す" % case[0])
+		made[0].free()
+	DirAccess.remove_absolute(path)
+
+
+func _hero_opacity(canvas: Control) -> float:
+	for portrait: Dictionary in canvas._pose.portraits:
+		if portrait.id == "hero":
+			return float(portrait.pose.opacity)
+	return -1.0
 
 
 # 1コマだけ描く道（書き出し）でも、人物の絵を待ってから写し取る。

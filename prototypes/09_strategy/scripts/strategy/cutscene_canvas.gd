@@ -157,9 +157,11 @@ var _particle_layer: Control
 var _particle_outputs := {}
 var _gpu_bands := {}
 var _gpu_fonts := {}
-var _gpu_frames: Array = []  # 最後に合わせた GPU粒子の帯の1コマ（人物の絵が出来たら合わせ直す）
-# ボーンの人物を粒の発生源にするための絵の覚え。鍵は姿勢、値は {surface（描いている間だけ）, painted, texture, origin, problem}。
+# ボーンの人物を粒の発生源にするための絵の覚え。鍵は姿勢、値は {surface（描いている間だけ）, painted, texture, origin, problem, figure, stamp, used}。
+# 子画面も一番上の画面（_gpu_root）の覚えを使い、絵が出来たら一番上が同じ時刻で描き直す。
 var _gpu_figures := {}
+var _gpu_root: Control
+var _gpu_copies := {}  # ワイプで消える人物の「消えていく写し」を出せるか（帯と相手ごと）
 var _particle_resolution := Vector2i.ZERO
 var _particle_map_projector: Callable
 var _particle_map_transform: Variant = null
@@ -341,7 +343,8 @@ func present(document: Dictionary) -> void:
 		_remove_output(entry.clip)
 	_gpu_bands.clear()
 	_gpu_fonts.clear()
-	_drop_gpu_figures()
+	_gpu_copies.clear()
+	_refresh_gpu_figures()
 	_particle_map_views.clear()
 	_pose = {}
 	_frame_buffer_draw_pose = {}
@@ -527,10 +530,12 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	_sample_count += 1
 	ScriptShader.scope = "%d:%d" % [get_instance_id(), _sample_count]
 	ScriptInput.use(input_snapshot, follow, str(follow_path))
+	Cuts.use_gpu_copy_check(_gpu_copy_ready)
 	if script_sound and _script_sound_quiet == 0 and not _script_sound_presenting:
 		ScriptSound.use(_script_sound_requests, document, shot, str(follow_path))
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	ScriptSound.use(null)
+	Cuts.use_gpu_copy_check(Callable())
 	Pixels.use(null)
 	ScriptInput.use({})
 	ScriptShader.scope = ""
@@ -1145,7 +1150,6 @@ func _painter_blend(frame: Dictionary) -> Material:
 func _sync_gpu_bands(frames: Array) -> bool:
 	var dirty := false
 	var active := {}
-	_gpu_frames = frames
 	for frame: Dictionary in frames:
 		active[frame.id] = true
 		if not _gpu_bands.has(frame.id):
@@ -1254,15 +1258,68 @@ func _gpu_linked_transform(entry: Dictionary, pose: Dictionary) -> Transform2D:
 # ボーンの人物の、帯の開始時の姿勢の絵を返す（カメラ・帯の位置・回転・拡大を含まない人物そのもの）。
 # 絵は別の描き先に1回描くので、描き上がる前は空の辞書を返す。
 func _gpu_figure(figure: Dictionary) -> Dictionary:
+	if _gpu_root != null:
+		return _gpu_root._gpu_figure(figure)
 	var p: Dictionary = figure.pose
 	var rig := _rig(figure.source)
 	var key := [figure.source, figure.offset, p.get("clip"), p.get("clip_offset"), p.get("facing"), p.get("expression"),
 		p.get("mouth"), p.get("expression_motion"), p.get("expression_progress"), p.get("silhouette"),
 		Cuts.expression_axes(p, rig.get("clips", {}))]
 	if not _gpu_figures.has(key):
-		_gpu_figures[key] = _start_gpu_figure(figure)
+		var made := _start_gpu_figure(figure)
+		made["figure"] = figure.duplicate(true)
+		made["stamp"] = _gpu_figure_stamp(figure)
+		_gpu_figures[key] = made
 	var entry: Dictionary = _gpu_figures[key]
+	entry["used"] = true
 	return entry if entry.surface == null else {}
+
+
+# 絵の元（部品の並びと画像ファイルの更新時刻）。開き直したときに、変わった絵だけを作り直す。
+func _gpu_figure_stamp(figure: Dictionary) -> Array:
+	var rig_path := Rig.image_path(SOURCE_BASE, figure.source)
+	var stamp := []
+	for pair: Array in _rig_parts(figure, {}):
+		var part: Dictionary = pair[0]
+		var path := Rig.image_path(rig_path, part.image)
+		stamp.append([part.duplicate(true), FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0])
+	return stamp
+
+
+# 作品を開き直すとき、前回から使っていない絵と、元が変わった絵の覚えを捨てる。
+func _refresh_gpu_figures() -> void:
+	for key: Array in _gpu_figures.keys():
+		var entry: Dictionary = _gpu_figures[key]
+		if entry.used and entry.stamp == _gpu_figure_stamp(entry.figure):
+			entry.used = false
+			continue
+		if entry.surface != null:
+			_remove_output(entry.surface)
+		_gpu_figures.erase(key)
+
+
+# 採時が、ワイプで立ち絵を消してよいか聞く。写しを出せないうち（絵を描いている間・帯に問題がある）は消さない。
+func _gpu_copy_ready(track: Dictionary, target: Dictionary, follow: Dictionary) -> bool:
+	var key := [track, target, follow]
+	if _gpu_copies.has(key):
+		return _gpu_copies[key]
+	var linked := Cuts.gpu_linked(track, target, follow)
+	var ready: bool = String(linked.problem).is_empty()
+	if ready:
+		var source := String(linked.source)
+		var texture: Texture2D = null
+		if source.get_extension().to_lower() == "json":
+			var figure := _gpu_figure(linked.figure)
+			if figure.is_empty():
+				return false
+			ready = String(figure.problem).is_empty()
+			texture = figure.texture
+		elif not source.is_empty():
+			texture = _texture(source)
+		if ready:
+			ready = Cuts.Gpu.source_problem(linked.gpu, texture, _texture, _gpu_font).is_empty()
+	_gpu_copies[key] = ready
+	return ready
 
 
 # 部品の外接矩形の大きさの透明な描き先を作り、人物を描き始める。
@@ -1326,13 +1383,9 @@ func _on_gpu_figures_drawn() -> void:
 		done = true
 	if not waiting:
 		RenderingServer.frame_post_draw.disconnect(_on_gpu_figures_drawn)
-	if not done:
-		return
-	_sync_gpu_bands(_gpu_frames)
-	_refresh_frame()
-	# 子画面の中なら、描き先をもう一度描かないと親の絵に出ない。
-	if _inside_composition and get_viewport() is SubViewport:
-		(get_viewport() as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+	# 同じ時刻を採時し直す（子画面・発光・効果の描き直しまで伝わる）。再生中は次のコマの採時が使う。
+	if done and not _last_playing and not shot.is_empty():
+		seek(seconds, false, _last_clock)
 
 
 # 透明な描き先の色は濃さを掛けた値なので、半透明の画素は元の色に戻す。
@@ -1348,25 +1401,9 @@ static func _straight_alpha(image: Image) -> Image:
 	return Image.create_from_data(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8, bytes)
 
 
-# この画面と子画面に、描き上がりを待っている人物の絵が無いか。
+# 描き上がりを待っている人物の絵が無いか。
 func _gpu_figures_settled() -> bool:
-	for entry: Dictionary in _gpu_figures.values():
-		if entry.surface != null:
-			return false
-	var surfaces: Array = _compositions.values()
-	if _glow_scene != null:
-		surfaces.append(_glow_scene)
-	return surfaces.all(func(surface: SubViewport) -> bool: return surface.get_child(0)._gpu_figures_settled())
-
-
-func _drop_gpu_figures() -> void:
-	for entry: Dictionary in _gpu_figures.values():
-		if entry.surface != null:
-			_remove_output(entry.surface)
-	_gpu_figures.clear()
-	_gpu_frames = []
-	if RenderingServer.frame_post_draw.is_connected(_on_gpu_figures_drawn):
-		RenderingServer.frame_post_draw.disconnect(_on_gpu_figures_drawn)
+	return _gpu_figures.values().all(func(entry: Dictionary) -> bool: return entry.surface == null)
 
 
 # 同じ作品で使う外部書体は、下見を開き直すまで共有する。
@@ -2706,6 +2743,7 @@ func _new_composition(resolution: Vector2i, preview := false) -> SubViewport:
 	canvas._textures = _textures
 	canvas._rigs = _rigs
 	canvas._sprite_bank = _sprite_bank
+	canvas._gpu_root = self if _gpu_root == null else _gpu_root
 	canvas.size = resolution
 	surface.add_child(canvas)
 	add_child(surface)

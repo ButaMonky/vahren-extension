@@ -9,7 +9,7 @@
 - 一枚絵の結果は変わらない。技の側の粒は触っていない。
 
 ## 試験
-- check_gpu_particle_object_source 69/0、editor_gpu_particle_object_source_view 39/0（画面つき）
+- check_gpu_particle_object_source 69/0、editor_gpu_particle_object_source_view 47/0（画面つき）
 - 既存：check_gpu_particle_presets 98/0、check_cutscene_gpu_authoring 26/0、check_cutscene_gpu_parent_motion 39/0、check_cutscene_gpu_text_authoring 21/0、check_cutscene_gpu_config 22/0、check_cutscene_gpu_curve_editor 14/0（ここまで画面つき）、cutscene_gpu_particles 45/0、editor_issue_1137 28/0、editor_particle_glow_seek 19/0、editor_issue_1645_particle_output 356/0、check_issue_2229_flash_erase_gpu 21/0
 - editor_particle_glow_load 38/2 と editor_issue_1645_frame_buffer_composite の失敗は元からのもの。
 
@@ -20,3 +20,11 @@
 - 再生中に途中の時刻へ直接飛ぶと、人物の絵が出来るまで1コマだけ粒が出ない。
 - 立ち絵に掛けた効果（フィルター・枠）は写しに含まない（一枚絵と同じ）。
 - 部隊・動画などは、まだ発生源にできない。
+
+## 独立レビューの指摘の直し（2026-12-24）
+- 止めた状態で人物の絵が描き上がったら、一番上の画面が同じ時刻を採時し直す。発光・入れ子のシーン・効果の絵にも粒が出る（子画面は一番上の絵の覚えを使う）。
+- ワイプで立ち絵を消すのは「消えていく写し」を出せるときだけにした。絵を描いている間や、帯に問題があるとき（画素が多すぎる、画像が 4096 画素を超える、付いていく先が無い など）は、帯の終了後も立ち絵を残す。
+- 開き直し（present）では、部品の並びや画像が変わった人物の絵だけを作り直す。前回から使っていない絵は捨てる。
+- 確認と読み込みを GPU粒子の `source_problem` として分けた（粒を作らずに問題だけを調べる。`setup` の結果は同じ）。
+- 追加した試験8件のうち7件は、直す前のコードでは失敗することを確かめた。
+- 半透明の画素の色を戻す処理（全画素のループ）はそのまま。大きい人物で重ければシェーダーに置き換える。
