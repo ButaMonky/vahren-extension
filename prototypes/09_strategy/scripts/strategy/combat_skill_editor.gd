@@ -1930,6 +1930,8 @@ func _build_assignment(parent: VBoxContainer) -> void:
 		_status()
 		_refresh_volley_reuse_from_person())
 	_button(parent, "選んだ人材に割り当てる", _assign)
+	# 1人に複数の技（#1112）：1つ目の技の後に使う技として足す。戦闘では1つ目から順に、使える最初の技を使う。
+	_button(parent, "ほかの技として足す", _assign_extra).name = &"SkillAssignExtra"
 	_button(parent, "割り当てを外す", _clear)
 	_notice = Label.new()
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2086,7 +2088,8 @@ func _confirm_skill_deletion() -> void:
 		return
 	var names := PackedStringArray()
 	for person: Dictionary in scenario.persons:
-		if person.get("battle_skill", "") == _active or _active in person.get("battle_passives", []):
+		if person.get("battle_skill", "") == _active or _active in person.get("battle_passives", []) \
+				or _active in person.get("battle_extra_skills", []):
 			names.append(String(person.get("name", person.id)))
 	if names.is_empty():
 		_delete_skill(_active)
@@ -2118,6 +2121,7 @@ func _delete_skill(id: String) -> void:
 			(passives as Array).erase(id)
 			if (passives as Array).is_empty():
 				person.erase("battle_passives")
+		Skill.person_forget_skill(person, id)
 	edited.emit()
 	_reload()
 
@@ -4508,6 +4512,28 @@ func _assign() -> void:
 		person["battle_passives"] = passives
 	else:
 		person["battle_skill"] = _active
+		Skill.person_forget_skill(person, _active)   # 1つ目にした技は、ほかの技から外す
+	edited.emit()
+	_status()
+
+
+# ほかの攻撃の技（#1112、battle_extra_skills）へ足す。常に効く技・回復・補助の技と、1つ目と同じ技は足さない。
+func _assign_extra() -> void:
+	if _people.selected < 0 or _active.is_empty():
+		return
+	var person: Dictionary = scenario.persons[_people.selected]
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	if String(skills.get(_active, {}).get("kind", "")) in Skill.EXTRA_SKIP_KINDS:
+		_status()
+		_notice.text += "\n常に効く技・回復・補助の技は、ほかの技には足せません。"
+		return
+	if person.get("battle_skill", "") == _active or _active in person.get("battle_extra_skills", []):
+		_status()
+		return
+	if not Skill.person_learn_skill(person, _active, skills):
+		_status()
+		_notice.text += "\nほかの技は1人%d件までです。" % Skill.PERSON_EXTRA_LIMIT
+		return
 	edited.emit()
 	_status()
 
@@ -4525,6 +4551,8 @@ func _clear() -> void:
 			else:
 				person["battle_passives"] = passives
 			edited.emit()
+	elif Skill.person_forget_skill(person, _active):
+		edited.emit()
 	elif person.erase("battle_skill"):
 		edited.emit()
 	_status()
@@ -4547,6 +4575,11 @@ func _status() -> void:
 		passive_names.append(String(scenario.get("battle_skills", {}).get(passive, {}).get("name", passive)))
 	if not passive_names.is_empty():
 		_notice.text += "\n常に効く技：%s" % "、".join(passive_names)
+	var extra_names := PackedStringArray()
+	for extra: Variant in scenario.persons[_people.selected].get("battle_extra_skills", []):
+		extra_names.append(String(scenario.get("battle_skills", {}).get(extra, {}).get("name", extra)))
+	if not extra_names.is_empty():
+		_notice.text += "\nほかの技（この順に使う）：%s" % "、".join(extra_names)
 	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
 	var drop: bool = selected.get("arc_drop", false)
 	var orbit := selected.has("orbit_radius")

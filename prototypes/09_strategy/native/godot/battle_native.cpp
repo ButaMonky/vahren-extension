@@ -42,6 +42,8 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_classic_skill);
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_alternates", "type", "profiles"),
 			&BattleNative::set_unit_type_classic_alternates);
+	ClassDB::bind_method(D_METHOD("set_unit_type_skill_alternates", "type", "profiles"),
+			&BattleNative::set_unit_type_skill_alternates);
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_charge", "type", "profile", "consti"),
 			&BattleNative::set_unit_type_classic_charge);
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_gun_delay", "type", "key", "delay"),

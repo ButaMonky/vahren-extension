@@ -374,10 +374,26 @@ bool Battle::set_unit_type_classic_gun_delay(int type, int key, int delay) {
 
 bool Battle::set_unit_type_classic_alternates(int type, const std::vector<int> &profiles) {
 	if (type < 0 || type >= (int)types.size() || profiles.size() > 31) return false;
+	if (!profiles.empty() && !types[type].skill_alternates.empty()) return false;   // 新方式のほかの技（#1112）と混ぜない
 	for (int p : profiles) {
 		if (p < 0 || p >= (int)types.size() || p == type || types[p].classic_skill < 0) return false;
 	}
 	types[type].classic_alternates = profiles;
+	return true;
+}
+
+// 1人に複数の技（#1112、新方式の技）：ほかの技の型の番号を使う順に渡す。原作式の技・回復・補助の型は入れられない
+//   （それぞれ別の道で選ぶため）。自分が原作式の技を持つ型にも付けない。空の一覧で外す。
+bool Battle::set_unit_type_skill_alternates(int type, const std::vector<int> &profiles) {
+	if (type < 0 || type >= (int)types.size() || profiles.size() > 31) return false;
+	const UnitType &base = types[type];
+	if (!profiles.empty() && (base.classic_skill >= 0 || !base.classic_alternates.empty())) return false;
+	for (int p : profiles) {
+		if (p < 0 || p >= (int)types.size() || p == type) return false;
+		const UnitType &t = types[p];
+		if (t.classic_skill >= 0 || t.ally_heal_amount > 0 || t.ally_buff.enabled) return false;
+	}
+	types[type].skill_alternates = profiles;
 	return true;
 }
 

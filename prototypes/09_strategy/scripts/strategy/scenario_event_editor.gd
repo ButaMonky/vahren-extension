@@ -2230,6 +2230,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_forms", []).is_empty():
 		return "人材の昇格を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("person_skill_changes", []).is_empty():
+		return "人材の技を覚える・忘れる変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("chapter_value_changes", []).is_empty():
 		return "章の記録を下見するには、先に作品の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_level_changes", []).is_empty():
@@ -2333,6 +2335,9 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		var skill: String = person.get("battle_skill", "")
 		var skill_name: String = battle_skills.get(skill, {}).get("name", skill) if not skill.is_empty() else "兵種の既定の技"
 		lines.append("昇格の下見　%s → %s／%s" % [_world_change_name("persons", id), _preview_strategy.troop_name(person.leader), skill_name])
+	for row: Array in changes.get("person_skill_changes", []):
+		lines.append("技の下見　%s → %s「%s」" % [_world_change_name("persons", row[0]), "覚える" if row[2] else "忘れる",
+			battle_skills.get(row[1], {}).get("name", row[1])])
 	var changed_levels := {}
 	for row: Array in changes.get("chapter_value_changes", []):
 		var written := JSON.stringify(row[2]) if row[0] == "set" else "消去"

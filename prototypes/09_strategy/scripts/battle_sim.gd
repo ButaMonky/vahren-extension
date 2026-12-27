@@ -2221,7 +2221,7 @@ func _setup_copy_sources(stage: Dictionary, owners: Array) -> void:
 
 
 const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_classic_more", "leader_classic_charge", "leader_impact_followup",
-	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level", "leader_passives"]
+	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level", "leader_passives", "leader_extra_skills"]
 
 
 # 写しを作る仮の部隊（SquadAuthoring.apply_person と同じ欄）。人材が分からなければ空。
@@ -4760,7 +4760,50 @@ func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary
 		if not _supported_personal_skill(skill, type_index, catalog) or skill.kind != CombatSkill.Classic.KIND:
 			continue
 		out.append({"skill": skill, "classic": entry.classic})
+	out.append_array(_extra_rows(squad, true, type_index, catalog, ClassicShare.MAX_SKILLS - 1 - out.size()))
 	return out
+
+
+# 人材のほかの攻撃の技（#1112、部隊の欄 leader_extra_skills。SquadAuthoring.apply_person が作る）のうち、
+#   classic が真なら原作式の技、偽なら新方式の攻撃の技だけを、並び順のまま limit 件まで返す。
+#   原作式は {"skill", "classic"}、新方式は {"skill", "followup"}。方式の違う技は使えないので1回だけ警告して飛ばす。
+func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catalog: Dictionary, limit: int) -> Array:
+	var out := []
+	var list: Variant = squad.get("leader_extra_skills", [])
+	if not list is Array:
+		return out
+	for entry: Variant in list:
+		if out.size() >= limit:
+			break
+		if not entry is Dictionary or not _supported_personal_skill(entry.get("skill"), type_index, catalog):
+			continue
+		var skill: Dictionary = entry.skill
+		if String(skill.kind) in CombatSkill.EXTRA_SKIP_KINDS:
+			continue
+		if (skill.kind == CombatSkill.Classic.KIND) != classic:
+			_target_warn("ほかの攻撃の技「%s」は1つ目の技と方式（原作式・新方式）が違うので、この戦闘では使いません。" % skill.name)
+			continue
+		if classic:
+			if entry.get("classic") is Dictionary and not (entry.classic as Dictionary).is_empty():
+				out.append({"skill": skill, "classic": entry.classic})
+		else:
+			out.append({"skill": skill, "followup": _deployed_followup(skill, entry.get("followup"), catalog)})
+	return out
+
+
+# 型 index へ新方式のほかの技（#1112）を付ける。技ごとに技の型を作り、使う順に C++ へ渡す。
+func _add_skill_alternates(index: int, more: Array, id: String, def: Dictionary, path: String, rig: Dictionary,
+		type_index: Dictionary) -> void:
+	if more.is_empty():
+		return
+	if not native.has_method(&"set_unit_type_skill_alternates"):
+		_target_warn("この戦闘ライブラリはほかの攻撃の技（battle_extra_skills）にまだ対応していません。1つ目の技だけで戦います。")
+		return
+	var profiles := PackedInt32Array()
+	for entry: Dictionary in more:
+		profiles.append(_add_motion_type(id, def, path, rig, entry.skill, type_index, entry.followup))
+	if not native.set_unit_type_skill_alternates(index, profiles):
+		_target_warn("ほかの攻撃の技（battle_extra_skills）を登録できませんでした。1つ目の技だけで戦います。")
 
 
 func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Dictionary) -> bool:
@@ -4780,6 +4823,63 @@ func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Diction
 		and (skill.kind != "summon_wave" or CombatSkill.summon_unit_ids(skill).all(func(id: String) -> bool: return ids.has(id)))
 
 
+# 新方式の技の着弾後の続き（部隊の leader_impact_followup の形）を、この戦闘ライブラリで使える物だけに絞る。
+#   隊長の1つ目の技と、ほかの攻撃の技（#1112）で同じ決め方を使う。使えなければ {}。
+func _deployed_followup(skill: Dictionary, saved_followup: Variant, catalog: Dictionary) -> Dictionary:
+	var followup: Dictionary = {}
+	if skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
+		if saved_followup is Dictionary:
+			if _valid_deployed_followup(saved_followup, catalog):
+				followup = saved_followup.duplicate()
+				followup.erase("range_end")
+				followup.erase("flight")
+				followup.erase("child")
+				followup.erase("field_choices")
+				followup.erase("child_ends")
+				followup.erase("mixed")
+				followup.erase("chain_profiles")
+			var range_end: Variant = saved_followup.get("range_end")
+			if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
+				followup.range_end = range_end
+			var flight: Variant = saved_followup.get("flight")
+			if flight is Dictionary:
+				var field: Variant = flight.get("field")
+				var interval: Variant = flight.get("interval")
+				if CombatSkill.valid(field, catalog) and field.kind == "ground_field" \
+						and (interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0:
+					followup.flight = flight
+			var child: Variant = saved_followup.get("child")
+			if child is Dictionary and _valid_deployed_child(child, catalog):
+				followup.child = child
+			var groups: Variant = saved_followup.get("field_choices")
+			if groups is Dictionary and _valid_deployed_field_choices(groups, catalog):
+				followup.field_choices = groups
+			var child_ends: Variant = saved_followup.get("child_ends")
+			if child_ends is Dictionary:
+				for branch: String in CombatSkill.CHILD_BRANCHES:
+					var group: Variant = child_ends.get(branch)
+					if group is Dictionary and _valid_deployed_child(group, catalog, false):
+						if not followup.has("child_ends"):
+							followup.child_ends = {}
+						followup.child_ends[branch] = group
+			var mixed: Variant = saved_followup.get("mixed")
+			if CombatSkill.valid_resolved_mixed(mixed, catalog):
+				followup.mixed = mixed
+			var chain_profiles: Variant = saved_followup.get("chain_profiles")
+			if CombatSkill.valid_chain_profiles(chain_profiles, catalog):
+				followup.chain_profiles = chain_profiles
+	elif skill.kind == "ground_field" and native.has_method(&"supports_ground_expiry_followup"):
+		var saved: Variant = saved_followup
+		if saved is Dictionary:
+			var profiles: Variant = saved.get("chain_profiles")
+			var root_profile: Variant = saved.get("ground_root")
+			if profiles is Array and (root_profile is int or root_profile is float) \
+					and float(root_profile) == floorf(float(root_profile)) and int(root_profile) >= 0 \
+					and int(root_profile) < profiles.size() and CombatSkill.valid_chain_profiles(profiles, catalog, int(root_profile)):
+				followup = {"chain_profiles": profiles, "ground_root": int(root_profile)}
+	return followup
+
+
 # 人材ごとの動き・技・装備は同じ兵種のほかの隊長や一般兵に波及させない。
 func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary, catalog: Dictionary) -> PackedInt32Array:
 	var overrides := {}
@@ -4794,57 +4894,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		if custom and skill.kind == CombatSkill.Classic.KIND:
 			# 原作式の技（#1493）：部品の一覧は型を足すときに C++ へ登録する（homing の続きの代わりにここで運ぶ）。
 			followup = {"classic": squad.get("leader_classic", {})}
-		if custom and skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
-			var saved_followup: Variant = squad.get("leader_impact_followup")
-			if saved_followup is Dictionary:
-				if _valid_deployed_followup(saved_followup, catalog):
-					followup = saved_followup.duplicate()
-					followup.erase("range_end")
-					followup.erase("flight")
-					followup.erase("child")
-					followup.erase("field_choices")
-					followup.erase("child_ends")
-					followup.erase("mixed")
-					followup.erase("chain_profiles")
-				var range_end: Variant = saved_followup.get("range_end")
-				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
-					followup.range_end = range_end
-				var flight: Variant = saved_followup.get("flight")
-				if flight is Dictionary:
-					var field: Variant = flight.get("field")
-					var interval: Variant = flight.get("interval")
-					if CombatSkill.valid(field, catalog) and field.kind == "ground_field" \
-							and (interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0:
-						followup.flight = flight
-				var child: Variant = saved_followup.get("child")
-				if child is Dictionary and _valid_deployed_child(child, catalog):
-					followup.child = child
-				var groups: Variant = saved_followup.get("field_choices")
-				if groups is Dictionary and _valid_deployed_field_choices(groups, catalog):
-					followup.field_choices = groups
-				var child_ends: Variant = saved_followup.get("child_ends")
-				if child_ends is Dictionary:
-					for branch: String in CombatSkill.CHILD_BRANCHES:
-						var group: Variant = child_ends.get(branch)
-						if group is Dictionary and _valid_deployed_child(group, catalog, false):
-							if not followup.has("child_ends"):
-								followup.child_ends = {}
-							followup.child_ends[branch] = group
-				var mixed: Variant = saved_followup.get("mixed")
-				if CombatSkill.valid_resolved_mixed(mixed, catalog):
-					followup.mixed = mixed
-				var chain_profiles: Variant = saved_followup.get("chain_profiles")
-				if CombatSkill.valid_chain_profiles(chain_profiles, catalog):
-					followup.chain_profiles = chain_profiles
-		elif custom and skill.kind == "ground_field" and native.has_method(&"supports_ground_expiry_followup"):
-			var saved: Variant = squad.get("leader_impact_followup")
-			if saved is Dictionary:
-				var profiles: Variant = saved.get("chain_profiles")
-				var root_profile: Variant = saved.get("ground_root")
-				if profiles is Array and (root_profile is int or root_profile is float) \
-						and float(root_profile) == floorf(float(root_profile)) and int(root_profile) >= 0 \
-						and int(root_profile) < profiles.size() and CombatSkill.valid_chain_profiles(profiles, catalog, int(root_profile)):
-					followup = {"chain_profiles": profiles, "ground_root": int(root_profile)}
+		if custom and skill.kind != CombatSkill.Classic.KIND:
+			followup = _deployed_followup(skill, squad.get("leader_impact_followup"), catalog)
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var personal: Variant = squad.get("leader_battle_bonuses", {})
@@ -4854,10 +4905,14 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 			_troop_status_parts(squad, unit_defs))
 		definition = ClassicStatus.apply(definition, statuses, vt_combat)
 		var adjusted := not is_same(definition, unit_defs[id])
-		if not path.is_empty() or custom or adjusted:
+		# 人材のほかの攻撃の技（#1112）があれば、隊長だけの型を作る。
+		var extras: Variant = squad.get("leader_extra_skills", [])
+		var has_extras: bool = extras is Array and not (extras as Array).is_empty()
+		if not path.is_empty() or custom or adjusted or has_extras:
 			var more: Array = _classic_more(squad, custom and skill.kind == CombatSkill.Classic.KIND, type_index, catalog)
 			var charge: Dictionary = _classic_charge(squad, custom and skill.kind == CombatSkill.Classic.KIND, type_index, catalog)
-			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses, more, charge]
+			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses, more, charge,
+				extras if has_extras else []]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -4865,7 +4920,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					var base: Dictionary = motion_rigs.get(index, {})
 					rig = base.get("data", {})
 					source = base.get("path", "")
-				if custom or not rig.is_empty() or adjusted:
+				if custom or not rig.is_empty() or adjusted or has_extras:
 					# 部隊の技（leader_skill）が無いときは、兵種の欄 classic_skills の技を持たせる（#2089）。今までは、
 					# 能力を上げる技などで型を作り直すと兵種の技が外れ、隊長だけ技を使わなくなっていた（部下は兵種の型のまま）。
 					var own := _type_classic_list(definition) if not custom else []
@@ -4874,11 +4929,17 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 						more = []
 						for entry: Dictionary in own.slice(1):
 							more.append(entry)
+						# 人材の原作式のほかの技（#1112）は兵種の技の後ろに足す。
+						more.append_array(_extra_rows(squad, true, type_index, catalog, ClassicShare.MAX_SKILLS - 1 - more.size()))
 					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else (own[0].skill if not own.is_empty() else {}), type_index, followup)
 					# 型の姿（段階 S5）：技の付け替え・unit_skills が今の兵種と攻撃の技を型から読む。
 					unit_skills.forms[overrides[key]] = [id, String(squad.get("leader_skill_id", "")) if custom else ""]
 					_name_summon_skill(overrides[key], String(squad.get("leader_skill_id", "")))
 					_add_learned_extras(overrides[key], more, id, definition, source, rig, type_index, charge)
+					# 1つ目が新方式の技（または兵種の既定の攻撃）なら、新方式のほかの技（#1112）を付ける。
+					if has_extras and not (custom and skill.kind == CombatSkill.Classic.KIND) and own.is_empty():
+						_add_skill_alternates(overrides[key], _extra_rows(squad, false, type_index, catalog, CombatSkill.PERSON_EXTRA_LIMIT),
+							id, definition, source, rig, type_index)
 					_add_leader_learn_chain(overrides[key], squad, definition, source, rig, type_index, custom, own, more, charge)
 				else:
 					overrides[key] = index

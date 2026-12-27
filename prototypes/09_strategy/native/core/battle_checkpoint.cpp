@@ -931,6 +931,7 @@ void Battle::keep_registered(const Battle &from, size_t count, size_t effects) {
 		// 1人に複数の技（#1797）と gun_delay（#1824）も型の記録に入らないので、登録した今の値を残す
 		//   （以前は復元でほかの技が消えていた。#1824 の試験で見つけた）。
 		to.types[i].classic_alternates = from.types[i].classic_alternates;
+		to.types[i].skill_alternates = from.types[i].skill_alternates;   // 新方式のほかの技（#1112）も同じ
 		to.types[i].classic_gun_key = from.types[i].classic_gun_key;
 		to.types[i].classic_gun_delay = from.types[i].classic_gun_delay;
 		to.types[i].classic_opening_summon = from.types[i].classic_opening_summon;
