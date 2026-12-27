@@ -1,6 +1,6 @@
 extends SceneTree
 
-# 半透明の物に写しの効果（円形配置・ランダム配置・オブジェクト分割・メッシュ変形・立方体など）を掛けても、
+# 半透明の物に写しの効果（円形配置・ランダム配置・オブジェクト分割・メッシュ変形・立方体・スクリプト制御の obj.draw など）を掛けても、
 # 透明度が二重に掛からず、効果の無い物と同じ色で描かれる（描画面の絵は透過を掛けた色で持つため）。
 # 再生用と編集下見の Canvas の両方の画素を見る。
 
@@ -52,6 +52,9 @@ func _run():
 		"オブジェクト分割": [_effect("オブジェクト分割")],
 		"メッシュ変形": [_effect("メッシュ変形")],
 		"立方体(カメラ制御)": [_effect("立方体(カメラ制御)")],
+		"スクリプト制御 obj.draw": [_effect("スクリプト制御", {}, {"スクリプト": "obj.draw()"})],
+		"スクリプト制御 obj.drawpoly": [_effect("スクリプト制御", {}, {"スクリプト": "obj.drawpoly(-50,-50,0, 50,-50,0, 50,50,0, -50,50,0)"})],
+		"スクリプト制御 obj.draw 透明度0.5": [_effect("スクリプト制御", {}, {"スクリプト": "obj.draw(0,0,0,1,0.5)"})],
 	}
 	for script in [Canvas, PreviewCanvas]:
 		canvas = script.new()
@@ -72,6 +75,10 @@ func _run():
 			if name == "none":
 				expected = c
 				_check(absi(c.r8 - 135) <= 3, "半分透明の赤 " + label)
+			elif name.ends_with("透明度0.5"):
+				# 物の透明度 0.5 に描く時の透明度 0.5 を掛けて 0.25。
+				var quarter := Color(1, 0, 0) * 0.25 + background * 0.75
+				_check(absi(c.r8 - quarter.r8) <= 4 and absi(c.g8 - quarter.g8) <= 4, "透明度を1回ずつ掛ける " + label)
 			elif name == "立方体(カメラ制御)":
 				# 前と後ろの面が重なる：赤の半透明を2枚重ねた色。
 				var two := Color(1, 0, 0) * 0.75 + background * 0.25
