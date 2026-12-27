@@ -130,9 +130,15 @@ if effect then
         if person_units[id] ~= nil then
             person_units[id] = unit
             if skill ~= nil then
-                -- 前の1つ目の技は、ほかの技には入っていない（1つ目にした技はほかの技から外す）ので、持っていない扱いにする（#2834 B）。
+                -- 前の1つ目の技は持っていない扱いにする（#2834 B）。ただし本体は昇格を先、覚えるを後に当てるので、
+                -- この Lua で前の技を覚えさせていれば、ほかの技として残る。
+                -- shortcut: 前の場面（別の lua_effect）で覚えさせた分はここでは見えない。直後の条件の表では正しく残る。
                 local old = person_battle_skills[id]
-                if old ~= nil and old ~= "" and old ~= skill then person_skill_sets[id .. "\t" .. old] = nil end
+                local kept = false
+                for _, row in ipairs(person_skill_changes) do
+                    if row[1] == id and row[2] == old then kept = row[3] end
+                end
+                if old ~= nil and old ~= "" and old ~= skill and not kept then person_skill_sets[id .. "\t" .. old] = nil end
                 person_battle_skills[id] = skill
                 if skill ~= "" then person_skill_sets[id .. "\t" .. skill] = true end
             end
@@ -695,7 +701,8 @@ func _go(id: String) -> bool:
 						if not String(row[3]).is_empty():
 							sets[row[0] + "\t" + row[3]] = true
 						mains[row[0]] = row[3]
-				for row: Array in effect.person_skill_changes:
+				# 本体はこの場面の昇格をすべて当ててから、覚える・忘れるを順に当てる。前の区間で覚えさせた技も、ここで当て直す。
+				for row: Array in changes.person_skill_changes:
 					if mains.has(row[0]):
 						if row[2]:
 							sets[row[0] + "\t" + row[1]] = true
