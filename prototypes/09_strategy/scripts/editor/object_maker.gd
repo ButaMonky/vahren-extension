@@ -17,6 +17,8 @@ const DecalArt := preload("res://scripts/decal_art.gd")
 const Check := preload("object_maker_check.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const Lights := preload("res://scripts/object_lights.gd")
+const BulkImport := preload("object_bulk_import.gd")
+const Audit := preload("object_library_audit.gd")
 const GRID := 6
 
 var editor
@@ -54,6 +56,15 @@ var _clip_ids := {}             # コマ送り素材の ID（検査用。開く�
 var _state_textures := {}       # 状態ごとの下見の絵 [絵, 足元]
 var _foot_fields: Array = []    # 足元の点の欄 [横, 縦]（ドラッグ中に値だけ合わせる）
 var _attributes := {}           # 属性の一覧（耐性の欄。開いて最初に読む）
+var _folder_dialog := FileDialog.new()
+var _bulk_confirm := ConfirmationDialog.new()
+var _bulk_plan: Array[Dictionary] = []
+var _audit_window := AcceptDialog.new()
+var _audit_tree := Tree.new()
+var _audit_summary := Label.new()
+var _report_dialog := FileDialog.new()
+var _last_audit := {}
+var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
 
 
 # 足元のマスと高さ、物の絵を斜めから見た形で描く。state の姿（差し替え先・壊れた絵・通れるか）で描く。
@@ -170,6 +181,67 @@ func setup(ed) -> void:
 	_worlds.name = "ObjectMakerWorld"
 	bar.add_child(_worlds)
 	_worlds.item_selected.connect(func(i): _leave(func(): _load_world(_worlds.get_item_text(i))))
+	var bulk := Button.new()
+	bulk.name = "ObjectMakerBulkImport"
+	bulk.text = "フォルダから一括取り込み…"
+	bulk.tooltip_text = "フォルダ（下のフォルダも）の PNG をまとめてこの世界の物にします。同じ名前の .json があれば定義の欄として重ねます"
+	bulk.pressed.connect(func(): _folder_dialog.popup_centered_ratio(0.6))
+	bar.add_child(bulk)
+	var audit := Button.new()
+	audit.name = "ObjectMakerAudit"
+	audit.text = "全部を検査"
+	audit.tooltip_text = "全部の世界の物を調べます（絵の不足・見切れ・足元の点・ID の重なり・参照切れ・使っていない物）"
+	audit.pressed.connect(run_audit)
+	bar.add_child(audit)
+	_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	_folder_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_folder_dialog.title = "取り込むフォルダを選ぶ"
+	_folder_dialog.dir_selected.connect(plan_bulk_import)
+	add_child(_folder_dialog)
+	_bulk_confirm.name = "ObjectMakerBulkConfirm"
+	_bulk_confirm.title = "一括取り込み"
+	_bulk_confirm.ok_button_text = "取り込む"
+	_bulk_confirm.confirmed.connect(apply_bulk_import)
+	add_child(_bulk_confirm)
+	_audit_window.name = "ObjectMakerAuditWindow"
+	_audit_window.title = "物の一括検査"
+	_audit_window.ok_button_text = "閉じる"
+	_audit_window.min_size = Vector2i(900, 560)
+	var audit_box := VBoxContainer.new()
+	_audit_window.add_child(audit_box)
+	_audit_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	audit_box.add_child(_audit_summary)
+	_audit_tree.name = "ObjectMakerAuditList"
+	_audit_tree.columns = 4
+	_audit_tree.hide_root = true
+	_audit_tree.column_titles_visible = true
+	for i in 4: _audit_tree.set_column_title(i, ["種類", "物", "世界", "内容"][i])
+	_audit_tree.set_column_expand(3, true)
+	_audit_tree.set_column_custom_minimum_width(1, 180)
+	_audit_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_audit_tree.custom_minimum_size = Vector2(860, 440)
+	_audit_tree.item_activated.connect(func():
+		var it := _audit_tree.get_selected()
+		if it != null and String(it.get_metadata(0)) != "":
+			_audit_window.hide()
+			_leave(func(): open_record(String(it.get_metadata(0)))))
+	audit_box.add_child(_audit_tree)
+	var save_report := Button.new()
+	save_report.name = "ObjectMakerAuditSave"
+	save_report.text = "報告を書き出す…"
+	save_report.pressed.connect(func(): _report_dialog.popup_centered_ratio(0.6))
+	audit_box.add_child(save_report)
+	add_child(_audit_window)
+	_report_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_report_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_report_dialog.filters = PackedStringArray(["*.md ; Markdown"])
+	_report_dialog.current_file = "物の検査.md"
+	_report_dialog.file_selected.connect(func(path: String):
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f != null:
+			f.store_string(Audit.markdown(_last_audit))
+			_message.text = "検査の報告を書き出しました：" + path)
+	add_child(_report_dialog)
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 12)
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -278,6 +350,7 @@ func setup(ed) -> void:
 
 # モードのタブから開く。前に開いていた世界と物を保つ。
 func open() -> void:
+	_usage = null
 	if editor.get("object_library_root") != null: root = editor.object_library_root
 	var names := Library.worlds(root)
 	if names.is_empty(): names = ["共通"]
@@ -792,6 +865,11 @@ func _show_record() -> void:
 	_line("ObjectMakerName", "名前", str(draft.get("name", "")), func(t): _put("name", t))
 	_line("ObjectMakerCategory", "分類", str(draft.get("category", "その他")), func(t): _put("category", t))
 	_form.add_child(editor.make_note("ID：%s%s" % [selected_id, "（新しい物）" if _new else ""]))
+	var used_in: Array = usage().get(selected_id, [])
+	var where: Label = editor.make_note("使っている地図：" + ("なし" if used_in.is_empty() else "、".join(used_in.slice(0, 6).map(func(f): return String(f).get_file().get_basename())) + ("ほか %d" % (used_in.size() - 6) if used_in.size() > 6 else "")))
+	where.name = "ObjectMakerUsage"
+	where.tooltip_text = "\n".join(used_in)
+	_form.add_child(where)
 	_form.add_child(_heading("絵"))
 	if draft.has("block") and (draft.block as Dictionary).has("building"):
 		_building_fields()
@@ -954,6 +1032,72 @@ func _frame_sources() -> Dictionary:
 		var clip: Dictionary = clips[id]
 		result[id] = {"world": clip.world, "frames": int(clip.get("frames", 1)), "tags": clip.get("tags", {})}
 	return result
+
+
+# 物の ID → 使っている地図・ステージのファイル（リポジトリのデータを一度だけ調べる）。
+func usage() -> Dictionary:
+	if _usage == null:
+		var found := {}
+		var missing: Array[Dictionary] = []
+		for dir: String in Audit.DATA_DIRS: Audit._scan_data(dir, found, missing, all_defs())
+		_usage = found
+	return _usage
+
+
+# フォルダを選んだら、取り込みの計画を作って確かめる窓を出す。
+func plan_bulk_import(folder: String) -> void:
+	var entries := BulkImport.scan(folder)
+	_bulk_plan = BulkImport.plan(entries, objects())
+	var counts := {"new": 0, "update": 0, "skip": 0}
+	var lines: Array[String] = []
+	for p in _bulk_plan:
+		counts[p.action] = int(counts[p.action]) + 1
+		if lines.size() < 14:
+			var label: String = {"new": "新しく", "update": "更新", "skip": "取り込まない"}[p.action]
+			lines.append("%s：%s%s" % [label, p.id, ("（%s）" % p.reason) if p.action == "skip" else (("（見積もり：%s）" % "・".join(p.notes)) if not (p.notes as Array).is_empty() else "")])
+	if _bulk_plan.size() > lines.size(): lines.append("ほか %d 件" % (_bulk_plan.size() - lines.size()))
+	_bulk_confirm.dialog_text = "世界「%s」へ取り込みます。新しく %d・更新 %d・取り込まない %d。\n\n%s" % [world, counts.new, counts.update, counts.skip, "\n".join(lines)]
+	_bulk_confirm.get_ok_button().disabled = counts.new + counts.update == 0
+	_bulk_confirm.popup_centered()
+
+
+func apply_bulk_import() -> Dictionary:
+	var write := Callable()
+	if editor.get("files") != null: write = editor.files.write_text
+	var result := BulkImport.apply(_bulk_plan, root, world, write)
+	_bulk_plan = []
+	_message.text = "一括取り込み：新しく %d・更新 %d・取り込まない %d" % [result.added, result.updated, result.skipped]
+	if not (result.errors as Array).is_empty(): _message.text += "\n" + "\n".join(result.errors)
+	_library = Library.load_world(world, root)
+	_usage = null
+	_after_save()
+	_rebuild_tree()
+	if not (result.ids as Array).is_empty() and not dirty(): select_object(result.ids[0])
+	return result
+
+
+# 全部の世界の物を調べ、結果の窓を出す（行を2回押すとその物を開く）。
+func run_audit() -> Dictionary:
+	_last_audit = Audit.run(root)
+	_audit_tree.clear()
+	var top := _audit_tree.create_item()
+	var names := {"error": "直す", "warn": "注意", "info": "案内"}
+	var colors := {"error": Color("#ff8a80"), "warn": Color("#ffd166"), "info": Color("#9ecbff")}
+	var counts := {"error": 0, "warn": 0, "info": 0}
+	for p: Dictionary in _last_audit.problems:
+		counts[p.level] = int(counts.get(p.level, 0)) + 1
+		var it := _audit_tree.create_item(top)
+		it.set_text(0, names.get(p.level, p.level))
+		it.set_custom_color(0, colors.get(p.level, Color.WHITE))
+		it.set_text(1, String(p.id))
+		it.set_metadata(0, String(p.id))
+		it.set_text(2, String(p.world))
+		it.set_text(3, String(p.text))
+	_audit_summary.text = "物 %d 個・データ %d ファイルを調べました。直す所 %d・注意 %d・案内 %d。行を2回押すとその物を開きます。" % [
+		_last_audit.objects, _last_audit.files, counts.error, counts.warn, counts.info]
+	_usage = _last_audit.usage
+	_audit_window.popup_centered()
+	return _last_audit
 
 
 # 明かり（定義の light）：暗い戦場で物のまわりを照らす。壊れると消える。
