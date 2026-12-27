@@ -64,6 +64,14 @@ func _run() -> void:
 	await _click(_button(dialog, "割り当てを外す"))
 	_check(not person.has("battle_extra_skills") and person.get("battle_skill") == spear,
 		"「割り当てを外す」で選んでいるほかの技だけ外し、空の欄を書かない")
+	# #2834 E：同じ技を選んだまま、もう一度押しても1つ目の技は消えない。
+	await _click(_button(dialog, "割り当てを外す"))
+	_check(person.get("battle_skill") == spear and not person.has("battle_extra_skills"),
+		"ほかの技を外した後にもう一度押しても、1つ目の技は残る（%s）" % str(person.get("battle_skill")))
+	# 1つ目の技を選んでいるときは、今までどおり外せる。
+	dialog._active = spear
+	await _click(_button(dialog, "割り当てを外す"))
+	_check(not person.has("battle_skill"), "1つ目の技を選んで押すと、1つ目の技が外れる")
 	editor.queue_free()
 	await process_frame
 	_finish()
