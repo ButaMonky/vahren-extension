@@ -14,6 +14,7 @@ const ObjectStates := preload("res://scripts/object_states.gd")
 const SpriteTools := preload("res://scripts/editor/object_maker_sprite.gd")
 const Manage := preload("res://scripts/editor/object_maker_library.gd")
 const ChildrenSection := preload("res://scripts/editor/object_maker_children.gd")
+const SheetTools := preload("res://scripts/editor/object_maker_sheet.gd")
 const ObjectTrial := preload("res://scripts/editor/object_trial.gd")
 const StatesSection := preload("res://scripts/editor/object_maker_states.gd")
 const Library := preload("res://scripts/library.gd")
@@ -75,6 +76,7 @@ var _last_audit := {}
 var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
 var children_section            # 子の物とエフェクト（object_maker_children.gd）
+var sheet_tools                 # 格子のシートを分けてコマ送りにする（object_maker_sheet.gd）
 var sprite_tools                # 絵の道具（object_maker_sprite.gd）
 var combat_section              # 戦いの欄と看板の文字（object_maker_combat.gd）
 var visible_ids: Array = []     # 一覧に今出ている物（検索に当たった物）。まとめて変えるときの対象
@@ -443,6 +445,8 @@ func setup(ed) -> void:
 	add_child(_link_dialog)
 	states_section = StatesSection.new(self)
 	children_section = ChildrenSection.new(self)
+	sheet_tools = SheetTools.new(self)
+	sheet_tools.build()
 	combat_section = CombatSection.new(self)
 
 
@@ -1208,6 +1212,12 @@ func _show_record() -> void:
 		if i == 0: _drop("break_anim")
 		else: _put("break_anim", anims.get_item_text(i)))
 	anim_row.add_child(anims)
+	var split := Button.new()
+	split.name = "ObjectMakerSheetSplit"
+	split.text = "シートを分ける…"
+	split.tooltip_text = "格子に並んだスプライトシートを分けて、コマ送りの素材にします"
+	split.pressed.connect(func(): sheet_tools.open())
+	anim_row.add_child(split)
 	_form.add_child(anim_row)
 	_number("ObjectMakerFootprintChange", "占めるマスが変わるコマ（壊れる動きの何コマ目。0 ですぐ）", float(draft.get("footprint_change_index", 0)), 0, 999, func(v):
 		if int(v) <= 0: _drop("footprint_change_index")
