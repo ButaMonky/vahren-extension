@@ -4958,15 +4958,18 @@ func _add_leader_learn_chain(base: int, squad: Dictionary, def: Dictionary, path
 	var learn_rows := _learn_rows(id, def)
 	if learn_rows.is_empty():
 		return
-	var entries := own
+	var entries := own.slice(0, 1)
 	if custom:
 		var skill: Dictionary = squad.leader_skill
 		if skill.kind != CombatSkill.Classic.KIND:
 			_target_warn("兵種 %s の隊長の技が原作式でないため、覚える技（learn）は足せません。" % id)
 			return
 		entries = [{"id": String(squad.get("leader_skill_id", "")), "skill": skill, "classic": squad.get("leader_classic", {})}]
+	# 1つ目の技の後ろに、型に付けたほかの技（兵種の2番目以降の技と、人材のほかの技 #1112）を並べる。
+	# 今までは兵種の技だけで鎖を作っていたので、覚えると人材のほかの技が抜けた（#2834 A）。
+	if not entries.is_empty():
 		for entry: Dictionary in more:
-			entries.append(entry.merged({"id": ClassicShare._id_of(entry, _classic_skills)}, true))
+			entries.append(entry if entry.has("id") else entry.merged({"id": ClassicShare._id_of(entry, _classic_skills)}, true))
 	_add_chain(base, entries, learn_rows, _build_leader_learned.bind(squad, custom, id, def, path, rig, type_index, charge))
 
 

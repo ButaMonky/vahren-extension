@@ -16,6 +16,7 @@ const NEXT_MAP := "maps/st_field.json"
 const OLD := 13
 const NEW := 23
 const PERSON := 31
+const SUB := 17
 
 var passed := 0
 var failed := 0
@@ -30,6 +31,7 @@ func _initialize() -> void:
 		_check_troops(combat)
 		_check_level_up(combat)
 		_check_person(combat)
+		_check_extras(combat)
 		_check_checkpoint(combat)
 		_check_switch(combat)
 		_check_summon(combat)
@@ -75,7 +77,7 @@ func _graph(width: int) -> Dictionary:
 
 
 func _skills() -> Dictionary:
-	return {"old": _graph(OLD), "new": _graph(NEW), "person": _graph(PERSON)}
+	return {"old": _graph(OLD), "new": _graph(NEW), "person": _graph(PERSON), "sub": _graph(SUB)}
 
 
 # 味方の隊長（兵種 hero）1人と固い的。hero は兵種の欄の上書き、row は部隊の欄の上書き。
@@ -221,6 +223,21 @@ func _check_person(combat: String) -> void:
 	_check(_held(swap, 0) == ["new"] and swap.unit_skills.skills_of(swap, 0).attack == "new",
 		"%s replace は人材の技にも当たる %s" % [combat, _held(swap, 0)])
 	_check(_fired(swap, 0).has(NEW), "%s 置き換えた技を撃つ" % combat)
+
+
+# #2834 A：兵種の主技・副技＋人材のほかの技（#1112）を持つ隊長が覚えても、人材のほかの技が抜けない。
+func _check_extras(combat: String) -> void:
+	var skills := _skills()
+	var hero := {"classic_skills": ["old", "sub"], "learn": [{"level": 2, "skill": "new"}]}
+	var extra := {"leader_extra_skills": [{"skill": skills.person, "classic": Classic.resolve(skills.person, "person", skills)}]}
+	var want := ["old", "sub", "person", "new"]
+	var low := _make(combat, hero, extra.merged({"leader_level": 1}), _level_stage())
+	var list: Array = []
+	low.growth._gain(0, 100.0, "script", false, list)
+	low._apply_level_ups(list)
+	_check(_held(low, 0) == want, "%s レベルアップで覚えても人材のほかの技が残る %s" % [combat, _held(low, 0)])
+	var high := _make(combat, hero, extra.merged({"leader_level": 2}))
+	_check(_held(high, 0) == want, "%s 開始時に覚えていても人材のほかの技が残る %s" % [combat, _held(high, 0)])
 
 
 func _check_checkpoint(combat: String) -> void:
