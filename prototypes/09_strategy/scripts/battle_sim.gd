@@ -4787,7 +4787,8 @@ func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catal
 			if entry.get("classic") is Dictionary and not (entry.classic as Dictionary).is_empty():
 				out.append({"skill": skill, "classic": entry.classic})
 		else:
-			out.append({"skill": skill, "followup": _deployed_followup(skill, entry.get("followup"), catalog)})
+			# 技ID も渡す（#2834：召喚の限度数 ⑨ の「この技」の鍵。主技と同じく _name_summon_skill で型に付ける）。
+			out.append({"id": String(entry.get("id", "")), "skill": skill, "followup": _deployed_followup(skill, entry.get("followup"), catalog)})
 	return out
 
 
@@ -4802,6 +4803,7 @@ func _add_skill_alternates(index: int, more: Array, id: String, def: Dictionary,
 	var profiles := PackedInt32Array()
 	for entry: Dictionary in more:
 		profiles.append(_add_motion_type(id, def, path, rig, entry.skill, type_index, entry.followup))
+		_name_summon_skill(profiles[-1], String(entry.get("id", "")))
 	if not native.set_unit_type_skill_alternates(index, profiles):
 		_target_warn("ほかの攻撃の技（battle_extra_skills）を登録できませんでした。1つ目の技だけで戦います。")
 
