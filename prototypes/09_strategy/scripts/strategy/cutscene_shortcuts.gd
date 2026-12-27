@@ -368,9 +368,9 @@ static func translate(event: InputEventKey) -> InputEventKey:
 		var target: String = base[command][slot]
 		if target.is_empty():
 			target = base[command][0] if not base[command][0].is_empty() else base[command][1]
-		# 既定のキーが無い操作は読み替え先が無い。押されたキーのまま渡す（メニューの処理は run_shortcut が呼ぶ）。
+		# 既定のキーが無い操作は読み替え先が無い。前からの処理には渡さない（メニューの処理は run_shortcut が呼ぶ）。
 		if target.is_empty():
-			return event
+			return null
 		return event if target == text else _key_event(event, target)
 	for row: Array in COMMANDS:
 		if base[row[0]].has(text):

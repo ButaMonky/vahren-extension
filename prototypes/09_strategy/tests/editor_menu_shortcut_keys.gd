@@ -151,6 +151,19 @@ func _default_keys() -> void:
 	_check(board._layer_is_locked(layer), "レイヤー編集で L は現在のレイヤーをロック")
 	_key("L")
 	_check(not board._layer_is_locked(layer), "もう一度 L で解除")
+	# レイヤー編集の外では L はアンカー操作のロックだけ（レイヤーはロックしない）。
+	board._timeline.release_focus()
+	_check(board._menu_shortcut(_event("L")) and not board._layer_is_locked(layer), "物を選んでいないと外の L は何もしない")
+	board.select_track(0)
+	board._timeline.release_focus()
+	_check(board._menu_shortcut(_event("L")), "外では L をアンカーへ")
+	_check(board._anchor_locks.has("a") and not board._layer_is_locked(layer), "外の L はアンカーをロックし、レイヤーは触らない")
+	board._menu_shortcut(_event("L"))
+	_check(not board._anchor_locks.has("a"), "もう一度で解除")
+	board._timeline._key_range_start = 0.5
+	level = board._timeline.scale_level()
+	_check(board._menu_shortcut(_event("AsciiCircum")) and board._timeline.scale_level() == level, "キーの範囲をつかんでいる途中は動かさない")
+	board._timeline._key_range_start = -1.0
 	board.select_track(0)
 	board._timeline.grab_focus()
 	board.seek(1.0)
@@ -197,6 +210,12 @@ func _reassigned() -> void:
 	_check(not String(board._track_status.text).contains("キャッシュを破棄"), "外した F5 では何もしない")
 	_check(not board._menu_shortcut(_event("S")), "S（分割）は前からの処理に任せる")
 	_check(not board._menu_shortcut(_event("Q")), "どこにも付いていないキーは扱わない")
+	# 既定キーのある操作から外し、既定キーの無い操作へ付け直したキーは、前の処理では動かない。
+	map = Shortcuts.bindings()
+	map["オブジェクトを削除"] = ["", ""]
+	map["オブジェクトを左側に詰める"] = ["Delete", ""]
+	Shortcuts.save(map)
+	_check(Shortcuts.translate(_event("Delete")) == null, "前の処理へは渡さない")
 	Shortcuts.save(Shortcuts.defaults())
 
 

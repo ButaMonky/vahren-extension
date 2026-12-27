@@ -335,7 +335,7 @@ func _available(command: String) -> bool:
 func _refresh(menu: PopupMenu) -> void:
 	for i in menu.item_count:
 		var command := menu.get_item_text(i)
-		if menu.get_item_submenu(i).is_empty() and not menu.is_item_separator(i):
+		if menu.get_item_submenu(i).is_empty() and not menu.is_item_separator(i) and menu.name != &"StoryLayoutMenu":
 			PopupStyle.shortcut_hint(menu, i, command)
 		if actions.has(command):
 			menu.set_item_disabled(i, not _available(command))
@@ -361,20 +361,21 @@ func _refresh(menu: PopupMenu) -> void:
 
 # ショートカットキーの設定で操作に付けたキーを、メニューと同じ処理で行う。
 # キーの処理が前からある操作（KEY_HANDLED）は扱わず false を返す（translate で既定のキーへ読み替えてそちらが動く）。
-# どれかの操作に付いたキーなら、その時に押せなくても true を返し、ほかの処理へは回さない。
+# どれかの操作に付いたキーなら、その時に押せなくても true を返し、ほかの処理へは回さない（AviUtl2 と同じく何もしない）。
+# 1つのキーが2つ以上の操作に付いているときは、表で先の操作が優先（translate と同じ）。
 func run_shortcut(event: InputEventKey) -> bool:
 	if not event.pressed or event.echo:
 		return false
 	var owners := Shortcuts.commands_for(Shortcuts.event_text(event))
 	if owners.is_empty() or Shortcuts.KEY_HANDLED.has(owners[0]):
 		return false
-	# L は AviUtl2 ではアンカーとレイヤーのロックが分け合う。レイヤー編集にいるときはレイヤーを先にする。
-	if owners.has(LOCK_LAYER) and owners.has(ANCHOR_LOCK) and board._timeline.has_focus():
-		owners.erase(LOCK_LAYER)
-		owners.push_front(LOCK_LAYER)
-	# 帯や目印を動かしている途中は何もしない（テンキーのメディア操作と同じ扱い）。
+	# L は AviUtl2 ではアンカーとレイヤーのロックが分け合う。レイヤー編集にいるときはレイヤー、ほかではアンカーだけを試す。
+	if owners.has(LOCK_LAYER) and owners.has(ANCHOR_LOCK):
+		owners.erase(ANCHOR_LOCK if board._timeline.has_focus() else LOCK_LAYER)
+	# 帯・目印・キーの範囲・プレビューの物を動かしている途中は何もしない（テンキーのメディア操作と同じ扱い）。
 	var line: Control = board._timeline
-	if not line._band_id.is_empty() or line.dragging or line.marker_drag >= 0 or line._order_drag:
+	if not line._band_id.is_empty() or line.dragging or line.marker_drag >= 0 or line._order_drag \
+			or line._key_range_start >= 0.0 or not board._object_guide._drag.is_empty():
 		return true
 	for command: String in owners:
 		if Shortcuts.KEY_HANDLED.has(command):
