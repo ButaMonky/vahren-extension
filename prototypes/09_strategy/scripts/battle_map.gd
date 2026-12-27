@@ -10,6 +10,7 @@ var name := ""
 var world := ""                      # どの世界の素材を主に使うか（素材ライブラリの世界の名前。空なら決めない）
 var weather := ""                    # 既定の天気（data/strategy/rules.json の weathers の id。空なら天気なし）
 var bgm := ""                        # 戦闘の曲の合図（data/audio の cues の名前。空なら自動で選ぶ）
+const ObjectChildren := preload("res://scripts/object_children.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
 const Backdrop := preload("map_backdrop.gd")
 var backdrop_image := ""             # 遠景の参照（地図の隣の ./名前.png。空なら遠景なし、#1793）
@@ -54,6 +55,8 @@ var _auto_physical := {}             # 足場・障害物の自動配置が占�
 var objects: Array = []              # 置かれたオブジェクト {"id","x","y","dx","dy","dir","h"（高さ。-1 で定義のまま）,"def","base"}
 var obj_add := PackedInt32Array()    # マスごとの「物の上の面」の高さ（地面からの上乗せ）。歩ける面 = 地面の高さ + これ
 var obj_walk := PackedByteArray()    # 1 = 足場の物の上（地形が水でも歩ける）
+var child_objects: Array = []   # 物に付けた子の物（object_children.gd。見た目だけ。保存しない）
+var child_effects: Array = []   # 物に付けた粒のエフェクト（煙・火）
 var obj_cost := PackedInt32Array()   # マス番号 → 物で決めた進む重さ（0 なら地形のまま。茂み・瓦礫など、定義の move_cost）
 var points := {}                     # 名前 → Vector2（マス単位）
 var areas := {}                      # 名前 → Rect2i（両端のマスを含む）
@@ -469,6 +472,7 @@ func rebuild_objects() -> void:
 				blocked[i] = 0
 			elif e[1] == "block":
 				blocked[i] = 1
+	ObjectChildren.refresh(self)
 	_rebuild_links()
 	if _auto_frozen: return
 	_manual_blocked = blocked

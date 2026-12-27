@@ -4,6 +4,7 @@
 # 光は暗さの掛からない層（CanvasLayer 1）に、地図と同じ座標で描く。物ごとに1枚の丸い絵を足すだけなので数百個でも軽い。
 extends Node2D
 
+const ObjectChildren := preload("res://scripts/object_children.gd")
 const TEX_SIZE := 128
 const CELL_PX := 32.0
 
@@ -72,7 +73,7 @@ func rebuild() -> void:
 	_rows.clear()
 	if view == null or view.sim == null: return
 	var defs: Dictionary = view.sim.map.object_defs
-	for ob: Dictionary in view.sim.map.objects:
+	for ob: Dictionary in view.sim.map.objects + view.sim.map.child_objects:
 		if not _may_light(ob.def, defs): continue
 		var s := Sprite2D.new()
 		s.texture = glow_texture()
@@ -100,7 +101,8 @@ func update_lights(darkness: float, time: float) -> void:
 		var ob: Dictionary = row[0]
 		var s: Sprite2D = row[1]
 		var light := light_of(ob.def)
-		if light.is_empty() or String(ob.get("state", "")) == "broken" or view.sim.map.hidden_in_editor(ob):
+		if light.is_empty() or String(ob.get("state", "")) == "broken" or view.sim.map.hidden_in_editor(ob) \
+				or (ob.has("_parent") and not ObjectChildren.visible(ob, darkness)):
 			s.visible = false
 			continue
 		var phase: float = row[2]
