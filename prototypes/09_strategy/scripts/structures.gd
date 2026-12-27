@@ -240,6 +240,37 @@ static func break_signal(def: Dictionary) -> String:
 	return name.strip_edges()
 
 
+# 壊れたときの爆発（定義の break_blast {"radius": マス, "damage": 与える体力}）。無ければ空
+static func blast_of(def: Dictionary) -> Dictionary:
+	var v: Variant = def.get("break_blast")
+	if not v is Dictionary: return {}
+	var r := clampf(float(v.get("radius", 0)), 0.0, 12.0)
+	var d := clampf(float(v.get("damage", 0)), 0.0, 99999.0)
+	if r <= 0.0 or d <= 0.0: return {}
+	return {"radius": r, "damage": d}
+
+
+# 壊れた物のまわりに、一瞬の当たり判定（ギミックの hazard と同じ）を出す。近くの耐久物・景観物にも当たるので、続けて爆発することもある
+func _blast(ob: Dictionary, def: Dictionary) -> void:
+	var b := blast_of(def)
+	if b.is_empty(): return
+	var center := Vector2.ZERO
+	var cells: Array[Vector2i] = sim.map.object_cells(ob)
+	for c in cells: center += Vector2(c) + Vector2(0.5, 0.5)
+	center /= maxf(1.0, float(cells.size()))
+	var rate := int(sim.rules.get("tick_rate", 30))
+	var dur := maxi(1, roundi(0.2 * rate))
+	var h := {"shape": "circle", "center": center, "radius": float(b.radius), "t0": int(sim.tick), "t1": int(sim.tick) + dur,
+		"dps": float(b.damage) / (float(dur) / rate), "hit_fly": true}
+	var native_h := h.duplicate()
+	native_h.t0 = int(h.t0) - int(sim._rewound_ticks)
+	native_h.t1 = int(h.t1) - int(sim._rewound_ticks)
+	sim.native.add_hazard(native_h)
+	sim.scenery.add_hazard(h)
+	sim.view_events.append({"type": "object_blast", "center": center, "radius": float(b.radius), "sound": String(def.get("blast_sound", ""))})
+	sim.rewind_cut("物の爆発")
+
+
 # 刻みごとに体力を見て、状態を変える。壊れたら地図の物を変える
 func step(broken_cells: Array[Vector2i] = []) -> void:
 	var given := broken_cells.size()
@@ -249,6 +280,12 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 			continue
 		var u: int = s["unit"]
 		var def: Dictionary = s["ob"]["def"]
+		# 当たったときの音（定義の hit_sound）。体力が減った刻みに、同じ物は 0.3 秒に 1 回まで
+		var now_hp: float = sim.hp[u]
+		if def.has("hit_sound") and now_hp < float(s.get("last_hp", now_hp)) - 0.01 and int(sim.tick) - int(s.get("hit_at", -1000)) >= int(int(sim.rules.get("tick_rate", 30)) * 0.3):
+			s["hit_at"] = int(sim.tick)
+			sim.view_events.append({"type": "object_sound", "name": String(def.hit_sound)})
+		s["last_hp"] = now_hp
 		var ratio: float = sim.hp[u] / maxf(1.0, sim.max_hp[u])
 		var st := "normal"
 		if sim.alive[u] == 0 or sim.hp[u] <= 0.0:
@@ -266,6 +303,7 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		if st == "broken":
 			var signal_id := break_signal(def)
 			if not signal_id.is_empty(): sim.record_battle_signal(signal_id)
+			_blast(ob, def)
 		var replacement := Transitions.replacement(sim.map, ob, st)
 		if replacement.is_empty():
 			ob["state"] = st

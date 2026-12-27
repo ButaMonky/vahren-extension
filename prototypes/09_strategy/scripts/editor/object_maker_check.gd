@@ -32,7 +32,7 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 	var hp := int(draft.get("hp", 0))
 	if hp <= 0:
 		var unused: Array = []
-		for spec in [["siege_target", "攻める目標"], ["burnable", "燃える"], ["break_anim", "壊れる動き"], ["scenery", "景観物"],
+		for spec in [["siege_target", "攻める目標"], ["burnable", "燃える"], ["break_anim", "壊れる動き"], ["scenery", "景観物"], ["break_blast", "爆発"], ["break_sound", "壊れる音"], ["hit_sound", "当たった音"],
 				["break_signal", "壊れたときの合図"], ["damaged_at", "壊れかけの割合"], ["consti", "耐性"]]:
 			if draft.get(spec[0], false): unused.append(spec[1])
 		if draft.has("gate"): unused.append("戦闘での門")
@@ -60,7 +60,8 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		out.append(_p("warn", "通れない物なので、進む重さは効きません（通れる物・足場の上だけに効きます）"))
 	if draft.has("place_on") and not String(draft.place_on) in ["any", "land", "water"]:
 		out.append(_p("warn", "置ける場所「%s」は分かりません（land・water・any のどれか）" % String(draft.place_on)))
-	for spec in [["blocks_shots", "射線をさえぎる"], ["footprint_change_index", "占めるマスが変わる場面（footprint_change_index）"]]:
+	for spec in [["blocks_shots", "射線をさえぎる"], ["footprint_change_index", "占めるマスが変わる場面（footprint_change_index）"],
+			["cover", "遮蔽"], ["fire_spread", "火の広がりやすさ"]]:
 		if draft.has(spec[0]) and not (draft[spec[0]] is bool and draft[spec[0]] == false):
 			out.append(_p("info", "%s は記録だけで、まだゲームでは効きません" % spec[1]))
 	if draft.get("light") is Dictionary and float((draft.light as Dictionary).get("strength", 0.8)) <= 0.0:

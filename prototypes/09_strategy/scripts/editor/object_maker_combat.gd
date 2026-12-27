@@ -1,0 +1,119 @@
+extends RefCounted
+# 「物を作る」の戦いの欄（材質・当たった音・壊れる音・爆発・遮蔽・火の広がり）と看板の文字の欄。
+#   材質は記録で、「材質に合わせる」を押すと燃えるか・固さを材質の目安にそろえる。
+#   遮蔽（cover）と火の広がり（fire_spread）は記録だけで、まだゲームでは効かない（検査で知らせる）。
+
+const Signs := preload("res://scripts/object_signs.gd")
+const MATERIALS := [["決めない", ""], ["木", "wood"], ["石", "stone"], ["金属", "metal"], ["布", "cloth"], ["土", "earth"], ["ガラス", "glass"]]
+const PRESETS := {"wood": {"burnable": true, "armor": 2}, "stone": {"burnable": false, "armor": 6}, "metal": {"burnable": false, "armor": 10},
+	"cloth": {"burnable": true, "armor": 0}, "earth": {"burnable": false, "armor": 3}, "glass": {"burnable": false, "armor": 0}}
+
+var maker
+
+
+func _init(p_maker) -> void:
+	maker = p_maker
+
+
+func build(form: VBoxContainer) -> void:
+	form.add_child(maker._heading("戦い（材質・音・爆発）"))
+	var row := HBoxContainer.new()
+	row.add_child(maker.editor.make_label("材質"))
+	var pick := OptionButton.new()
+	pick.name = "ObjectMakerMaterial"
+	for item in MATERIALS:
+		pick.add_item(item[0])
+		pick.set_item_metadata(pick.item_count - 1, item[1])
+		if item[1] == String(maker.draft.get("material", "")): pick.select(pick.item_count - 1)
+	pick.item_selected.connect(func(i: int):
+		var v := String(pick.get_item_metadata(i))
+		if v == "": maker._drop("material")
+		else: maker._put("material", v))
+	row.add_child(pick)
+	var apply := Button.new()
+	apply.name = "ObjectMakerMaterialApply"
+	apply.text = "材質に合わせる"
+	apply.tooltip_text = "燃えるか・固さを、材質の目安（木は燃えて固さ 2、石は燃えず固さ 6 など）にそろえます"
+	apply.pressed.connect(apply_material)
+	row.add_child(apply)
+	form.add_child(row)
+	_text("ObjectMakerHitSound", "当たった音（音の ID）", "hit_sound")
+	_text("ObjectMakerBreakSound", "壊れる音（音の ID。空なら大きさで決める）", "break_sound")
+	var blast: Dictionary = maker.draft.get("break_blast", {}) if maker.draft.get("break_blast") is Dictionary else {}
+	maker._number("ObjectMakerBlastRadius", "壊れたときの爆発の広さ（マス。0 で爆発しない）", float(blast.get("radius", 0)), 0, 12,
+		func(v: float): _set_blast("radius", v), 0.5)
+	maker._number("ObjectMakerBlastDamage", "爆発で与える体力", float(blast.get("damage", 0)), 0, 9999, func(v: float): _set_blast("damage", v))
+	_text("ObjectMakerBlastSound", "爆発の音（音の ID。空なら崩れる音）", "blast_sound")
+	maker._number("ObjectMakerCover", "遮蔽（後ろの兵を守る割合 %、記録だけ）", float(maker.draft.get("cover", 0)), 0, 100, func(v: float):
+		if int(v) <= 0: maker._drop("cover")
+		else: maker._put("cover", int(v)))
+	maker._number("ObjectMakerFireSpread", "火の広がりやすさ（%、記録だけ）", float(maker.draft.get("fire_spread", 0)), 0, 100, func(v: float):
+		if int(v) <= 0: maker._drop("fire_spread")
+		else: maker._put("fire_spread", int(v)))
+	_sign_fields(form)
+
+
+func _text(node_name: String, caption: String, key: String) -> void:
+	maker._line(node_name, caption, String(maker.draft.get(key, "")), func(t: String):
+		if t.strip_edges() == "": maker._drop(key)
+		else: maker._put(key, t.strip_edges()))
+
+
+func _set_blast(key: String, v: float) -> void:
+	var b: Dictionary = (maker.draft.get("break_blast", {}) as Dictionary).duplicate() if maker.draft.get("break_blast") is Dictionary else {}
+	b[key] = v if key == "radius" else int(v)
+	if float(b.get("radius", 0)) <= 0.0 and float(b.get("damage", 0)) <= 0.0: maker._drop("break_blast")
+	else: maker._put("break_blast", b)
+
+
+func apply_material() -> bool:
+	var m := String(maker.draft.get("material", ""))
+	if not PRESETS.has(m):
+		maker._message.text = "先に材質を選んでください"
+		return false
+	for k in PRESETS[m]: maker.draft[k] = PRESETS[m][k]
+	maker._changed("material_preset")
+	maker._show_record()
+	maker._message.text = "材質に合わせて、燃えるか・固さをそろえました"
+	return true
+
+
+func _sign_fields(form: VBoxContainer) -> void:
+	form.add_child(maker._heading("看板の文字"))
+	form.add_child(maker.editor.make_note("看板・表札・のれんなどの文字です。足元の点からのずれ（画素、上がマイナス）に描き、物より手前に出ます。改行は \\n で書けます。"))
+	var s: Dictionary = maker.draft.get("sign", {}) if maker.draft.get("sign") is Dictionary else {}
+	maker._line("ObjectMakerSignText", "文字", String(s.get("text", "")).replace("\n", "\\n"), func(t: String): set_sign("text", t.replace("\\n", "\n")))
+	var row := HBoxContainer.new()
+	row.add_child(maker.editor.make_label("色"))
+	var color := ColorPickerButton.new()
+	color.name = "ObjectMakerSignColor"
+	color.custom_minimum_size = Vector2(64, 26)
+	color.color = Color.from_string(String(s.get("color", "#ffffff")), Color.WHITE)
+	color.color_changed.connect(func(c: Color): set_sign("color", "#" + c.to_html(false)))
+	row.add_child(color)
+	var outline := CheckBox.new()
+	outline.name = "ObjectMakerSignOutline"
+	outline.text = "ふち取り"
+	outline.button_pressed = bool(s.get("outline", true))
+	outline.toggled.connect(func(on: bool): set_sign("outline", null if on else false))
+	row.add_child(outline)
+	form.add_child(row)
+	maker._number("ObjectMakerSignSize", "文字の大きさ（画素）", float(s.get("size", Signs.DEFAULT_SIZE)), 6, 64, func(v: float): set_sign("size", int(v)))
+	var off: Array = s.get("offset", [0, -24]) if s.get("offset") is Array else [0, -24]
+	maker._number("ObjectMakerSignX", "文字のずれ（横）", float(off[0]), -200, 200, func(v: float): _set_offset(0, v))
+	maker._number("ObjectMakerSignY", "文字のずれ（縦）", float(off[1]), -300, 100, func(v: float): _set_offset(1, v))
+
+
+func set_sign(key: String, value: Variant) -> void:
+	var s: Dictionary = (maker.draft.get("sign", {}) as Dictionary).duplicate() if maker.draft.get("sign") is Dictionary else {}
+	if value == null or (key == "text" and String(value).strip_edges() == ""): s.erase(key)
+	else: s[key] = value
+	if not s.has("text"): maker._drop("sign")
+	else: maker._put("sign", s)
+
+
+func _set_offset(axis: int, v: float) -> void:
+	var s: Dictionary = maker.draft.get("sign", {}) if maker.draft.get("sign") is Dictionary else {}
+	var off: Array = (s.get("offset", [0, -24]) as Array).duplicate() if s.get("offset") is Array else [0, -24]
+	off[axis] = int(v)
+	set_sign("offset", off)
