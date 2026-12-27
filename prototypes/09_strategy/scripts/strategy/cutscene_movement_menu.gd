@@ -9,8 +9,13 @@ const Refs := preload("cutscene_reference.gd")
 const FieldDialog := preload("cutscene_field_dialog.gd")
 const Alias := preload("cutscene_alias.gd")
 const BandPoints := preload("cutscene_band_points.gd")
+const Scripts := preload("cutscene_motion_scripts.gd")
 # 移動方法のエイリアスの項目番号。元の項目の番号と重ならない値から振る。
 const ALIAS_ID := 1000
+# 移動方法スクリプト（*.tra2）の項目番号と、その設定（--param・--speed）の項目番号。
+const SCRIPT_ID := 3000
+const SCRIPT_SETTINGS_ID := 2999
+const SCRIPT_SETTINGS_LABEL := "スクリプトの設定"
 const REFERENCE_HINT := "例：above.X + 100（上の段の物の X に 100 を足す）。$ は自分の項目、layer2.X は 2段目の物の X。関数は @max(X, 0) のように @ を付けます。空にすると参照式を外します。"
 const AXES := ["x", "y", "z"]
 const ITEMS := [
@@ -59,6 +64,7 @@ func setup(editor: Control, property: String) -> void:
 	var lanes: Dictionary = source.get("keys", {})
 	var keys: Array = lanes.get(prop, [])
 	var method := "fixed" if keys.is_empty() else Motion._method(keys[interval(keys, board._key_time(source))])
+	var script := "" if keys.is_empty() else Motion.script_name(keys[interval(keys, board._key_time(source))])
 	var channels: Array = board._current_channels()
 	if prop in AXES:
 		for axis: String in AXES:
@@ -86,10 +92,27 @@ func setup(editor: Control, property: String) -> void:
 			set_item_checked(item_count - 1, source.get(Refs.FIELD, {}).has(prop))
 			single = not Refs.can_use(source, prop)
 		set_item_disabled(item_count - 1, locked or action.is_empty() or single)
+		if action == "rotate":
+			_add_scripts(script, locked)
 	MenuOrder.arrange(self, "movement")
 	if not locked:
 		_add_aliases()
 	id_pressed.connect(_choose)
+
+
+# 作品のフォルダの scripts/*.tra2 を「回転」の後に並べる。今の区間がスクリプトで、設定値か加速・減速を持つなら
+# 「スクリプトの設定」も出す。【未確認】AviUtl2 で一覧のどこに並ぶか・設定の開き方は実機で未確認。
+func _add_scripts(current: String, locked: bool) -> void:
+	var list := Scripts.entries()
+	for i in list.size():
+		add_check_item(String(list[i].name), SCRIPT_ID + i)
+		set_item_metadata(item_count - 1, String(list[i].name))
+		set_item_checked(item_count - 1, current == list[i].name)
+		set_item_disabled(item_count - 1, locked)
+	var entry := Scripts.find(current) if not current.is_empty() else {}
+	if not entry.is_empty() and (not entry.params.is_empty() or entry.speed != null):
+		add_item(SCRIPT_SETTINGS_LABEL, SCRIPT_SETTINGS_ID)
+		set_item_disabled(item_count - 1, locked)
 
 
 # 作った移動方法のエイリアスを最後に並べる。ラベルは階層（\ で区切ると多階層）。
@@ -120,6 +143,12 @@ func _choose(id: int) -> void:
 	if found.is_empty() or found[0].is_item_disabled(found[1]) or board.shot.is_empty():
 		return
 	if not is_same(board._current(), source) or source.get("locked", false):
+		return
+	if id == SCRIPT_SETTINGS_ID:
+		open_script_settings(board, source, prop, targets)
+		return
+	if id >= SCRIPT_ID:
+		_use_script(String(MenuOrder.metadata(self, id)))
 		return
 	if id >= ALIAS_ID:
 		_use_alias(String(MenuOrder.metadata(self, id)))
@@ -160,7 +189,7 @@ func _use_alias(path: String) -> void:
 	var stored := Alias.load_track(path)
 	var method: String = stored.get("method", "")
 	var settings: Variant = stored.get("settings")
-	var usable := method == "fixed" or (method in Motion.METHODS and method not in ["in", "out", "inout", "ignore_mid"])
+	var usable := method == "fixed" or (Motion.is_method(method) and method not in ["in", "out", "inout", "ignore_mid"])
 	if usable and settings != null:
 		usable = method in Motion.WITH_SETTINGS + ["linear_rot", "spline_rot"] and Motion.valid_settings(method, settings).is_empty()
 	elif usable and method in Motion.ENDLESS:
@@ -169,6 +198,98 @@ func _use_alias(path: String) -> void:
 		board._show_track_status("エイリアスの読み込みに失敗しました。")
 		return
 	_set_method_all(method, settings)
+
+
+# 移動方法スクリプトを今の区間に付ける。同じスクリプトを選び直した時は設定値をそのまま残す。
+func _use_script(name: String) -> void:
+	var entry := Scripts.find(name)
+	if entry.is_empty():
+		board._show_track_status("移動方法スクリプトが見つかりません。")
+		return
+	var keys: Array = source.get("keys", {}).get(prop, [])
+	if not keys.is_empty() and Motion.script_name(keys[interval(keys, board._key_time(source))]) == name:
+		return
+	_set_method_all(Motion.SCRIPT, Scripts.default_settings(entry))
+
+
+# 「スクリプトの設定」の入力窓。--param の値（チェックは 0 か 1、リストは選択肢の値）と加速・減速（0 か 1）。
+# OK で、同じスクリプトが続く区間のキー全部（連動している軸も）に書き、履歴には一度だけ積む。
+static func open_script_settings(editor: Control, track: Dictionary, property: String, axes: Array) -> Window:
+	var keys: Array = track.get("keys", {}).get(property, [])
+	if keys.is_empty():
+		return null
+	var key: Array = keys[interval(keys, editor._key_time(track))]
+	var entry := Scripts.find(Motion.script_name(key))
+	if entry.is_empty():
+		return null
+	var settings: Dictionary = key[3]
+	var values: Array = settings.get("params", [])
+	var rows := []
+	var hints := []
+	for i in entry.params.size():
+		var param: Dictionary = entry.params[i]
+		var value := float(values[i]) if i < values.size() else float(param.value)
+		rows.append([String(param.label), _number_text(value)])
+		if param.kind == "check":
+			hints.append("%s：0 か 1" % param.label)
+		elif param.kind == "select":
+			hints.append("%s：%s" % [param.label, " / ".join(param.choices.map(func(c: Array) -> String: return "%s=%s" % [c[0], _number_text(c[1])]))])
+	if entry.speed != null:
+		rows.append(["加速", "1" if settings.get("accel", false) else "0"])
+		rows.append(["減速", "1" if settings.get("decel", false) else "0"])
+	var dialog := FieldDialog.new()
+	dialog.name = &"StoryScriptSettingsDialog"
+	dialog.open(editor, SCRIPT_SETTINGS_LABEL, rows, _set_script_settings.bind(editor, track, property, axes, entry), "　".join(hints))
+	return dialog
+
+
+static func _number_text(value: float) -> String:
+	return str(int(value)) if value == floorf(value) and absf(value) < 1e9 else str(value)
+
+
+static func _set_script_settings(texts: Array[String], editor: Control, track: Dictionary, property: String, axes: Array, entry: Dictionary) -> String:
+	if not is_same(editor._current(), track) or track.get("locked", false):
+		return ""
+	var params := []
+	for i in entry.params.size():
+		var param: Dictionary = entry.params[i]
+		var text := texts[i].strip_edges()
+		if not text.is_valid_float() or absf(text.to_float()) > Scripts.PARAM_RANGE:
+			return "%sには数を入れてください。" % param.label
+		var value := text.to_float()
+		if param.kind == "check" and value not in [0.0, 1.0]:
+			return "%sは 0 か 1 です。" % param.label
+		if param.kind == "select" and not param.choices.is_empty() and not param.choices.any(func(c: Array) -> bool: return float(c[1]) == value):
+			return "%sは選択肢の値から選んでください。" % param.label
+		params.append(value)
+	var flags := {}
+	if entry.speed != null:
+		for j in 2:
+			var text := texts[entry.params.size() + j].strip_edges()
+			if text not in ["0", "1"]:
+				return "加速・減速は 0 か 1 です。"
+			flags["accel" if j == 0 else "decel"] = text == "1"
+	editor._finish_current_gesture()
+	var before: Dictionary = editor._edit_view()
+	var at: float = editor._key_time(track)
+	var changed := false
+	for axis: Variant in (axes if not axes.is_empty() else [property]):
+		var lane: Variant = track.get("keys", {}).get(axis)
+		if not lane is Array or lane.is_empty():
+			continue
+		var index := interval(lane, at)
+		if Motion.script_name(lane[index]) != entry.name:
+			continue
+		var run := Motion._run(lane, index)
+		for k in range(run.x, run.y):
+			var settings: Dictionary = lane[k][3]
+			settings["params"] = params.duplicate()
+			settings.merge(flags, true)
+			changed = true
+	if changed:
+		editor._rebuild()
+		editor._changed("スクリプトの設定を変更", before)
+	return ""
 
 
 func _set_method_all(method: String, settings: Variant = null) -> void:

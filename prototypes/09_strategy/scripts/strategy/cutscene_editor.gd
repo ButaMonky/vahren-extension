@@ -8184,7 +8184,13 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 		var unavailable := (last and id not in Motion.ENDLESS) or (color and id in Motion.ENDLESS)
 		picker.set_item_disabled(index, unavailable)
 		picker.set_item_tooltip(index, "最後の中間点では、続いて動く移動方法だけ選べます。" if last and id not in Motion.ENDLESS else Terms.other_text(term))
-	picker.select(Motion.METHODS.find(method))
+	if method == Motion.SCRIPT:
+		# 移動方法スクリプトは一覧に無いので、名前だけを表示する（選び直しはトラックバー移動メニューから）。
+		picker.add_item(Motion.script_name(key))
+		picker.set_item_disabled(picker.item_count - 1, true)
+		picker.select(picker.item_count - 1)
+	else:
+		picker.select(Motion.METHODS.find(method))
 	var ref := [_current().get("id", ""), channel, float(key[0])]
 	# 範囲選択は設定欄を作り直さないので、案内は別に更新し、写す相手は操作した時点で調べる。
 	var note := Label.new()

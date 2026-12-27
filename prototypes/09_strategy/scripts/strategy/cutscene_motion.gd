@@ -4,11 +4,15 @@ extends RefCounted
 const Keys := preload("res://scripts/keyframes.gd")
 const Clock := preload("cutscene_clock.gd")
 const TimeCurve := preload("cutscene_time_curve.gd")
+const Scripts := preload("cutscene_motion_scripts.gd")
 const METHODS := ["linear", "in", "out", "inout", "curve", "step", "spline", "ignore_mid",
 	"linear_curve", "linear_rot", "spline_curve", "spline_rot", "rotate", "rate", "random", "repeat"]
 const ENDLESS := ["rate", "random", "repeat"]
 # 第4要素に設定を持つ方法。
-const WITH_SETTINGS := ["curve", "rotate", "rate", "random", "repeat"]
+const WITH_SETTINGS := ["curve", "rotate", "rate", "random", "repeat", "script"]
+# トラックバー移動スクリプト（*.tra2）。第4要素の name がスクリプトの名前（cutscene_motion_scripts.gd）。
+# 設定欄の一覧（METHODS）には入れず、トラックバー移動メニューからスクリプトを選んで付ける。
+const SCRIPT := "script"
 # ベジェ移動（区間ごとの曲線）の初期の取っ手。
 const DEFAULT_HANDLES := [0.25, 0.25, 0.75, 0.75]
 # 時間制御を使える方法（直線移動(時間制御)・補間移動(時間制御)・回転）。
@@ -57,6 +61,9 @@ static func _segment(keys: Array, index: int, time: float, track_id: String, lan
 	if method in ENDLESS:
 		return _numeric_motion(method, first, last, time, index, track_id)
 	var numeric := not first[1] is String
+	if method == SCRIPT:
+		var value: Variant = Scripts.evaluate(keys, _run(keys, index), index, time, lanes, channel, track) if numeric else null
+		return value if value != null else Keys.sample([[first[0], first[1]], [last[0], last[1]]], time)
 	if method in TIMED:
 		var run := _run(keys, index)
 		var place := _timed_place(keys, run, time, track, curve_channel(channel, method))
@@ -85,15 +92,30 @@ static func _segment(keys: Array, index: int, time: float, track_id: String, lan
 
 
 # 同じ方法が続く中間点をひとまとまりとみなし、その最初と最後の番号を返す。
+# スクリプトは名前まで同じものだけを続きとみなす。
 static func _run(keys: Array, index: int) -> Vector2i:
-	var method := _method(keys[index])
+	var key: Array = keys[index]
 	var start := index
 	var finish := index + 1
-	while start > 0 and _method(keys[start - 1]) == method:
+	while start > 0 and _same_method(keys[start - 1], key):
 		start -= 1
-	while finish < keys.size() - 1 and _method(keys[finish]) == method:
+	while finish < keys.size() - 1 and _same_method(keys[finish], key):
 		finish += 1
 	return Vector2i(start, finish)
+
+
+static func _same_method(a: Array, b: Array) -> bool:
+	var method := _method(a)
+	if method != _method(b):
+		return false
+	return method != SCRIPT or script_name(a) == script_name(b)
+
+
+# スクリプトの移動方法のキーなら、そのスクリプトの名前（それ以外は空）。
+static func script_name(key: Array) -> String:
+	if _method(key) != SCRIPT or key.size() < 4 or not key[3] is Dictionary:
+		return ""
+	return str(key[3].get("name", ""))
 
 
 static func _span_position(first: Array, last: Array, time: float) -> float:
@@ -241,6 +263,11 @@ static func _accel_decel(u: float, settings: Variant, first: bool, last: bool) -
 	return 3.0 * v * v * u * c1 + 3.0 * v * u * u * c2 + u * u * u
 
 
+# キーに書ける移動方法か（一覧の方法と、移動方法スクリプト）。
+static func is_method(method: Variant) -> bool:
+	return method in METHODS or method == SCRIPT
+
+
 static func _method(key: Array) -> String:
 	return key[2] if key.size() >= 3 else "linear"
 
@@ -284,6 +311,8 @@ static func valid_settings(method: String, settings: Variant) -> String:
 			if settings.has("handles") and not _handles_ok(settings.handles):
 				return "時間制御の制御点が範囲外です。"
 			return ""
+		"script":
+			return Scripts.valid_settings(settings)
 		"linear_rot", "spline_rot":
 			if settings == null:
 				return ""
