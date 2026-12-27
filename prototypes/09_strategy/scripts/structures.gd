@@ -7,6 +7,7 @@
 # 結果は刻みごとの体力だけで決まるので、同じ種なら同じ結果になる。
 extends RefCounted
 
+const MapAnimClip := preload("res://scripts/map_anim_clip.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
 const Transitions := preload("object_transitions.gd")
 
@@ -271,11 +272,29 @@ func _blast(ob: Dictionary, def: Dictionary) -> void:
 	sim.rewind_cut("物の爆発")
 
 
+# 壊れる動きの何コマ目で占めるマス・通り方を壊れた姿に変えるか（定義の footprint_change_index）。その秒数（0 ならすぐ）
+static func shape_delay(def: Dictionary) -> float:
+	var index := int(def.get("footprint_change_index", 0))
+	var clip_id := String(def.get("break_anim", ""))
+	if index <= 0 or clip_id == "": return 0.0
+	var clip := MapAnimClip.get_clip(clip_id)
+	var times: Array = clip.get("times", [])
+	if times.is_empty(): return index / 12.0
+	var t := 0.0
+	for i in mini(index, times.size()): t += float(times[i])
+	return t
+
+
 # 刻みごとに体力を見て、状態を変える。壊れたら地図の物を変える
 func step(broken_cells: Array[Vector2i] = []) -> void:
 	var given := broken_cells.size()
 	for k in list.size():
 		var s: Dictionary = list[k]
+		if s.has("shape_due") and int(sim.tick) >= int(s.shape_due):
+			# 壊れる動きが決めたコマまで進んだ：ここで壊れた姿の占めるマス・通り方にする
+			s.erase("shape_due")
+			(s.ob as Dictionary).erase("_shape_pending")
+			broken_cells.append_array(sim.map.object_cells(s.ob))
 		if s["state"] == "broken":
 			continue
 		var u: int = s["unit"]
@@ -307,6 +326,10 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		var replacement := Transitions.replacement(sim.map, ob, st)
 		if replacement.is_empty():
 			ob["state"] = st
+			var delay := shape_delay(def) if st == "broken" else 0.0
+			if delay > 0.0:
+				ob["_shape_pending"] = true   # 壊れる動きの途中までは、前の占めるマス・通り方のまま
+				s["shape_due"] = int(sim.tick) + ceili(delay * float(sim.rules.get("tick_rate", 30)))
 		else:
 			broken_cells.append_array(sim.map.object_cells(ob))
 			Transitions.replace(sim.map, ob, replacement)

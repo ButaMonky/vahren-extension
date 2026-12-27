@@ -18,6 +18,14 @@ var _write: Callable
 var _duplicate_clip: Callable
 
 var _picture := TextureRect.new()
+var _onion := TextureRect.new()      # 前のコマを薄く重ねる（オニオンスキン）
+var _offsets: Array = []             # コマごとのずれ [[右, 下], …]（素材の offsets）
+var _offsets_changed := false
+var _mode := "loop"                  # 再生の仕方（素材の mode：loop・once・pingpong）
+var _mode_changed := false
+var _offset_x: SpinBox
+var _offset_y: SpinBox
+var _onion_check := CheckBox.new()
 var _seek := HSlider.new()
 var _at := Label.new()
 var _play := Button.new()
@@ -57,6 +65,8 @@ func _read_frames(art: Dictionary) -> void:
 	var ms: Variant = art.get("durations_ms", [])
 	var tags: Variant = art.get("tags", {})
 	if tags is Dictionary: _tags = tags.duplicate(true)
+	_mode = String(art.get("mode", "loop")) if String(art.get("mode", "loop")) in ["loop", "once", "pingpong"] else "loop"
+	var offs: Variant = art.get("offsets", [])
 	for i in count:
 		var texture := AtlasTexture.new()
 		texture.atlas = atlas
@@ -67,6 +77,8 @@ func _read_frames(art: Dictionary) -> void:
 		if ms is Array and i < ms.size() and (ms[i] is int or ms[i] is float) and is_finite(ms[i]):
 			duration = maxf(0.001, float(ms[i]) / 1000.0)
 		_times.append(duration)
+		var o: Variant = (offs as Array)[i] if offs is Array and i < (offs as Array).size() else null
+		_offsets.append([int(o[0]), int(o[1])] if o is Array and (o as Array).size() >= 2 else [0, 0])
 
 
 # 区間は両端を含む、素材の中のコマ番号。
@@ -98,6 +110,14 @@ func _build() -> void:
 	_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_onion.name = "FrameClipOnion"
+	_onion.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_onion.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_onion.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_onion.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_onion.modulate = Color(0.6, 0.8, 1.0, 0.35)
+	_onion.visible = false
+	well.add_child(_onion)
 	well.add_child(_picture)
 
 	var playback := HBoxContainer.new()
@@ -133,6 +153,29 @@ func _build() -> void:
 	_duration.suffix = " ms"
 	_duration.value_changed.connect(_duration_changed)
 	timing.add_child(_duration)
+	timing.add_child(_label("ずれ（右・下 px）"))
+	_offset_x = _spin("FrameClipOffsetX", -256, 256)
+	_offset_y = _spin("FrameClipOffsetY", -256, 256)
+	_offset_x.value_changed.connect(func(v: float): _offset_changed(0, v))
+	_offset_y.value_changed.connect(func(v: float): _offset_changed(1, v))
+	timing.add_child(_offset_x)
+	timing.add_child(_offset_y)
+	_onion_check.name = "FrameClipOnionSkin"
+	_onion_check.text = "前のコマを薄く重ねる"
+	_onion_check.toggled.connect(func(on: bool):
+		_onion.visible = on
+		_show_onion())
+	timing.add_child(_onion_check)
+	var modes := OptionButton.new()
+	modes.name = "FrameClipMode"
+	for item in [["繰り返す", "loop"], ["一回だけ", "once"], ["行って戻る", "pingpong"]]:
+		modes.add_item(item[0])
+		modes.set_item_metadata(modes.item_count - 1, item[1])
+		if item[1] == _mode: modes.select(modes.item_count - 1)
+	modes.item_selected.connect(func(i: int):
+		_mode = String(modes.get_item_metadata(i))
+		_mode_changed = true)
+	timing.add_child(modes)
 
 	var ranges := HBoxContainer.new()
 	panel.add_child(ranges)
@@ -236,6 +279,22 @@ func _show_time() -> void:
 	_frames.select(index)
 	_frames.ensure_current_is_visible()
 	_duration.set_value_no_signal(roundf(_times[index] * 1000.0))
+	_offset_x.set_value_no_signal(float(_offsets[index][0]))
+	_offset_y.set_value_no_signal(float(_offsets[index][1]))
+	_show_onion()
+
+
+# 前のコマを薄く重ねる（1 コマ目なら最後のコマ）
+func _show_onion() -> void:
+	if not _onion.visible or _active_frame < 0 or _textures.is_empty(): return
+	_onion.texture = _textures[posmod(_active_frame - 1, _textures.size())]
+
+
+# 選んだコマのずれ。絵がそのぶん動いて見える（戦闘でも同じ）
+func _offset_changed(axis: int, value: float) -> void:
+	if _active_frame < 0: return
+	_offsets[_active_frame][axis] = int(value)
+	_offsets_changed = true
 
 
 func _select_frame(index: int) -> void:
@@ -332,6 +391,8 @@ func _save(as_copy: bool) -> void:
 	if _times_changed:
 		changes.durations_ms = _times.map(func(t: float) -> float: return t * 1000.0)
 	if _tags_changed: changes.tags = _tags.duplicate(true)
+	if _offsets_changed: changes.offsets = _offsets.duplicate(true)
+	if _mode_changed: changes.mode = _mode
 	var writer := _duplicate_clip if as_copy else _write
 	var problem: String = writer.call(changes)
 	if problem.is_empty():

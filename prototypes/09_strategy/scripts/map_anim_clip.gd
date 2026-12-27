@@ -32,7 +32,23 @@ static func from_art(art: Dictionary) -> Dictionary:
 	var foot:Array=art.get("foot",[width/2,image.get_height()-1])
 	var clip := timing(art, count)
 	clip.merge({"frames":frames, "images":images, "foot":Vector2(foot[0],foot[1])})
+	# コマごとのずれ（offsets：[[右, 下], …]。絵がそのぶん動いて見える）。足元の点を逆にずらして表す
+	var offsets: Variant = art.get("offsets")
+	if offsets is Array and not (offsets as Array).is_empty():
+		var feet: Array[Vector2] = []
+		for i in count:
+			var o: Variant = (offsets as Array)[i] if i < (offsets as Array).size() else [0, 0]
+			var d := Vector2(float(o[0]), float(o[1])) if o is Array and (o as Array).size() >= 2 else Vector2.ZERO
+			feet.append(Vector2(foot[0], foot[1]) - d)
+		clip["feet"] = feet
 	return clip
+
+
+# コマ i の足元（コマごとのずれがあれば、それを引いた所）
+static func foot_of(clip: Dictionary, i: int) -> Vector2:
+	var feet: Variant = clip.get("feet")
+	if feet is Array and i >= 0 and i < (feet as Array).size(): return feet[i]
+	return clip.get("foot", Vector2.ZERO)
 
 
 # タイミングだけ使う場面では、画像を展開せずに同じ補間なしの時刻を用意する。
@@ -43,11 +59,12 @@ static func timing(art: Dictionary, count: int) -> Dictionary:
 	var ms:Array=art.get("durations_ms",[])
 	for i in count:
 		times.append(maxf(0.001,float(ms[i])/1000.0) if i<ms.size() else 1.0/fps)
-	return {"fps":fps,"times":times,"tags":art.get("tags",{})}
+	return {"fps":fps,"times":times,"tags":art.get("tags",{}),"mode":String(art.get("mode","loop"))}
 
 
 # 時刻 t（秒）に見せるコマの番号。loop なら繰り返す。tag（区切りの名前）があれば、その範囲だけを使う
-static func frame_at(clip:Dictionary, t:float, loop:=true, tag:="") -> int:
+# mode：loop（繰り返す）・once（最後のコマで止まる）・pingpong（行って戻る）。空なら loop の引数で決める
+static func frame_at(clip:Dictionary, t:float, loop:=true, tag:="", mode:="") -> int:
 	var times:Array=clip.get("times",[])
 	if times.is_empty(): return 0
 	var first:=0
@@ -60,7 +77,20 @@ static func frame_at(clip:Dictionary, t:float, loop:=true, tag:="") -> int:
 	var total:=0.0
 	for i in range(first,last+1): total+=float(times[i])
 	if total<=0.0: return first
-	if loop: t=fposmod(t,total)
+	if mode=="once": loop=false
+	elif mode=="pingpong" and last>first:
+		# 行きと帰り：端のコマは一度ずつにする
+		var back:=total-float(times[last])-float(times[first])
+		var span:=total+maxf(0.0,back)
+		t=fposmod(t,span)
+		if t>=total:
+			t-=total
+			for i in range(last-1,first,-1):
+				t-=float(times[i])
+				if t<0.0: return i
+			return first
+		loop=false
+	elif loop: t=fposmod(t,total)
 	elif t>=total: return last
 	for i in range(first,last+1):
 		t-=float(times[i])

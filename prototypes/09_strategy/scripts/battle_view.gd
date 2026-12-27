@@ -2087,10 +2087,11 @@ func _build_atlas() -> void:
 		_break_clips[clip_id] = clip
 		for frame in clip.images.size():
 			var key := _break_key(clip_id,frame)
+			var frame_foot: Vector2 = preload("map_anim_clip.gd").foot_of(clip, frame)   # コマごとのずれ
 			obj_slot[key] = images.size()
-			_obj_foot[key] = clip.foot
+			_obj_foot[key] = frame_foot
 			_obj_img[key] = clip.images[frame]
-			images.append([clip.images[frame],clip.foot])
+			images.append([clip.images[frame],frame_foot])
 	# ループする物（旗・火など：定義の anim）のコマも入れておく
 	_loop_clips.clear()
 	for def: Dictionary in object_defs.values():
@@ -2106,9 +2107,9 @@ func _build_atlas() -> void:
 		for frame in lclip.images.size():
 			var key := _loop_key(loop_id, frame)
 			obj_slot[key] = images.size()
-			_obj_foot[key] = lclip.foot
+			_obj_foot[key] = preload("map_anim_clip.gd").foot_of(lclip, frame)
 			_obj_img[key] = lclip.images[frame]
-			images.append([lclip.images[frame], lclip.foot])
+			images.append([lclip.images[frame], preload("map_anim_clip.gd").foot_of(lclip, frame)])
 	# 置ける物はすべてアトラスに入れておく（エディターで後から置けるように）。
 	# 箱の物（城壁など）は、地図に置かれている高さ・向きの分だけ絵を作る
 	for id in object_defs:
@@ -2596,7 +2597,10 @@ func object_loop_active(ob: Dictionary) -> bool:
 func _loop_frame(ob: Dictionary) -> int:
 	var clip: Dictionary = _loop_clips[String(ob.def.anim)]
 	var phase := float((int(ob.x) * 7 + int(ob.y) * 13) % 17) * 0.137
-	return preload("map_anim_clip.gd").frame_at(clip, anim_time + phase, true, String(ob.def.get("anim_tag", "")))
+	# 物の定義の再生の仕方（anim_mode：loop・once・pingpong。無ければ素材の mode）と速さ（anim_speed）
+	var speed := clampf(float(ob.def.get("anim_speed", 1.0)), 0.05, 8.0)
+	var mode := String(ob.def.get("anim_mode", clip.get("mode", "loop")))
+	return preload("map_anim_clip.gd").frame_at(clip, (anim_time + phase) * speed, true, String(ob.def.get("anim_tag", "")), mode)
 
 
 func _loop_key(clip_id: String, frame: int) -> String:
@@ -2704,7 +2708,8 @@ func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) 
 	var source: Dictionary = ob.def if previous_def.is_empty() else previous_def
 	var clip_id := String(source.get("break_anim", ""))
 	if st == "broken" and _break_clips.has(clip_id):
-		_break_plays.append({"ob":ob, "clip":_break_clips[clip_id], "clip_id":clip_id, "frame":0, "elapsed":0.0})
+		_break_plays.append({"ob":ob, "clip":_break_clips[clip_id], "clip_id":clip_id, "frame":0, "elapsed":0.0, "events": source.get("break_events", [])})
+		_break_frame_events(_break_plays.back(), -1, 0)
 	if ob["def"].get("scenery", false):
 		# 同じ刻みに多数の木が燃えても、アトラス・描画一覧の更新は一回にまとめる。
 		_scenery_state_dirty = true
@@ -3186,6 +3191,7 @@ func _advance_breaks(delta: float) -> bool:
 		var last: int = play.clip.frames.size()-1
 		var frame := mini(floori(play.elapsed*play.clip.fps),last)
 		if frame != play.frame:
+			_break_frame_events(play, play.frame, frame)
 			play.frame = frame
 			changed = true
 			var props: Dictionary = sim.map.obj_props(play.ob)
@@ -3193,6 +3199,28 @@ func _advance_breaks(delta: float) -> bool:
 				terrain_changed(sim.map.object_cells(play.ob))
 		if frame == last: _break_plays.remove_at(i)
 	return changed
+
+
+# 壊れる動きのコマに付けた音・エフェクト（定義の break_events [{"frame", "sound", "effect"}]）。from より後〜to までのコマのものを出す
+func _break_frame_events(play: Dictionary, from: int, to: int) -> void:
+	var events: Variant = play.get("events")
+	if not events is Array: return
+	for e: Variant in events:
+		if not e is Dictionary: continue
+		var f := int(e.get("frame", -1))
+		if f <= from or f > to: continue
+		if String(e.get("sound", "")) != "" and get_node_or_null("/root/Audio") != null:
+			get_node("/root/Audio").se(String(e.sound))
+		if String(e.get("effect", "")) in ["smoke", "fire"]:
+			var p := _object_render_anchor(play.ob)
+			var probe := {"def": {"cells": [[0, 0]]}, "x": p.x - 0.5, "y": p.y - 0.5, "dx": 0.0, "dy": 0.0, "base": float(play.ob.get("base", 0))}
+			var made := _make_fire(probe)
+			if String(e.effect) == "smoke": (made[0] as Node).queue_free()
+			for n in made:
+				if is_instance_valid(n): (n as GPUParticles2D).one_shot = true
+			get_tree().create_timer(3.0).timeout.connect(func() -> void:
+				for n in made:
+					if is_instance_valid(n): n.queue_free())
 
 
 # ループする物のコマが変わったか（変わった刻みだけ、動かない物を入れ直す）

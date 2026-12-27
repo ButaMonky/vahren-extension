@@ -40,5 +40,25 @@ func _initialize() -> void:
 	await settle()
 	(maker.find_child("ObjectMakerSignText", true, false) as LineEdit).text_changed.emit("")
 	check("文字を消すと看板の欄も消える", not maker.draft.has("sign"))
+	# 動きの欄
+	(maker.find_child("ObjectMakerFootprintChange", true, false) as Range).value = 4
+	check("占めるマスが変わるコマ", int(maker.draft.footprint_change_index) == 4)
+	(maker.find_child("ObjectMakerBreakEventAdd", true, false) as Button).pressed.emit()
+	await settle()
+	var ev: Control = maker.find_child("BreakEvent_0", true, false)
+	check("コマの音・エフェクトを足す", ev != null and maker.draft.break_events[0].effect == "smoke")
+	(ev.find_child("Frame", true, false) as SpinBox).value = 3
+	(ev.find_child("Sound", true, false) as LineEdit).text_changed.emit("crack")
+	check("コマと音", int(maker.draft.break_events[0].frame) == 3 and maker.draft.break_events[0].sound == "crack")
+	check("壊れる動きが無いと注意", maker.current_problems().any(func(p): return String(p.text).contains("コマの音")))
+	(ev.find_child("Remove", true, false) as Button).pressed.emit()
+	await settle()
+	check("消すと欄も消える", not maker.draft.has("break_events"))
+	var mode: OptionButton = maker.find_child("ObjectMakerAnimMode", true, false)
+	mode.select(3)
+	mode.item_selected.emit(3)
+	(maker.find_child("ObjectMakerAnimSpeed", true, false) as Range).value = 2.0
+	check("ふだんの動きの再生と速さ", maker.draft.anim_mode == "pingpong" and float(maker.draft.anim_speed) == 2.0)
+	(maker.find_child("ObjectMakerFootprintChange", true, false) as Range).value = 0
 	check("保存できる", maker.save_current())
 	await finish("物の戦いの欄と看板")
