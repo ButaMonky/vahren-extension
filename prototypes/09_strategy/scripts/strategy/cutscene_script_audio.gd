@@ -29,6 +29,15 @@ const RESULT_ENTRIES := 128
 const FRAME_COMPUTES := 32
 const FRAME_FFTS := 8
 const FRAME_DECODES := 2
+# ogg・mp3 などは、要る所まで少しずつ読む（初めの1コマで曲を全部読んで止まらないように）。
+# 1コマで読み進める量の上限（出力の速さのコマ数。48000 で約 5 秒、ogg で約 7 ms）と、1回に読む量。
+# 頭から再生する時は1コマに数百コマしか要らない。上限に当たるのは、曲の途中へ飛んだ時だけ。
+const FRAME_DECODE_FRAMES := 240000
+const DECODE_BLOCK := 4096
+# 読んだ中身は 65536 コマずつの切れに分けて持つ（1本の長い並びだと、伸ばす時に全体を写し直すため）。
+const CHUNK_BITS := 16
+const CHUNK := 1 << CHUNK_BITS
+const CHUNK_MASK := CHUNK - 1
 const BAND_LIMIT := 32
 
 # begin で渡された場面と時刻。
@@ -54,6 +63,13 @@ static var _frame := -1
 static var _computes := 0
 static var _ffts := 0
 static var _decodes := 0
+static var _decoded := 0
+# 上限で次のコマに回した回数（止めている下見が、もう一度採り直すための印）。
+static var _deferred := 0
+# 少しずつ読んだコマの合計（読み進めている間は、止めている下見の採り直しを続ける印）。
+static var _progress := 0
+# このコマで混ぜた左右（鍵 [bands, length]）。pcm・spectrum・.l・.r で同じ窓を混ぜ直さない。
+static var _mixes := {}
 static var _reverse := PackedInt32Array()
 static var _cos := PackedFloat64Array()
 static var _sin := PackedFloat64Array()
@@ -131,11 +147,15 @@ static func read(file: String, kind: String, size: Variant, time: float, object_
 	var frequency := base != "pcm"
 	if _computes >= FRAME_COMPUTES or (frequency and _ffts >= FRAME_FFTS and not bands.is_empty()):
 		return _over(object_key)
+	var length := FFT_SIZE if frequency else count
+	# 少しずつ読む音は、この窓の分まで読み進める。このコマで読み切れなければ次のコマ。
+	for band: Dictionary in bands:
+		if not _ensure(held[[band.path, band.stamp]], _needed(held[[band.path, band.stamp]], band, length)):
+			return _over(object_key)
 	var data: Variant
 	if bands.is_empty():
 		data = _zeros(count)
 	else:
-		var length := FFT_SIZE if frequency else count
 		data = _mixed(bands, held, length, channel)
 		_computes += 1
 		if frequency:
@@ -155,6 +175,7 @@ static func _none() -> Dictionary:
 
 
 static func _over(object_key: String) -> Dictionary:
+	_deferred += 1
 	Assets._warn("getaudio-limit:" + object_key, "getaudio：1コマで計算できる量の上限を超えたので、次のコマに回します")
 	return _none()
 
@@ -166,7 +187,19 @@ static func _tick() -> void:
 		_computes = 0
 		_ffts = 0
 		_decodes = 0
+		_decoded = 0
 		_stamps.clear()
+		_mixes.clear()
+
+
+# 上限で次のコマに回した回数。止めている下見は、この数が増えたらもう一度採る（cutscene_canvas.gd）。
+static func deferred_count() -> int:
+	return _deferred
+
+
+# 少しずつ読んだコマの合計。増えていれば、採り直しで前へ進んでいる。
+static func progress_count() -> int:
+	return _progress
 
 
 static func _zeros(count: int) -> Array:
@@ -318,12 +351,19 @@ static func mix_coefficients(gain: float, pan: float, mono: bool) -> Array:
 
 # bands の音（中身は held）を length 個混ぜ、片側（channel 1・2）か左右の平均にする。
 static func _mixed(bands: Array, held: Dictionary, length: int, channel: int) -> PackedFloat64Array:
-	var left := PackedFloat64Array()
-	var right := PackedFloat64Array()
-	left.resize(length)
-	right.resize(length)
-	for band: Dictionary in bands:
-		_add(left, right, held[[band.path, band.stamp]], band)
+	var key := [bands, length]
+	var pair: Array = _mixes.get(key, [])
+	if pair.is_empty():
+		var made_left := PackedFloat64Array()
+		var made_right := PackedFloat64Array()
+		made_left.resize(length)
+		made_right.resize(length)
+		for band: Dictionary in bands:
+			_add(made_left, made_right, held[[band.path, band.stamp]], band)
+		pair = [made_left, made_right]
+		_mixes[key] = pair
+	var left: PackedFloat64Array = pair[0]
+	var right: PackedFloat64Array = pair[1]
 	var result := PackedFloat64Array()
 	result.resize(length)
 	for i in length:
@@ -344,11 +384,16 @@ static func _add(left: PackedFloat64Array, right: PackedFloat64Array, source: Di
 	var loop_start: float = band.loop_start
 	var loop_length: float = band.loop_length
 	var frames: int = source.frames
-	var step := float(source.rate) / RATE
 	var bits: int = source.bits
+	var chunks: Array = source.get("chunks", [])
+	# 少しずつ読む音は、読み終えた所まで（_ensure が窓の分は読んである）。
+	if bits == 0:
+		frames = mini(frames, int(source.get("count", 0)))
+	var at_chunk := -1
+	var current := PackedVector2Array()
+	var step := float(source.rate) / RATE
 	var channels: int = source.channels
 	var bytes: PackedByteArray = source.bytes
-	var samples: PackedVector2Array = source.samples
 	for k in left.size():
 		var at := float(first + k)
 		if loop_length > 0.0:
@@ -377,8 +422,11 @@ static func _add(left: PackedFloat64Array, right: PackedFloat64Array, source: Di
 			r0 = l0 if channels == 1 else (bytes[i * 2 + 1] - 128) * 256.0
 			r1 = l1 if channels == 1 else (bytes[j * 2 + 1] - 128) * 256.0
 		else:
-			var a := samples[i]
-			var b := samples[j]
+			if i >> CHUNK_BITS != at_chunk:
+				at_chunk = i >> CHUNK_BITS
+				current = chunks[at_chunk]
+			var a := current[i & CHUNK_MASK]
+			var b := current[j & CHUNK_MASK] if j >> CHUNK_BITS == at_chunk else (chunks[j >> CHUNK_BITS] as PackedVector2Array)[j & CHUNK_MASK]
 			l0 = a.x * 32768.0
 			r0 = a.y * 32768.0
 			l1 = b.x * 32768.0
@@ -390,7 +438,7 @@ static func _add(left: PackedFloat64Array, right: PackedFloat64Array, source: Di
 
 
 # ---- ファイルを読む ----
-# 形：{frames, rate, bits（8・16 は WAV の中身、0 は samples）, channels, bytes, samples}。
+# 形：{frames, rate, bits（8・16 は WAV の中身、0 は chunks）, channels, bytes, chunks（CHUNK コマずつの左右）, count（chunks のコマ数）}。
 # 読めないか覚えに入らなければ空。新しく読む数の上限に当たったら null。
 # 覚えは今のコマで使っていない物だけを古い順に捨てる。
 static func _source(path: String, stamp: int) -> Variant:
@@ -435,10 +483,12 @@ static func _no_room() -> Dictionary:
 	return {}
 
 
+# 少しずつ読む音は、読み終えた時の大きさで数える（読み進めても覚えの上限を超えないように）。
 static func _size_of(source: Dictionary) -> int:
 	if source.is_empty():
 		return 0
-	return (source.bytes as PackedByteArray).size() + (source.samples as PackedVector2Array).size() * 8
+	var used := (source.bytes as PackedByteArray).size() + int(source.get("count", 0)) * 8
+	return maxi(used, int(source.get("reserve", 0)))
 
 
 static func _decode(path: String) -> Dictionary:
@@ -493,7 +543,7 @@ static func _wav(bytes: PackedByteArray) -> Dictionary:
 			if frames <= 0:
 				return {}
 			return {"frames": frames, "rate": rate, "bits": bits, "channels": channels,
-				"bytes": bytes.slice(start, start + frames * stride), "samples": PackedVector2Array()}
+				"bytes": bytes.slice(start, start + frames * stride), "chunks": [], "count": 0}
 		at = start + length + (length & 1)
 	return {}
 
@@ -511,18 +561,93 @@ static func _mix_down(stream: AudioStream) -> Dictionary:
 	if playback == null:
 		return {}
 	playback.start()
-	var samples := PackedVector2Array()
-	while samples.size() < frames:
-		var block := playback.mix_audio(1.0, mini(4096, frames - samples.size()))
-		if block.is_empty():
-			break
-		samples.append_array(block)
-		if not playback.is_playing():
-			break
-	playback.stop()
-	if samples.is_empty():
+	# 中身は _ensure が要る所まで読む。初めの1回分だけ読んで、読めない音を確かめる。
+	var source := {"frames": frames, "rate": roundi(rate), "bits": 0, "channels": 2, "bytes": PackedByteArray(),
+		"chunks": [], "count": 0, "playback": playback, "reserve": frames * 8}
+	_read_more(source, 1)
+	if int(source.count) == 0:
 		return {}
-	return {"frames": samples.size(), "rate": roundi(rate), "bits": 0, "channels": 2, "bytes": PackedByteArray(), "samples": samples}
+	return source
+
+
+# 窓（band.first から length 個）を混ぜるのに要る、元の音のコマ数。繰り返しがあれば全部。
+static func _needed(source: Dictionary, band: Dictionary, length: int) -> int:
+	if not source.has("playback"):
+		return 0
+	if float(band.loop_length) > 0.0:
+		return int(source.frames)
+	var last := float(int(band.first) + length) * float(source.rate) / RATE
+	return mini(int(source.frames), int(last) + 2)
+
+
+# 少しずつ読む音を、upto コマまで読む。このコマで読める量を使い切ったら false（残りは次のコマ）。
+static func _ensure(source: Dictionary, upto: int) -> bool:
+	if not source.has("playback"):
+		return true
+	var have := _count(source)
+	if have >= upto:
+		return true
+	var budget := FRAME_DECODE_FRAMES - _decoded
+	if budget <= 0:
+		return false
+	var want := mini(upto - have, budget)
+	var read := _read_more(source, want)
+	_decoded += read
+	_progress += read
+	return not source.has("playback") or _count(source) >= upto
+
+
+static func _count(source: Dictionary) -> int:
+	return int(source.get("count", 0))
+
+
+# 続きを want コマ以上（DECODE_BLOCK 単位）読む。読み終えたら再生を止め、frames を実際の数にする。読んだ数を返す。
+# 読む区切りは全部を一度に読んだ時と同じ（DECODE_BLOCK ずつ）なので、値も同じになる。
+static func _read_more(source: Dictionary, want: int) -> int:
+	var playback: AudioStreamPlayback = source.playback
+	var frames: int = source.frames
+	var chunks: Array = source.chunks
+	var count: int = source.count
+	# 途中の切れを外してから足す（配列が持ったままだと、足すたびに切れを写してしまう）。
+	var tail := PackedVector2Array()
+	if not chunks.is_empty() and count < chunks.size() * CHUNK:
+		tail = chunks.pop_back()
+	var read := 0
+	var finished := false
+	while read < want:
+		if count >= frames:
+			finished = true
+			break
+		var block := playback.mix_audio(1.0, mini(DECODE_BLOCK, frames - count))
+		if block.is_empty():
+			finished = true
+			break
+		count += block.size()
+		read += block.size()
+		while not block.is_empty():
+			var room := CHUNK - tail.size()
+			if block.size() <= room:
+				tail.append_array(block)
+				block = PackedVector2Array()
+			else:
+				tail.append_array(block.slice(0, room))
+				block = block.slice(room)
+			if tail.size() >= CHUNK:
+				chunks.append(tail)
+				tail = PackedVector2Array()
+		if not playback.is_playing():
+			finished = true
+			break
+	if not tail.is_empty():
+		chunks.append(tail)
+	source.count = count
+	if count >= frames:
+		finished = true
+	if finished:
+		playback.stop()
+		source.erase("playback")
+		source.frames = count
+	return read
 
 
 # ---- 周波数 ----

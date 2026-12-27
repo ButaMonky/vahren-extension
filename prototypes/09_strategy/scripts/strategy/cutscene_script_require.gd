@@ -9,19 +9,51 @@ const Assets := preload("cutscene_script_assets.gd")
 const FILE_LIMIT := 64 * 1024
 const NAME_LIMIT := 128
 
+# 覚えておく部品の数と、書いたばかりとみなす秒数。
+const CACHE_LIMIT := 64
+const FRESH_SECONDS := 2.0
+
 # obj.module のログは物ごとに1回。
 static var _module_logged := {}
+# 読んだ部品（場所 → {stamp, result}）。毎コマ・物ごとに同じ部品を読み直さない。
+# ファイルの変更時刻は1コマに1回だけ確かめる（制作中に書き換えた部品は、書いた直後は毎回読み直す）。
+static var _read := {}
+static var _checked := {}
+static var _frame := -1
 
 
 # 返す形：{source, key（場所と中身のハッシュ。翻訳の記憶の鍵）, size（バイト）} か {problem}。
-# Lua に渡すので鍵は文字（String）で書く。
-static func read(name: String) -> Dictionary:
+# Lua に渡すので鍵は文字（String）で書く。with_source が偽なら source を省く（Lua が翻訳を覚えていれば文字は要らない）。
+static func read(name: String, with_source := true) -> Dictionary:
 	var path := path_of(name)
 	if path.is_empty():
 		return {"problem": "require の名前が使えません：" + name.left(NAME_LIMIT)}
 	var resolved := Assets.resolve(path, ["lua"])
 	if resolved.is_empty():
 		return {"problem": "require の名前が使えません：" + name}
+	var now := Engine.get_process_frames()
+	if now != _frame:
+		_frame = now
+		_checked.clear()
+	var stamp: int = _checked.get(resolved, -2)
+	if stamp == -2:
+		stamp = FileAccess.get_modified_time(resolved) if FileAccess.file_exists(resolved) else -1
+		_checked[resolved] = stamp
+	var kept: Dictionary = _read.get(resolved, {})
+	# 変更時刻は秒までなので、書いてから FRESH_SECONDS 秒の間は毎回読み直す（同じ秒の2回目の書き換えも拾う）。
+	var recent := stamp > 0 and float(stamp) >= Time.get_unix_time_from_system() - FRESH_SECONDS
+	if kept.is_empty() or int(kept.stamp) != stamp or recent:
+		if _read.size() >= CACHE_LIMIT:
+			_read.clear()
+		kept = {"stamp": stamp, "result": _load(resolved, path)}
+		_read[resolved] = kept
+	var result: Dictionary = kept.result
+	if with_source or not result.has("source"):
+		return result
+	return {"key": result.key, "size": result.size}
+
+
+static func _load(resolved: String, path: String) -> Dictionary:
 	var file := FileAccess.open(resolved, FileAccess.READ) if FileAccess.file_exists(resolved) else null
 	if file == null:
 		return {"problem": "require の部品がありません：" + path}

@@ -7,6 +7,7 @@ const ScriptSound := preload("cutscene_script_sound.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptShader := preload("cutscene_script_shader.gd")
+const ScriptAudio := preload("cutscene_script_audio.gd")
 const ScriptInput := preload("cutscene_script_input.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
@@ -406,6 +407,11 @@ func pixels_settled() -> bool:
 
 # シェーダーの翻訳を次のコマに回した時（#2673 段階6d）：止めたままでも、次のコマで同じ時刻を採時し直す。
 # 翻訳は1コマに2個・起動中 64 個までなので、繰り返しは必ず終わる。
+# 止めている下見で、getaudio が次のコマに回した分を採り直す回数の上限（続けて）。
+const AUDIO_RETRIES := 60
+var _audio_retries := 0
+
+
 func _resample_shaders() -> void:
 	if not _last_playing and not shot.is_empty():
 		seek(seconds, false, _last_clock)
@@ -507,6 +513,9 @@ func seek(time: float, playing := false, clock := {}, seek_audio := false) -> vo
 	_sample_count = 0
 	ScriptShader.forget(get_instance_id())
 	var deferred := ScriptShader.deferred_count()
+	# getaudio が上限で次のコマに回した分も、止めている下見で採り直す（#2673 段階6の仕上げ）。
+	var audio_deferred := ScriptAudio.deferred_count()
+	var audio_progress := ScriptAudio.progress_count()
 	for entry: Dictionary in follow_store.values():
 		entry["used"] = false
 	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock, -1.0, true, [], follow_store)
@@ -521,7 +530,16 @@ func seek(time: float, playing := false, clock := {}, seek_audio := false) -> vo
 	_sync_audio(sounds if is_equal_approx(preview_speed, 1.0) else [], at, rewind, seek_audio)
 	# クリック待ち・選択画面の待ちは playing が偽だが、下見の再生は続いている。
 	_sync_script_sounds(at, playing or bool(clock.get("play_loops", false)))
-	if not playing and not _inside_composition and ScriptShader.deferred_count() != deferred and is_inside_tree() \
+	# 音は覚えに入らないほど多い呼び出しだと毎回回すので、何も進まない採り直しは続けて AUDIO_RETRIES 回まで。
+	# 長い曲を少しずつ読んでいる間（読んだ量が増えている間）は数えない。再生中は数えない。
+	var audio_retry := false
+	if playing or ScriptAudio.deferred_count() == audio_deferred or ScriptAudio.progress_count() != audio_progress:
+		_audio_retries = 0
+	if not playing and ScriptAudio.deferred_count() != audio_deferred:
+		_audio_retries += 1
+		audio_retry = _audio_retries <= AUDIO_RETRIES
+	if not playing and not _inside_composition and is_inside_tree() \
+			and (ScriptShader.deferred_count() != deferred or audio_retry) \
 			and not get_tree().process_frame.is_connected(_resample_shaders):
 		get_tree().process_frame.connect(_resample_shaders, CONNECT_ONE_SHOT)
 

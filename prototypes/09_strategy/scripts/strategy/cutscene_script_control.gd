@@ -1711,13 +1711,20 @@ function run_script_control(id, values)
         if module_count >= 32 then error("require は1回の文で 32 個までです", 0) end
         if asks >= 64 then error("require の呼び出しが多すぎます", 0) end
         asks = asks + 1
-        local info = script_module(name)
+        -- まず鍵だけ聞き、翻訳を覚えていない時だけ文字をもらう（毎回 64 KiB まで写さないように）。
+        local info = script_module(name, false)
         local problem = info.problem
         local module_chunk
         if not problem then
             if module_bytes + info.size > 262144 then error("require の合計は 256 KiB までです", 0) end
             module_chunk = module_chunks[info.key]
             if not module_chunk then
+                info = script_module(name, true)
+                problem = info.problem
+                -- 書き換えた直後は2回目に読み直した中身なので、大きさをもう一度数える。
+                if not problem and module_bytes + info.size > 262144 then error("require の合計は 256 KiB までです", 0) end
+            end
+            if not module_chunk and not problem then
                 module_chunk, problem = load(info.source, "@" .. name, "t", environment)
                 if module_chunk then
                     if module_chunk_count >= 64 then module_chunks, module_chunk_count = {}, 0 end
