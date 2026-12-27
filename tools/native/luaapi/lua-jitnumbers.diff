@@ -1,0 +1,120 @@
+diff --git a/lapi.c b/lapi.c
+index 34e64af..5d3a416 100644
+--- a/lapi.c
++++ b/lapi.c
+@@ -1130,6 +1130,17 @@ LUA_API int lua_status (lua_State *L) {
+ /*
+ ** Garbage-collection function
+ */
++/* vahren-extension: number-to-string style of this state (0 = Lua 5.4, 1 = LuaJIT) */
++LUA_API int lua_setjitnumbers (lua_State *L, int on) {
++  int old;
++  lua_lock(L);
++  old = G(L)->jitnumbers;
++  G(L)->jitnumbers = (on != 0);
++  lua_unlock(L);
++  return old;
++}
++
++
+ LUA_API int lua_gc (lua_State *L, int what, ...) {
+   va_list argp;
+   int res = 0;
+diff --git a/ldblib.c b/ldblib.c
+index 6dcbaa9..ed31ad3 100644
+--- a/ldblib.c
++++ b/ldblib.c
+@@ -454,7 +454,16 @@ static int db_setcstacklimit (lua_State *L) {
+ }
+ 
+ 
++/* vahren-extension: debug.setjitnumbers(on) -> previous setting */
++static int db_setjitnumbers (lua_State *L) {
++  luaL_checkany(L, 1);
++  lua_pushboolean(L, lua_setjitnumbers(L, lua_toboolean(L, 1)));
++  return 1;
++}
++
++
+ static const luaL_Reg dblib[] = {
++  {"setjitnumbers", db_setjitnumbers},
+   {"debug", db_debug},
+   {"getuservalue", db_getuservalue},
+   {"gethook", db_gethook},
+diff --git a/lobject.c b/lobject.c
+index f73ffc6..d66dc53 100644
+--- a/lobject.c
++++ b/lobject.c
+@@ -352,14 +352,16 @@ int luaO_utf8esc (char *buff, unsigned long x) {
+ /*
+ ** Convert a number object to a string, adding it to a buffer
+ */
+-static int tostringbuff (TValue *obj, char *buff) {
++static int tostringbuff (lua_State *L, TValue *obj, char *buff) {
+   int len;
+   lua_assert(ttisnumber(obj));
+   if (ttisinteger(obj))
+     len = lua_integer2str(buff, MAXNUMBER2STR, ivalue(obj));
+   else {
+     len = lua_number2str(buff, MAXNUMBER2STR, fltvalue(obj));
+-    if (buff[strspn(buff, "-0123456789")] == '\0') {  /* looks like an int? */
++    /* vahren-extension: with 'jitnumbers' set, keep LuaJIT's "%.14g" text */
++    if (!G(L)->jitnumbers &&
++        buff[strspn(buff, "-0123456789")] == '\0') {  /* looks like an int? */
+       buff[len++] = lua_getlocaledecpoint();
+       buff[len++] = '0';  /* adds '.0' to result */
+     }
+@@ -373,7 +375,7 @@ static int tostringbuff (TValue *obj, char *buff) {
+ */
+ void luaO_tostring (lua_State *L, TValue *obj) {
+   char buff[MAXNUMBER2STR];
+-  int len = tostringbuff(obj, buff);
++  int len = tostringbuff(L, obj, buff);
+   setsvalue(L, obj, luaS_newlstr(L, buff, len));
+ }
+ 
+@@ -468,7 +470,7 @@ static void addstr2buff (BuffFS *buff, const char *str, size_t slen) {
+ */
+ static void addnum2buff (BuffFS *buff, TValue *num) {
+   char *numbuff = getbuff(buff, MAXNUMBER2STR);
+-  int len = tostringbuff(num, numbuff);  /* format number into 'numbuff' */
++  int len = tostringbuff(buff->L, num, numbuff);  /* format number into 'numbuff' */
+   addsize(buff, len);
+ }
+ 
+diff --git a/lstate.c b/lstate.c
+index 1fbefb4..710d316 100644
+--- a/lstate.c
++++ b/lstate.c
+@@ -395,6 +395,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
+   g->gcstepsize = LUAI_GCSTEPSIZE;
+   setgcparam(g->genmajormul, LUAI_GENMAJORMUL);
+   g->genminormul = LUAI_GENMINORMUL;
++  g->jitnumbers = 0;
+   for (i=0; i < LUA_NUMTAGS; i++) g->mt[i] = NULL;
+   if (luaD_rawrunprotected(L, f_luaopen, NULL) != LUA_OK) {
+     /* memory allocation error: free partial state */
+diff --git a/lstate.h b/lstate.h
+index 8bf6600..e4f6d28 100644
+--- a/lstate.h
++++ b/lstate.h
+@@ -269,6 +269,7 @@ typedef struct global_State {
+   lu_byte genminormul;  /* control for minor generational collections */
+   lu_byte genmajormul;  /* control for major generational collections */
+   lu_byte gcstp;  /* control whether GC is running */
++  lu_byte jitnumbers;  /* vahren-extension: write integral floats as "3", not "3.0" */
+   lu_byte gcemergency;  /* true if this is an emergency collection */
+   lu_byte gcpause;  /* size of pause between successive GCs */
+   lu_byte gcstepmul;  /* GC "speed" */
+diff --git a/lua.h b/lua.h
+index feb3dbc..709bee4 100644
+--- a/lua.h
++++ b/lua.h
+@@ -339,6 +339,7 @@ LUA_API void (lua_warning)  (lua_State *L, const char *msg, int tocont);
+ #define LUA_GCINC		11
+ 
+ LUA_API int (lua_gc) (lua_State *L, int what, ...);
++LUA_API int (lua_setjitnumbers) (lua_State *L, int on);  /* vahren-extension */
+ 
+ 
+ /*

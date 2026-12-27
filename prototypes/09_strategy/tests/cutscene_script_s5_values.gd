@@ -112,7 +112,7 @@ func _intended_changes() -> void:
 --[[pixelshader@x:
 ]]
 --track@z:Z,0,10,6""", null,
-		"a..b..c..d..e..#f..color..file..g..tostring(obj.check1)..z", "甲乙丙円1652808true6.0",
+		"a..b..c..d..e..#f..color..file..g..tostring(obj.check1)..z", "甲乙丙円1652808true6",
 		"今まで読まなかった書き方に既定値が入る")
 	_check(_pose_of(_item("@一\nobj.ox = 1\n@二\nobj.ox = 2")).x == 961.0, "複数登録は最初の区切りが動く")
 

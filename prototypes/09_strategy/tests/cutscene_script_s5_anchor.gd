@@ -88,7 +88,7 @@ func _priority() -> void:
 	_lua(POS + "local n = obj.setanchor(string.rep(' ', 300) .. 'a,b', 2)", "n", "0", "長すぎる名前は何もせず 0")
 	_lua(POS + "local n = obj.setanchor('pos', 2, 'color', 1e300)", "n", "2", "整数にできない色でも誤りにしない")
 	# 短い辺の半分 = 50。上から時計回り。
-	_lua(POS + "obj.setanchor('pos', 4)", join, "0.0,-50.0,50.0,0.0,0.0,50.0,-50.0,0.0", "4個は円の上",
+	_lua(POS + "obj.setanchor('pos', 4)", join, "0,-50,50,0,0,50,-50,0", "4個は円の上",
 		null, Vector2(100, 100))
 	_lua(POS + "obj.setanchor('pos', 2)", "pos[2]", "-150", "半径は短い辺の半分", null, Vector2(400, 300))
 	_lua(POS + "obj.setanchor('pos', 2)", "pos[2]", "-50", "半径は最小 50", null, Vector2(20, 20))
