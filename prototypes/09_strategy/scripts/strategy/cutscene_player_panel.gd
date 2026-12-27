@@ -1,10 +1,21 @@
 # シーン再生の独立した表示面。選択枠を含まない下見を別の大きさで表示する。
 # 音声は編集画面の再生だけに任せ、二重に鳴らさない。
+# 表示するシーンはシーンリストのボタンで選べる（AviUtl2 と同じ）。レイヤー編集と別のシーンのときは、
+# この面だけの時計で再生し、参照シーンの連動が有効なら、編集中のシーンのシーンの物の時刻に合わせる。
+# 画面：押して離すと再生・一時停止、左ドラッグで表示フレーム、Ctrl＋ホイールで拡大率、右ドラッグでスクロール、
+# Alt＋ダブルクリックでレイヤー編集をこのシーンへ移す。
 extends VBoxContainer
 
 const Transport := preload("cutscene_transport_style.gd")
 const SIZES := preload("cutscene_main_menu.gd").PREVIEW_SIZES
-const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
+const Canvas := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
+const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Moves := preload("res://scripts/strategy/cutscene_object_motion_effects.gd")
+# 再生速度の候補（AviUtl2 の PreviewSpeed と同じ並び）。
+const SPEEDS := ["×1.0", "×1.2", "×1.5", "×2.0", "×3.0", "×5.0", "×8.0"]
+# 左ドラッグで表示フレームを動かし始める距離（画素）と、1コマ分の距離。
+const DRAG_START := 4.0
+const DRAG_PER_FRAME := 1.0
 var board: Variant
 var header := preload("cutscene_player_header.gd").new()
 var meter := Control.new()
@@ -19,9 +30,23 @@ var previous: Button
 var next: Button
 var volume := preload("cutscene_preview_volume.gd").new()
 var follow := true
+# 参照シーン（編集中のシーンにあるシーンの物が参照するシーン）のフレーム移動に連動する。
+var follow_reference := true
+# 表示するシーン {"shot", "title"}。空なら編集中のシーン。
+var target := {}
+# 別のシーンを表示しているときの、この面だけの再生。
+var own_playing := false
+var own_speed := 1.0
+var own_repeat := false
 var _document := {}
 var _clip_sources := {}
 var _menu_paused_clock: RefCounted
+var _left_from := Vector2.INF
+var _left_value := 0.0
+var _left_dragged := false
+var _right_from := Vector2.INF
+var _right_pan := Vector2.ZERO
+var _right_moved := false
 
 
 # 実機の見出しと下部の再生操作列を組み立てる。
@@ -39,6 +64,8 @@ func setup(editor: Control) -> void:
 	stage.size_flags_horizontal = SIZE_EXPAND_FILL
 	stage.mount(surface)
 	stage.grid.hide()
+	stage.mouse_filter = Control.MOUSE_FILTER_STOP
+	stage.gui_input.connect(_stage_input)
 	picture.add_child(stage)
 	picture.add_child(meter)
 	board._status.attach_player_meter(meter)
@@ -73,6 +100,7 @@ func setup(editor: Control) -> void:
 	Transport.key_for(controls, "⊕", "プレビュー表示の拡大率を変更", _open_zoom)
 	Transport.key_for(controls, "☷", "シーンリスト", _scene_list)
 	visibility_changed.connect(sync_frame)
+	set_process(false)
 
 
 # 背景と再生バーを描く。
@@ -87,6 +115,9 @@ func _draw_controls() -> void:
 
 # 同じシーンの再生位置に連動する。閉じている間は描画しない。
 func sync_frame(timing := {}) -> void:
+	if is_separate() and is_visible_in_tree():
+		_sync_target()
+		return
 	if not is_visible_in_tree() or board.shot.is_empty():
 		_menu_paused_clock = null
 		if not _document.is_empty():
@@ -128,9 +159,9 @@ func _update_frame(at: float, timing := {}) -> void:
 	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
 	previous.disabled = at <= 0.0
 	next.disabled = at >= scrub.max_value
-	var running: bool = board._playing
+	var running: bool = own_playing if is_separate() else board._playing
 	# 押すと待ちを進める間は、一時停止ではなく既存の続行案内を出す。
-	var waiting := running and bool(board._preview_clock.waiting)
+	var waiting := running and not is_separate() and bool(board._preview_clock.waiting)
 	play.tooltip_text = board.TEXT_RESUME_WAIT if waiting else ("一時停止" if running else "再生")
 	play.text = "Ⅱ" if running and not waiting else "▶"
 	var visual_timing: Dictionary = timing
@@ -143,6 +174,9 @@ func _update_frame(at: float, timing := {}) -> void:
 # 連動を外した状態では手元の下見だけを送る。
 func _seek(at: float) -> void:
 	_menu_paused_clock = null
+	if is_separate():
+		_update_frame(at)
+		return
 	if board.shot.is_empty():
 		return
 	if follow:
@@ -155,6 +189,9 @@ func _seek(at: float) -> void:
 # 編集側と同じ再生ボタンを使う。
 func _play() -> void:
 	_menu_paused_clock = null
+	if is_separate():
+		_set_own_playing(not own_playing)
+		return
 	if not board.shot.is_empty():
 		if not follow and not board._playing:
 			board.seek(scrub.value)
@@ -165,6 +202,10 @@ func _play() -> void:
 # 停止後は先頭に戻す。
 func _stop() -> void:
 	_menu_paused_clock = null
+	if is_separate():
+		_set_own_playing(false)
+		scrub.value = 0
+		return
 	if not board.shot.is_empty():
 		board.pause()
 		scrub.value = 0
@@ -174,6 +215,11 @@ func _stop() -> void:
 # 一コマ単位で送る。
 func _step(direction: int) -> void:
 	_menu_paused_clock = null
+	if is_separate():
+		_set_own_playing(false)
+		var fps := Moves.scene_fps(target.shot)
+		scrub.value = clampf((roundf(scrub.value * fps) + direction) / fps, 0.0, scrub.max_value)
+		return
 	if not board.shot.is_empty():
 		board.pause()
 		# シーク直後は秒の端数を丸めず、今表示しているコマから隣へ移る。
@@ -192,13 +238,226 @@ func _close() -> void:
 	board._panel_layout._set_open.call_deferred("player", false)
 
 
-# 現在表示しているシーンを示す。
+# 表示するシーンを選ぶ。今表示しているシーンに印を付ける。
 func _scene_list() -> void:
 	var menu := PopupMenu.new()
-	menu.add_check_item(board._scene_title())
-	menu.set_item_checked(0, true)
+	menu.name = &"StoryPlayerScenes"
+	var scenes := scene_choices()
+	var shown: Dictionary = target.shot if is_separate() else board.shot
+	for i in scenes.size():
+		menu.add_radio_check_item(scenes[i].title, i)
+		menu.set_item_checked(i, is_same(scenes[i].shot, shown))
+	menu.id_pressed.connect(func(index: int):
+		if index < scenes.size():
+			show_scene(scenes[index].shot, scenes[index].title))
 	preload("cutscene_popup_style.gd").apply(menu)
 	board._panel_layout._show_popup(menu, "player")
+
+
+# 選べるシーン {"shot", "title", "open"（レイヤー編集をそのシーンへ移す）}。シーンリストと同じ範囲：
+# Root と親、独立したシーン、編集中のシーン、編集中のシーンにあるシーンの物の中身。同じシーンは1つにまとめる。
+func scene_choices() -> Array:
+	var result := []
+	var navigation: RefCounted = board._navigation
+	var add := func(shot: Variant, title: String, open: Callable) -> void:
+		if shot is Dictionary and not result.any(func(item: Dictionary) -> bool: return is_same(item.shot, shot)):
+			result.append({"shot": shot, "title": title, "open": open})
+	for depth in navigation.parents.size():
+		var parent: Dictionary = navigation.parents[depth]
+		add.call(parent.model, String(parent.title), navigation.back_to.bind(board, depth))
+	if not board.shot.is_empty():
+		add.call(board.shot, board._scene_title(), Callable())
+	var root: Dictionary = navigation.document(board.shot)
+	for entry: Dictionary in root.get("editor_scenes", []):
+		add.call(entry.get("shot"), board._scene_title(entry), navigation.switch_scene.bind(board, entry))
+	for track: Dictionary in board.shot.get("tracks", []):
+		if track.get("shot") is Dictionary and not track.has("shot_ref"):
+			add.call(track.shot, board._scene_title(track),
+				Callable() if track.get("locked", false) else navigation.enter.bind(board, track))
+	return result
+
+
+# 表示するシーンを変える。編集中のシーンなら今までどおり編集の再生位置に連動する。
+func show_scene(shot: Dictionary, title: String) -> void:
+	_set_own_playing(false)
+	target = {} if is_same(shot, board.shot) else {"shot": shot, "title": title}
+	_document = {}
+	_clip_sources.clear()
+	if is_separate():
+		scrub.set_value_no_signal(0.0)
+	sync_frame()
+
+
+# レイヤー編集と別のシーンを表示しているか。
+func is_separate() -> bool:
+	return not target.is_empty() and not is_same(target.get("shot"), board.shot)
+
+
+# 別のシーンを表示するときの描き直し。参照シーンの連動が有効なら、編集中の時刻に合わせる。
+func _sync_target() -> void:
+	var shown: Dictionary = target.shot
+	title.text = String(target.title)
+	board._panel_layout.set_window_title("player", title.text)
+	if not is_same(_document, shown):
+		_document = shown
+		_clip_sources.clear()
+		surface.show()
+		surface.present(shown)
+	scrub.set_block_signals(true)
+	scrub.max_value = float(shown.get("duration", 0.0))
+	scrub.set_block_signals(false)
+	if follow_reference and not own_playing:
+		var at := reference_time()
+		if at >= 0.0:
+			scrub.set_value_no_signal(at)
+	_update_frame(scrub.value)
+
+
+# 編集中のシーンの今の時刻に見えている、表示中のシーンを参照するシーンの物の、子の時刻。無ければ −1。
+# 複数あるときは今の表示位置に近い方（AviUtl2 と同じ）。時間制御や速さを変えた物は考えない。
+func reference_time() -> float:
+	var best := -1.0
+	for track: Dictionary in board.shot.get("tracks", []):
+		if not is_same(track.get("shot"), target.get("shot")) or track.get("hidden", false):
+			continue
+		if board.time < float(track.start) or board.time >= float(track.end):
+			continue
+		var length := float(track.shot.get("duration", 0.0))
+		var local := Cuts._media_time(track, board.time)
+		if track.get("loop", false) and Cuts._valid_composition_loop(track, length):
+			var begin := Cuts.composition_loop_start(track)
+			local = begin + fposmod(local - begin, float(track.get("loop_end", length)) - begin)
+		if local < 0.0 or local >= length:
+			continue
+		if best < 0.0 or absf(local - scrub.value) < absf(best - scrub.value):
+			best = local
+	return best
+
+
+# 別のシーンの再生（この面だけの時計）。
+func _set_own_playing(playing: bool) -> void:
+	own_playing = playing and is_separate() and scrub.max_value > 0.0
+	if own_playing and scrub.value >= scrub.max_value:
+		scrub.set_value_no_signal(0.0)
+	set_process(own_playing)
+	_update_frame(scrub.value)
+
+
+func _process(delta: float) -> void:
+	if not own_playing or not is_separate() or not is_visible_in_tree():
+		own_playing = false
+		set_process(false)
+		return
+	var at := scrub.value + delta * own_speed
+	if at >= scrub.max_value:
+		if own_repeat and scrub.max_value > 0.0:
+			at = fposmod(at, scrub.max_value)
+		else:
+			at = scrub.max_value
+			own_playing = false
+			set_process(false)
+	scrub.set_value_no_signal(at)
+	_update_frame(at)
+
+
+# レイヤー編集を表示中のシーンへ移す（Alt＋ダブルクリック）。
+func open_in_editor() -> void:
+	if not is_separate():
+		return
+	for scene: Dictionary in scene_choices():
+		if is_same(scene.shot, target.shot) and scene.open.is_valid():
+			_set_own_playing(false)
+			scene.open.call()
+			return
+
+
+# 画面のマウス操作。
+func _stage_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		match event.button_index:
+			MOUSE_BUTTON_LEFT:
+				if event.pressed and event.double_click and event.alt_pressed:
+					_left_from = Vector2.INF
+					open_in_editor()
+				elif event.pressed:
+					_left_from = event.position
+					_left_value = scrub.value
+					_left_dragged = false
+				elif _left_from != Vector2.INF:
+					var clicked := not _left_dragged
+					_left_from = Vector2.INF
+					if clicked:
+						_play()
+				stage.accept_event()
+			MOUSE_BUTTON_RIGHT:
+				if event.pressed:
+					_right_from = event.position
+					_right_pan = surface.current_pan()
+					_right_moved = false
+				elif _right_from != Vector2.INF:
+					var clicked := not _right_moved
+					_right_from = Vector2.INF
+					if clicked:
+						open_context()
+				stage.accept_event()
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				if event.pressed and event.ctrl_pressed:
+					_zoom_step(event.button_index == MOUSE_BUTTON_WHEEL_UP)
+					stage.accept_event()
+	elif event is InputEventMouseMotion:
+		if _left_from != Vector2.INF:
+			if not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+				_left_from = Vector2.INF
+				return
+			var moved: float = event.position.x - _left_from.x
+			if not _left_dragged and absf(moved) < DRAG_START:
+				return
+			if not _left_dragged:
+				_left_dragged = true
+				if is_separate():
+					_set_own_playing(false)
+				elif board._playing:
+					board.pause()
+			# 右へ動かすと先のコマへ。1コマは DRAG_PER_FRAME 画素。
+			var fps := Moves.scene_fps(target.shot) if is_separate() else float(board.MARKER_FPS)
+			scrub.value = clampf(_left_value + roundf(moved / DRAG_PER_FRAME) / fps, 0.0, scrub.max_value)
+			stage.accept_event()
+		elif _right_from != Vector2.INF:
+			if not (event.button_mask & MOUSE_BUTTON_MASK_RIGHT):
+				_right_from = Vector2.INF
+				return
+			var delta: Vector2 = event.position - _right_from
+			if not _right_moved and delta.length() < DRAG_START:
+				return
+			_right_moved = true
+			_set_view(surface.editor_percent if surface.editor_percent > 0 else roundi(_actual_percent()), _right_pan + delta)
+			stage.accept_event()
+
+
+# 右クリックの押下は面に任せる（右ドラッグのスクロールと区別する）。
+func handles_right(hovered: Control) -> bool:
+	return hovered == stage or (hovered != null and stage.is_ancestor_of(hovered))
+
+
+func _actual_percent() -> float:
+	return surface._stage_view().x.x * surface.get_viewport().get_stretch_transform().x.length() * 100.0
+
+
+# Ctrl＋ホイール：マウスの位置を中心に 1.1 倍ずつ。
+func _zoom_step(up: bool) -> void:
+	var current := _actual_percent()
+	if current <= 0.0:
+		return
+	var percent := clampi(roundi(current * (1.1 if up else 0.9)), 10, 4000)
+	var anchor := surface.get_local_mouse_position() - surface.size * 0.5
+	_set_view(percent, anchor + (surface.current_pan() - anchor) * percent / current)
+
+
+func _set_view(percent: int, offset: Vector2) -> void:
+	surface.editor_percent = percent
+	surface.pan = offset
+	stage.sync_clip()
+	surface._on_resize()
 
 
 # 操作列と映像面で異なる右クリックメニューを表示する。
@@ -211,13 +470,16 @@ func open_context() -> void:
 	menu.name = &"StoryPanelMenu"
 	var transport := hovered == controls or (hovered != null and controls.is_ancestor_of(hovered))
 	if transport:
+		var running: bool = own_playing if is_separate() else board._playing
 		menu.add_item("再生", 0)
 		menu.add_item("一時停止", 1)
 		menu.add_item("停止", 2)
-		menu.set_item_disabled(0, board._playing)
-		menu.set_item_disabled(1, not board._playing)
-		menu.set_item_disabled(2, not board._playing and scrub.value == 0)
-		_disabled(menu, ["繰り返し", "再生バッファの最大まで取得して再生"])
+		menu.set_item_disabled(0, running)
+		menu.set_item_disabled(1, not running)
+		menu.set_item_disabled(2, not running and scrub.value == 0)
+		menu.add_check_item("繰り返し", 12)
+		menu.set_item_checked(menu.item_count - 1, own_repeat if is_separate() else board.preview_repeat)
+		_disabled(menu, ["再生バッファの最大まで取得して再生"])
 		_speeds(menu)
 		menu.add_item("指定時間に移動", 6)
 		menu.set_item_disabled(6, board.shot.is_empty())
@@ -225,7 +487,8 @@ func open_context() -> void:
 	else:
 		menu.add_check_item("同じシーンのフレーム移動に連動", 10)
 		menu.set_item_checked(0, follow)
-		_disabled(menu, ["参照シーンのフレーム移動に連動"])
+		menu.add_check_item("参照シーンのフレーム移動に連動", 13)
+		menu.set_item_checked(1, follow_reference)
 		menu.add_check_item("音量レベルメーターの表示(シーン再生)", 11)
 		menu.set_item_checked(2, meter.visible)
 		_disabled(menu, ["フレーム移動時に音声を再生(シーン再生)"])
@@ -254,14 +517,16 @@ func _open_zoom() -> void:
 
 
 func _set_zoom(percent: int) -> void:
-	surface.editor_percent = percent
-	stage.sync_clip()
-	surface._on_resize()
+	_set_view(percent, Vector2.ZERO)
 
 
 # 再生位置の連動を切っているときは下見だけを移動する。
 func seek_frame(at: float) -> void:
 	_menu_paused_clock = null
+	if is_separate():
+		_set_own_playing(false)
+		scrub.value = clampf(at, 0.0, scrub.max_value)
+		return
 	if follow:
 		board.seek_display(at, true)
 		board._timeline.reveal_time(board.time)
@@ -271,11 +536,23 @@ func seek_frame(at: float) -> void:
 		_update_frame(scrub.value)
 
 
-# 倍速の候補を実機の順番にする。
+# 倍速の候補を実機の順番にする。編集中のシーンを表示しているときは編集の下見と同じ速さを変える。
 func _speeds(menu: PopupMenu) -> void:
 	var speeds := PopupMenu.new()
-	_disabled(speeds, ["×1.0", "×1.2", "×1.5", "×2.0", "×3.0", "×5.0", "×8.0"])
+	speeds.name = &"StoryPlayerSpeeds"
+	var current: float = own_speed if is_separate() else board.preview_speed
+	for label: String in SPEEDS:
+		speeds.add_radio_check_item(label)
+		speeds.set_item_checked(speeds.item_count - 1, is_equal_approx(label.substr(1).to_float(), current))
+	speeds.index_pressed.connect(func(index: int): set_speed(SPEEDS[index].substr(1).to_float()))
 	menu.add_submenu_node_item("再生速度", speeds)
+
+
+func set_speed(value: float) -> void:
+	if is_separate():
+		own_speed = value
+	else:
+		board.set_preview_speed(value)
 
 
 # 後続の実装対象も表示に残す。
@@ -311,6 +588,9 @@ func _action(id: int) -> void:
 				return
 			_play()
 		1:
+			if is_separate():
+				_set_own_playing(false)
+				return
 			_menu_paused_clock = board._preview_clock if board._playing and _menu_wait_at_playhead() else null
 			board.pause()
 		2: _stop()
@@ -319,4 +599,10 @@ func _action(id: int) -> void:
 			_menu_paused_clock = null
 			follow = not follow
 		11: meter.visible = not meter.visible
+		12:
+			if is_separate():
+				own_repeat = not own_repeat
+			else:
+				board.preview_repeat = not board.preview_repeat
+		13: follow_reference = not follow_reference
 	sync_frame()

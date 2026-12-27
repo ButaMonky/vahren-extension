@@ -340,6 +340,8 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 			return # 一覧で右ドラッグとクリックを区別する。
 		if id == "curve" and hovered == panel.graph._graph:
 			return # グラフ側で右ドラッグとクリックを判別する。
+		if id == "player" and panel.has_method("handles_right") and panel.handles_right(hovered):
+			return # シーン再生の画面は右ドラッグでスクロールするので、離したときに面が開く。
 		if id == "preview" and preview_context.is_valid() and preview_context.call(hovered):
 			return
 		if id in ["color", "inspector"] and panel.has_method("open_context"):
