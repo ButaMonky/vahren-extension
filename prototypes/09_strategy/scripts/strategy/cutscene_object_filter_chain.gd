@@ -33,6 +33,7 @@ const Moves := preload("cutscene_object_motion_effects.gd")
 const Pieces := preload("cutscene_scene_pieces.gd")
 const Lights := preload("cutscene_camera_lights.gd")
 const CustomDraw := preload("cutscene_custom_draw.gd")
+const ParticleOutputDraw := preload("cutscene_particle_output_draw.gd")
 const ScriptRender := preload("cutscene_script_render.gd")
 # 自作の場面切替（#2673 段階6f）。文は採時で動かし、項目の script_draw を描き手（cutscene_script_render.gd）で描く。
 const SCENE_SCRIPT := "スクリプト(シーンチェンジ)"
@@ -44,7 +45,7 @@ const ENTRY_COPIES := "画面外から登場(写し)"
 # スクリプト制御の obj.draw などで描く段（中身は script_draw、描き方は cutscene_script_render.gd）。
 const SCRIPT_COPIES := ScriptRender.TITLE
 const COPY_TITLES := [ENTRY_COPIES, SCRIPT_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化", CustomDraw.TITLE]
+	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化", CustomDraw.TITLE, ParticleOutputDraw.TITLE]
 # 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
 const PARTICLE_COUNT := 6000.0
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
@@ -91,6 +92,7 @@ const SHAPED := {
 	"ノイズ(仮想バッファ)": NOISE,
 	"粒子化": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	CustomDraw.TITLE: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	ParticleOutputDraw.TITLE: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"揺らぎ": NOISE,
 	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
@@ -142,7 +144,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
 	"簡易変形", ENTRY_COPIES, SCRIPT_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化", CustomDraw.TITLE]
+	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化", CustomDraw.TITLE,
+	ParticleOutputDraw.TITLE]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -423,6 +426,11 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 					if title == SCRIPT_COPIES or title == SCENE_SCRIPT else Pieces.new()
 				drawer.size = Vector2(_source.size)
 				drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				if title == ParticleOutputDraw.TITLE:
+					# 描画面の絵は透過を掛けた色で持つので、そのまま重ねる（縁が暗くならない）。粒の色も透過を掛けて渡す。
+					var premultiplied := CanvasItemMaterial.new()
+					premultiplied.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+					drawer.material = premultiplied
 				if title == SCRIPT_COPIES or title == SCENE_SCRIPT:
 					# 描き手は効果の鎖を preload しない（循環を避ける）。途中の effect を掛ける鎖と絵の読み込みを渡す。
 					drawer.chain_script = get_script()
@@ -779,6 +787,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			return {"pieces": _solid(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == CustomDraw.TITLE:
 			return {"pieces": CustomDraw.pieces(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == ParticleOutputDraw.TITLE:
+			return {"pieces": ParticleOutputDraw.pieces(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "粒子化":
 			var grains := _particles(item, basis, _rect_now, Vector2(_source.size), _age(item))
 			# 始まる前は元の物をそのまま描く（元の絵を一枚の粒として置く）。

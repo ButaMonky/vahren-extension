@@ -4507,7 +4507,8 @@ func add_track(kind: String, insert_at := -1, as_effect := false) -> void:
 	var output := kind in ["particle_output", "camera_particle_output"]
 	var camera_output := kind == "camera_particle_output"
 	if output:
-		kind = Cuts.PARTICLE
+		# AviUtl2 と同じく「図形＋パーティクル出力」の物。図形の絵を粒の数だけ並べて描く（cutscene_particle_output_draw.gd）。
+		kind = Cuts.FRAME_CLIP
 	var audio_buffer := kind == "audio_buffer"
 	if audio_buffer:
 		kind = "audio"
@@ -4533,8 +4534,11 @@ func add_track(kind: String, insert_at := -1, as_effect := false) -> void:
 		Cuts.FilterObjects.initialize(track, filter_name)
 	if audio_buffer:
 		track.clear_audio_buffer = true
-	if is_model or figure or not source_type.is_empty():
+	if is_model or figure or output or not source_type.is_empty():
 		track.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
+	if output:
+		track.particle_output = ParticleOutput.create(camera_output)
+		track.properties.color = "#ffffffff"
 	if not source_type.is_empty():
 		track.frame_source = {"type": source_type}
 		if Custom.Fields.NAMES.has(source_type):
@@ -4559,9 +4563,6 @@ func add_track(kind: String, insert_at := -1, as_effect := false) -> void:
 		track.enabled = true
 	elif kind == Cuts.PARTICLE:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
-		if output:
-			track.particle_output = ParticleOutput.create(camera_output)
-			track.properties.color = "#ffffffff"
 	elif kind == "text":
 		track.properties.text = "テキスト"
 	elif kind == Choice.KIND:
@@ -5787,8 +5788,8 @@ func _object_label(track: Dictionary) -> String:
 		return title
 	if track.kind in Cuts.FilterObjects.KINDS:
 		return track.filter_name
-	if track.has("particle_output") and track.particle_output.camera:
-		return ParticleOutput.CAMERA
+	if track.has("particle_output"):
+		return ParticleOutput.title(track)
 	match track.kind:
 		Cuts.COMPOSITION:
 			if track.get("shot_ref") is Dictionary:

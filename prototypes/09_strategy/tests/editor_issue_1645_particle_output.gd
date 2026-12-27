@@ -124,12 +124,12 @@ func _exercise(extent: Vector2i, camera: bool) -> void:
 	var title := TITLE + ("(カメラ制御)" if camera else "")
 	await _add_source(2, title)
 	var track := board._current()
-	_check(track.get("kind") == "particle" and track.has("particle_output"), title + "を選択")
+	_check(track.get("kind") == "frame_clip" and track.has("particle_output"), title + "を選択")
 	if not track.has("particle_output"):
 		return
 	_check(track.layer == 2 and track.start == 1.0 and track.end == 4.0, "追加位置と長さ")
 	_check(track.particle_output.camera == camera, "出力の種類")
-	_check(board._band_caption(track) == (title if camera else "粒子"), "帯の自動名")
+	_check(board._band_caption(track) == title, "帯の自動名")
 	var line := board._timeline
 	var point := Vector2(line.pixel(1.25), line.HEADER + line.row_height * 1.5)
 	_check(line._get_tooltip(point).begins_with(title + "\n00:00:01.00 (00:03.00)\n"), "帯の案内")
