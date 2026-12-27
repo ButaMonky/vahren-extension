@@ -84,16 +84,24 @@ class ObjectPreview extends Control:
 		var cells: Array = def.get("cells", [[0, 0]])
 		var filled := {}
 		for c in cells: filled[Vector2i(int(c[0]), int(c[1]))] = true
-		# 足場は青、通れるは緑、通れないは赤
-		var fill := Color("#5f8fc0") if view.walkable else (Color("#7cb06a") if view.passable else Color("#b0584f"))
+		# 足場は青（数字は足場の高さ）、通れるは緑、通れないは赤。触れない物は灰色
+		var colors := {"walk": Color("#5f8fc0"), "pass": Color("#7cb06a"), "block": Color("#b0584f")}
+		var kinds: Dictionary = maker.Check.cell_kinds(def, view)
 		var o := origin()
+		var font := get_theme_default_font()
 		for y in maker.GRID:
 			for x in maker.GRID:
 				var p := o + Vector2((x - y) * CELL.x * 0.5, (x + y) * CELL.y * 0.5) * Z
 				var pts := PackedVector2Array([p, p + Vector2(CELL.x * 0.5, CELL.y * 0.5) * Z, p + Vector2(0, CELL.y) * Z, p + Vector2(-CELL.x * 0.5, CELL.y * 0.5) * Z])
-				draw_colored_polygon(pts, fill if filled.has(Vector2i(x, y)) else Color("#3d4a3a"))
+				var at := Vector2i(x, y)
+				var fill := Color("#3d4a3a")
+				if filled.has(at):
+					fill = Color("#5b6470") if def.get("ghost", false) else colors.get(kinds.get(at, ["pass", 0])[0], Color("#7cb06a"))
+				draw_colored_polygon(pts, fill)
 				pts.append(pts[0])
 				draw_polyline(pts, Color(0, 0, 0, 0.35), 1.0)
+				if filled.has(at) and not def.get("ghost", false) and kinds.get(at, ["", 0])[0] == "walk":
+					draw_string(font, p + Vector2(-8, CELL.y * 0.5 * Z + 6), str(kinds[at][1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
 		var anchor := anchor_point(def)
 		var tex: Texture2D = view.texture
 		if tex != null:
@@ -104,12 +112,13 @@ class ObjectPreview extends Control:
 		draw_arc(anchor, 6.0, 0.0, TAU, 16, Color(0, 0, 0, 0.6), 1.5)
 		var h := int(view.height)
 		var how := "足場" if view.walkable else ("通れる" if view.passable else "通れない")
+		if def.get("ghost", false): how = "触れない（見た目だけ）"
 		var text := "%s：高さ %d（%d px）・%s・占めるマス %d" % [maker.Check.STATE_NAMES.get(state, state), h, h * 2, how, cells.size()]
 		if view.hidden: text += "・壊れると消える（景観物）"
 		elif view.id != maker.selected_id: text += "・「%s」に差し替え" % def.get("name", view.id)
 		elif state == "burning" and not maker.draft.get("burnable", false): text += "・燃えない物（壊れかけと同じ）"
 		elif state != "normal" and int(maker.draft.get("hp", 0)) <= 0: text += "・体力0なので変わらない"
-		draw_string(get_theme_default_font(), Vector2(12, size.y - 16), text, HORIZONTAL_ALIGNMENT_LEFT, maxf(size.x - 24, 1), 18, Color("#d8dee4"))
+		draw_string(font, Vector2(12, size.y - 16), text, HORIZONTAL_ALIGNMENT_LEFT, maxf(size.x - 24, 1), 18, Color("#d8dee4"))
 
 	func _gui_input(event: InputEvent) -> void:
 		if maker == null: return
@@ -798,8 +807,21 @@ func _show_record() -> void:
 	import.pressed.connect(func(): _image_dialog.popup_centered_ratio(0.6))
 	_form.add_child(import)
 	_foot_section()
-	_form.add_child(_heading("足元の形（占めるマス）"))
-	_form.add_child(editor.make_note("押して切り替えます。左上のマスが置いた位置です。"))
+	_form.add_child(_heading("足元の形（占めるマス）と足場"))
+	_form.add_child(editor.make_note("押して切り替えます。左上のマスが置いた位置です。「押したマスを」で、マスごとに足場の高さ・通れない・通れるを決められます（城壁の上だけ歩ける、段々の階段など）。"))
+	var tool_row := HBoxContainer.new()
+	tool_row.add_child(editor.make_label("押したマスを"))
+	var tool := OptionButton.new()
+	tool.name = "ObjectMakerCellTool"
+	for item in [["占める・外す", "cells"], ["足場にする（高さ）", "walk"], ["通れなくする", "block"], ["通れるようにする", "pass"], ["物全体と同じに戻す", "clear"]]:
+		tool.add_item(item[0])
+		tool.set_item_metadata(tool.item_count - 1, item[1])
+	tool.select(maxi(0, ["cells", "walk", "block", "pass", "clear"].find(_cell_tool)))
+	tool.item_selected.connect(func(i: int): _cell_tool = String(tool.get_item_metadata(i)))
+	tool_row.add_child(tool)
+	_form.add_child(tool_row)
+	var walk_h := _number("ObjectMakerCellHeight", "足場の高さ", float(_cell_height), 0, 120, func(v): _cell_height = int(v))
+	walk_h.tooltip_text = "「足場にする」で押したマスの、足元からの高さ（1 で 2px）"
 	var grid := GridContainer.new()
 	grid.name = "ObjectMakerCells"
 	grid.columns = GRID
@@ -820,7 +842,8 @@ func _show_record() -> void:
 			b.add_theme_stylebox_override("pressed", lit)
 			b.add_theme_stylebox_override("hover_pressed", lit)
 			if x == 0 and y == 0: b.tooltip_text = "置いた位置のマス"
-			b.toggled.connect(func(pressed: bool): _toggle_cell(Vector2i(x, y), pressed))
+			b.text = _cell_caption(Vector2i(x, y))
+			b.toggled.connect(func(pressed: bool): _press_cell(b, Vector2i(x, y), pressed))
 			grid.add_child(b)
 	_form.add_child(grid)
 	_form.add_child(_heading("高さと通り方"))
@@ -838,6 +861,12 @@ func _show_record() -> void:
 	_check("ObjectMakerDecal", "地面に描く物（道路・文字など）", bool(draft.get("decal", false)), func(b):
 		if b: _put("decal", true)
 		else: draft.erase("decal"); _put("name", draft.get("name", "")))
+	_check("ObjectMakerGhost", "触れない（見た目だけ。煙・湯気・光など。通り方・高さ・体力に効かない）", bool(draft.get("ghost", false)), func(b):
+		if b: _put("ghost", true)
+		else: _drop("ghost"))
+	_check("ObjectMakerAbove", "ユニットや物より手前に描く（立ちのぼる煙など）", bool(draft.get("above", false)), func(b):
+		if b: _put("above", true)
+		else: _drop("above"))
 	_link_section()
 	_form.add_child(_heading("体力（0 なら壊れない）"))
 	_number("ObjectMakerHp", "体力", float(draft.get("hp", 0)), 0, 99999, func(v):
@@ -1254,6 +1283,48 @@ func _building_fields() -> void:
 	_check("ObjectMakerChimney", "煙突", bool(bd.get("chimney", false)), func(on): set_b.call("chimney", on if on else null))
 	_check("ObjectMakerRooftop", "屋上の機械（平らな屋根）", bool(bd.get("rooftop", false)), func(on): set_b.call("rooftop", on if on else null))
 	_check("ObjectMakerAwning", "日よけ", bd.has("awning"), func(on): set_b.call("awning", "#3f8a5a" if on else null))
+
+
+var _cell_tool := "cells"   # 足元の形のマスを押したときにすること
+var _cell_height := 6
+
+
+# マスの文字：足場は高さ、通れないは ×、通れるは ○（マスごとの決めがあるマスだけ）。
+func _cell_caption(c: Vector2i) -> String:
+	var footing: Variant = draft.get("footing", {})
+	if not footing is Dictionary: return ""
+	var v: Variant = footing.get("%d,%d" % [c.x, c.y])
+	if v is String: return "×" if v == "block" else ("○" if v == "pass" else "")
+	if v is int or v is float: return str(int(v))
+	return ""
+
+
+func _press_cell(b: Button, c: Vector2i, pressed: bool) -> void:
+	if _cell_tool == "cells":
+		_toggle_cell(c, pressed)
+		if not pressed: _set_footing(c, null)
+		b.text = _cell_caption(c)
+		return
+	# 足場・通れない・通れるは、押したマスを占めるマスにも入れる（外さない）
+	if not pressed: b.set_pressed_no_signal(true)
+	if not Check.has_cell(draft.get("cells", []), c.x, c.y): _toggle_cell(c, true)
+	match _cell_tool:
+		"walk": _set_footing(c, _cell_height)
+		"block", "pass": _set_footing(c, _cell_tool)
+		_: _set_footing(c, null)
+	b.text = _cell_caption(c)
+
+
+func _set_footing(c: Vector2i, value: Variant) -> void:
+	var saved: Variant = draft.get("footing", {})
+	var table: Dictionary = (saved as Dictionary).duplicate() if saved is Dictionary else {}
+	var key := "%d,%d" % [c.x, c.y]
+	if value == null:
+		if not table.has(key): return
+		table.erase(key)
+	else: table[key] = value
+	if table.is_empty(): _drop("footing")
+	else: _put("footing", table)
 
 
 func _toggle_cell(c: Vector2i, pressed: bool) -> void:

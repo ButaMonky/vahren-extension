@@ -19,7 +19,7 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 	var cells: Array = draft.get("cells", [])
 	if cells.is_empty():
 		out.append(_p("error", "足元のマスを1つ以上選んでください"))
-	elif not _has_cell(cells, 0, 0):
+	elif not has_cell(cells, 0, 0):
 		out.append(_p("warn", "左上のマス（置いた位置）が足元に入っていません。置いた所から離れた所を占めます"))
 	var has_art := draft.has("image") or draft.has("atlas") or draft.has("block") or draft.has("paint") or draft.has("anim")
 	if not has_art:
@@ -48,6 +48,19 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		out.append(_p("info", "燃え始める体力が壊れかけ以上なので、壊れかけを通らずに燃え始めます"))
 	if draft.has("burn_rate") and not draft.get("scenery", false):
 		out.append(_p("warn", "燃える速さは景観物だけに効きます（ほかの物は攻撃でだけ体力が減ります）"))
+	if draft.get("ghost", false):
+		var ignored: Array = []
+		for spec in [["hp", "体力"], ["walkable", "足場"], ["footing", "マスごとの足場"], ["gate", "門"], ["siege_target", "攻める目標"]]:
+			if draft.get(spec[0], false): ignored.append(spec[1])
+		if not bool(draft.get("passable", true)): ignored.append("通れない")
+		if not ignored.is_empty():
+			out.append(_p("warn", "触れない物なので、%s は戦闘で効きません" % "・".join(ignored)))
+	var footing: Variant = draft.get("footing", {})
+	if footing is Dictionary:
+		for key: String in footing:
+			var parts := key.split(",")
+			if parts.size() != 2 or not has_cell(cells, int(parts[0]), int(parts[1])):
+				out.append(_p("warn", "マスごとの足場「%s」が足元の形に入っていません" % key))
 	if draft.get("walkable", false) and int(draft.get("height", 0)) <= 0 and int(draft.get("lift", 0)) <= 0:
 		out.append(_p("warn", "高さ0の足場は地面と同じです。上に乗せるなら高さを上げてください"))
 	if String(draft.get("gate", "")) == "own":
@@ -106,11 +119,30 @@ static func state_props(draft: Dictionary, id: String, state: String, defs: Dict
 		"walkable": bool(draft.get("walkable", false)), "height": int(draft.get("height", 0)), "hidden": false}
 
 
+# 下見のマスごとの通り方：足元のマス → [種類（walk/pass/block）, 足場の高さ]。
+# 物全体の性質（view の walkable・passable・height）に、定義の footing（壊れた姿では使わない）を重ねる。
+static func cell_kinds(def: Dictionary, view: Dictionary) -> Dictionary:
+	var out := {}
+	var whole := "walk" if view.get("walkable", false) else ("pass" if view.get("passable", true) else "block")
+	var footing: Variant = def.get("footing", {}) if String(view.get("state", "normal")) != "broken" else {}
+	for c in def.get("cells", [[0, 0]]):
+		var at := Vector2i(int(c[0]), int(c[1]))
+		var kind := whole
+		var top := int(view.get("height", 0))
+		var v: Variant = footing.get("%d,%d" % [at.x, at.y]) if footing is Dictionary else null
+		if v is String and v in ["block", "pass"]: kind = v
+		elif v is int or v is float:
+			kind = "walk"
+			top = int(v)
+		out[at] = [kind, top]
+	return out
+
+
 static func _p(level: String, text: String) -> Dictionary:
 	return {"level": level, "text": text}
 
 
-static func _has_cell(cells: Array, x: int, y: int) -> bool:
+static func has_cell(cells: Array, x: int, y: int) -> bool:
 	for c in cells:
 		if c is Array and c.size() >= 2 and int(c[0]) == x and int(c[1]) == y: return true
 	return false

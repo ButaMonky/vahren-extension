@@ -30,7 +30,7 @@ func setup(map) -> void:
 	_rng.seed = int(map.variation_seed) ^ 0x5343454e
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
-		if not def.get("scenery", false) or not def.has("hp"): continue
+		if not def.get("scenery", false) or not def.has("hp") or def.get("ghost", false): continue
 		var number := list.size()
 		var a: Array = def.get("anchor", [0.5, 0.5])
 		var pos := Vector2(float(ob.x) + float(a[0]) + float(ob.dx), float(ob.y) + float(a[1]) + float(ob.dy))

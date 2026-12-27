@@ -48,7 +48,7 @@ func _type_key(ob: Dictionary) -> Variant:
 func add_types(map, types: Array, type_ids: Array) -> void:
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
-		if not def.has("hp") or def.get("scenery", false):
+		if not def.has("hp") or def.get("scenery", false) or def.get("ghost", false):
 			continue
 		var key: Variant = _type_key(ob)
 		if _type_of.has(key):
@@ -75,7 +75,7 @@ func add_types(map, types: Array, type_ids: Array) -> void:
 func add_units(map, after_switch := false) -> void:
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
-		if not def.has("hp") or def.get("scenery", false):
+		if not def.has("hp") or def.get("scenery", false) or def.get("ghost", false):
 			continue
 		var anchor: Array = def.get("anchor", [0.5, 0.5])
 		var p := Vector2(float(ob["x"]) + float(anchor[0]), float(ob["y"]) + float(anchor[1]))
@@ -127,7 +127,7 @@ func checkpoint_state() -> Array:
 func bind_checkpoint_start(map, rows: Array, registered: Dictionary) -> void:
 	_type_of = registered.duplicate()
 	for ob: Dictionary in map.objects:
-		if not ob.def.has("hp") or ob.def.get("scenery", false):
+		if not ob.def.has("hp") or ob.def.get("scenery", false) or ob.def.get("ghost", false):
 			continue
 		var row: Array = rows[list.size()]
 		var team := int(ob.get("team", 2))

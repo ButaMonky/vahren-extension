@@ -1553,12 +1553,11 @@ func _index_core(id: String, h: int, skip: int, free: bool, pending: Array = [])
 			if existing.id == id:
 				repeated[Vector3i(existing.x, existing.y, 0)] = true
 			continue
-		var walkable := bool(map.obj_props(existing).get("walkable", false))
-		for cell in map.object_cells(existing):
-			if walkable:
-				support[cell] = int(existing.base) + map.object_height(existing)
+		for e: Array in map.object_footprint(existing):
+			if e[1] == "walk":
+				support[e[0]] = int(existing.base) + int(e[2])
 			else:
-				occupied[cell] = true
+				occupied[e[0]] = true
 		if existing.id == id:
 			repeated[Vector3i(existing.x, existing.y, map.object_height(existing))] = true
 	return {"occupied": occupied, "repeated": repeated, "support": support, "level": level}
@@ -1570,11 +1569,11 @@ func _record_placement(index: Dictionary, ob: Dictionary, cells: Array[Vector2i]
 	if ob.def.get("decal", false) or map.overlaps_freely(ob): return
 	var base := 0
 	for cell in cells: base = maxi(base, int(index.support.get(cell, 0)))
-	for cell in cells:
-		if ob.def.get("walkable", false):
-			index.support[cell] = base + map.object_height(ob)
+	for e: Array in map.object_footprint(ob):
+		if e[1] == "walk":
+			index.support[e[0]] = base + int(e[2])
 		else:
-			index.occupied[cell] = true
+			index.occupied[e[0]] = true
 
 
 # 下見の理由を確定時の判定にも使い、占有範囲の一部だけが空白や選択外の場合も防ぐ。
