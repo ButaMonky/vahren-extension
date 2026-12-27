@@ -4771,7 +4771,7 @@ func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary
 
 # 人材のほかの攻撃の技（#1112、部隊の欄 leader_extra_skills。SquadAuthoring.apply_person が作る）のうち、
 #   classic が真なら原作式の技、偽なら新方式の攻撃の技だけを、並び順のまま limit 件まで返す。
-#   原作式は {"skill", "classic", "id"}、新方式は {"skill", "followup"}。方式の違う技は使えないので1回だけ警告して飛ばす。
+#   原作式は {"skill", "classic", "id"}、新方式は {"id", "skill", "followup"}。方式の違う技は使えないので1回だけ警告して飛ばす。
 #   have：型に既に付けた技の ID。同じ ID の技は足さない（#2834 D。兵種の技と人材のほかの技が重なると、同じ技が
 #   枠（主1＋ほか31）を食って後ろの技が落ちていた）。名前が違う技・別の変種（#2295）は ID が違うのでまとめない。
 func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catalog: Dictionary, limit: int,
