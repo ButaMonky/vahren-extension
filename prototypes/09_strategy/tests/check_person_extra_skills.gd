@@ -20,6 +20,7 @@ const EV_HIT := 0
 func _run() -> void:
 	_helpers()
 	_chapter_and_save()
+	_replace_main()
 	if _check_native():
 		_battle_new_style()
 		_battle_classic()
@@ -115,6 +116,31 @@ func _chapter_and_save() -> void:
 	_check(String(Authoring.validate(sample)).is_empty(), "作品の検査：攻撃の技を並べた人材は通る")
 	first.battle_extra_skills = ["b04_heal"]
 	_check(String(Authoring.validate(sample)).contains("回復"), "作品の検査：回復の技をほかの技に入れると誤り")
+
+
+# #2834 B：章の Lua で1つ目の技を替えると、前の1つ目の技は持っていない扱いになる（同じ Lua の中と、直後の条件の両方）。
+func _replace_main() -> void:
+	var doc: Dictionary = Loader.load_json("res://data/strategy/rebuilt_pass.json")
+	doc.battle_skills = _sample_skills()
+	var core = Strategy.make_core(doc)
+	core.new_game(957)
+	var mio: Dictionary = core.persons.mio
+	mio.battle_skill = "b04_mark"
+	mio.battle_extra_skills = ["b04_dispel"]
+	var money := int(mio.get("money", 0))
+	var flow := Flow.new()
+	flow.apply_world_changes = core.apply_world_changes
+	flow.world_state = func(): return _facts(core)
+	var held := "not person_has_skill('mio','b04_mark') and person_has_skill('mio','b04_volley') and person_has_skill('mio','b04_dispel')"
+	_check(flow.start({"id": "promote", "name": "昇格", "start": "change", "nodes": [
+		{"id": "change", "kind": "lua_effect",
+			"lua": "set_person_combat_form('mio','archer','b04_volley')\nif %s then add_person_money('mio', 5) end" % held, "next": "check"},
+		{"id": "check", "kind": "branch", "lua": "return " + held, "yes": "pass", "no": "fail"},
+		{"id": "pass", "kind": "end", "text": "替わった。"}, {"id": "fail", "kind": "end", "text": "前の技が残った。"}]})
+		and flow.current_id == "pass", "主技の置き換え：直後の条件で前の1つ目の技を持っていない（%s）" % flow.current_id)
+	_check(int(mio.get("money", 0)) == money + 5, "主技の置き換え：同じ Lua の中でも前の1つ目の技を持っていない")
+	_check(_event(core, "set_person_combat_form('mio','archer','')\nif not person_has_skill('mio','b04_volley') then add_person_money('mio', 1) end")
+		and int(mio.get("money", 0)) == money + 6, "主技を空にすると、前の1つ目の技を持っていない")
 
 
 func _facts(core) -> Dictionary:

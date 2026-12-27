@@ -130,6 +130,9 @@ if effect then
         if person_units[id] ~= nil then
             person_units[id] = unit
             if skill ~= nil then
+                -- 前の1つ目の技は、ほかの技には入っていない（1つ目にした技はほかの技から外す）ので、持っていない扱いにする（#2834 B）。
+                local old = person_battle_skills[id]
+                if old ~= nil and old ~= "" and old ~= skill then person_skill_sets[id .. "\t" .. old] = nil end
                 person_battle_skills[id] = skill
                 if skill ~= "" then person_skill_sets[id .. "\t" .. skill] = true end
             end
@@ -682,10 +685,16 @@ func _go(id: String) -> bool:
 			if world_state.is_valid() and (not effect.person_skill_changes.is_empty() or not effect.person_forms.is_empty()):
 				# 次の条件の person_has_skill が、この場面で覚えた・忘れた・昇格で替えた技を読めるようにする。
 				var sets: Dictionary = facts.world.get("person_skill_sets", {}).duplicate()
-				var mains: Dictionary = facts.world.get("person_battle_skills", {})
+				# 昇格で1つ目の技を替えた後の値で読む。前の1つ目の技は持っていない扱いにする（#2834 B）。
+				var mains: Dictionary = facts.world.get("person_battle_skills", {}).duplicate()
 				for row: Array in effect.person_forms:
-					if mains.has(row[0]) and row[2] and not String(row[3]).is_empty():
-						sets[row[0] + "\t" + row[3]] = true
+					if mains.has(row[0]) and row[2]:
+						var old := String(mains[row[0]])
+						if not old.is_empty() and old != row[3]:
+							sets.erase(row[0] + "\t" + old)
+						if not String(row[3]).is_empty():
+							sets[row[0] + "\t" + row[3]] = true
+						mains[row[0]] = row[3]
 				for row: Array in effect.person_skill_changes:
 					if mains.has(row[0]):
 						if row[2]:
