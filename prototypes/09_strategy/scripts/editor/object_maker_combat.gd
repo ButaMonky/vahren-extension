@@ -102,6 +102,15 @@ func _sign_fields(form: VBoxContainer) -> void:
 	var off: Array = s.get("offset", [0, -24]) if s.get("offset") is Array else [0, -24]
 	maker._number("ObjectMakerSignX", "文字のずれ（横）", float(off[0]), -200, 200, func(v: float): _set_offset(0, v))
 	maker._number("ObjectMakerSignY", "文字のずれ（縦）", float(off[1]), -300, 100, func(v: float): _set_offset(1, v))
+	maker._check("ObjectMakerSignVertical", "縦書き", bool(s.get("vertical", false)), func(on: bool): set_sign("vertical", true if on else null))
+	maker._number("ObjectMakerSignAngle", "傾き（度）", float(s.get("angle", 0)), -90, 90, func(v: float): set_sign("angle", null if is_zero_approx(v) else int(v)))
+	if bool(maker.draft.get("directional", false)):
+		form.add_child(maker.editor.make_note("向きがある物は、下見の向き（上の帯）ごとに文字のずれを変えられます。向き 0 は上のずれです。"))
+		var d := str(maker.sprite_tools.dir)
+		var dirs: Dictionary = s.get("dir_offsets", {}) if s.get("dir_offsets") is Dictionary else {}
+		var doff: Array = dirs.get(d, off) if dirs.get(d) is Array else off
+		maker._number("ObjectMakerSignDirX", "下見の向きのずれ（横）", float(doff[0]), -200, 200, func(v: float): _set_dir_offset(0, v))
+		maker._number("ObjectMakerSignDirY", "下見の向きのずれ（縦）", float(doff[1]), -300, 100, func(v: float): _set_dir_offset(1, v))
 
 
 func set_sign(key: String, value: Variant) -> void:
@@ -110,6 +119,20 @@ func set_sign(key: String, value: Variant) -> void:
 	else: s[key] = value
 	if not s.has("text"): maker._drop("sign")
 	else: maker._put("sign", s)
+
+
+func _set_dir_offset(axis: int, v: float) -> void:
+	var d := str(maker.sprite_tools.dir)
+	if d == "0":
+		_set_offset(axis, v)
+		return
+	var s: Dictionary = maker.draft.get("sign", {}) if maker.draft.get("sign") is Dictionary else {}
+	var dirs: Dictionary = (s.get("dir_offsets", {}) as Dictionary).duplicate(true) if s.get("dir_offsets") is Dictionary else {}
+	var base: Array = s.get("offset", [0, -24]) if s.get("offset") is Array else [0, -24]
+	var off: Array = (dirs.get(d, base) as Array).duplicate()
+	off[axis] = int(v)
+	dirs[d] = off
+	set_sign("dir_offsets", dirs)
 
 
 func _set_offset(axis: int, v: float) -> void:

@@ -2322,7 +2322,7 @@ func _add_child_statics() -> void:
 func look_for(def: Dictionary) -> String:
 	var kind := String(sim.weather.kind) if sim.get("weather") != null else ""
 	var season := String(sim.season) if sim.get("season") != null else ""
-	return ObjectStates.look_of(def, kind, darkness >= ObjectChildren.NIGHT, season)
+	return ObjectStates.look_of(def, kind, darkness >= ObjectChildren.NIGHT, season, darkness >= ObjectStates.EVENING)
 
 
 var _look_sig := ""
@@ -2342,7 +2342,7 @@ func _looks_changed() -> bool:
 
 
 func _current_look_sig() -> String:
-	return "%s|%s|%s" % [sim.weather.kind if sim.get("weather") != null else "", darkness >= ObjectChildren.NIGHT, sim.season if sim.get("season") != null else ""]
+	return "%s|%s|%s|%s" % [sim.weather.kind if sim.get("weather") != null else "", darkness >= ObjectChildren.NIGHT, darkness >= ObjectStates.EVENING, sim.season if sim.get("season") != null else ""]
 
 
 # 子の粒（煙・火）を、出す条件に合わせて出し入れする

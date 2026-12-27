@@ -52,6 +52,11 @@ func _initialize() -> void:
 	var sign := Signs.sign_of({"sign": {"text": "宿屋\n二階", "color": "#ffcc00", "size": 14, "offset": [2, -40]}})
 	_check(sign.text == "宿屋\n二階" and sign.size == 14 and sign.offset == Vector2(2, -40) and sign.outline, "看板の設定を読む")
 	_check(Signs.sign_of({"sign": {"text": "  "}}).is_empty(), "空の看板は描かない")
+	var sdef := {"sign": {"text": "宿屋", "offset": [0, -30], "dir_offsets": {"1": [8, -20]}, "vertical": true, "angle": 15}}
+	var own := Signs.sign_of(sdef, {"sign_text": "酒場", "dir": 1})
+	_check(own.text == "酒場" and own.offset == Vector2(8, -20) and own.vertical and is_equal_approx(own.angle, 15.0), "置いた物の文字と向きのずれ・縦書き・傾き")
+	_check(Signs.sign_of(sdef, {"dir": 2}).offset == Vector2(0, -30) and Signs.sign_of(sdef, {"dir": 2}).text == "宿屋", "ずれの無い向きは基本のずれ、文字は素材の文字")
+	_check(Signs.sign_of({"sign": {"text": ""}}, {"sign_text": "臨時"}).text == "臨時", "素材の文字が空でも置いた物の文字で描く")
 	# 検査
 	var list := Check.problems({"name": "樽", "cells": [[0, 0]], "image": "x.png", "break_blast": {"radius": 2, "damage": 9}, "cover": 40}, "b", {}, {})
 	_check(list.any(func(p): return String(p.text).contains("爆発")) and list.any(func(p): return String(p.text).contains("遮蔽")), "体力 0 の爆発と記録だけの遮蔽を知らせる")

@@ -217,6 +217,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 			var event_name := String(o.event_name).strip_edges()
 			if not event_name.is_empty():
 				ob["event_name"] = event_name
+		if o.get("sign_text") is String and String(o.sign_text) != "":
+			ob["sign_text"] = String(o.sign_text)   # 置いた看板ごとの文字（定義の sign の文字より先）
 		objects.append(ob)
 	rebuild_objects()
 	auto_placement = ClassDB.instantiate("AutoPlacementNative")
@@ -1306,6 +1308,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 			o.prefab_pose = ob.prefab_pose.duplicate()
 		if ob.has("event_name"):
 			o["event_name"] = ob.event_name
+		if ob.has("sign_text"):
+			o["sign_text"] = ob.sign_text
 		objs.append(o)
 	var pts := {}
 	for k in points:

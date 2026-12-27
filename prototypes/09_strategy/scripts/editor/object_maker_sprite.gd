@@ -100,7 +100,7 @@ func look_texture() -> Array:
 	var night := look == "night"
 	var weather := look if look in ["rain", "snow", "storm"] else ""
 	var season := look if look in ["spring", "summer", "autumn", "winter"] else ""
-	var chosen := ObjectStates.look_of(maker.draft, weather, night, season)
+	var chosen := ObjectStates.look_of(maker.draft, weather, night, season, look == "evening")
 	if chosen == "": return []
 	var e: Dictionary = maker.draft.looks[chosen]
 	return _texture_of(String(e.get("image", "")), e.get("foot", maker.draft.get("foot", [0, 0])))
