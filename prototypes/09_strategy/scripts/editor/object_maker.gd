@@ -8,6 +8,7 @@
 # 地図のマスには描き込まない。保存すると地図の物の定義を読み直す。
 extends VBoxContainer
 
+const ChildrenSection := preload("res://scripts/editor/object_maker_children.gd")
 const ObjectTrial := preload("res://scripts/editor/object_trial.gd")
 const StatesSection := preload("res://scripts/editor/object_maker_states.gd")
 const Library := preload("res://scripts/library.gd")
@@ -68,6 +69,7 @@ var _report_dialog := FileDialog.new()
 var _last_audit := {}
 var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
+var children_section            # 子の物とエフェクト（object_maker_children.gd）
 var _trial_dialog := ConfirmationDialog.new()
 var trial_options := ObjectTrial.defaults()   # 試しの戦場の選び（開いている間は覚えておく）
 
@@ -124,6 +126,17 @@ class ObjectPreview extends Control:
 		if tex != null:
 			var foot: Vector2 = view.foot
 			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
+		# 子の物（いつも出る子は濃く、条件つきの子は薄く）と粒の子の印
+		for item: Dictionary in maker.children_section.preview_items(state, CELL):
+			var at: Vector2 = anchor + (item.offset as Vector2) * Z
+			var tint := Color(1, 1, 1, 1.0 if item.when == "always" else 0.55)
+			if item.has("texture"):
+				var ct: Texture2D = item.texture
+				draw_texture_rect(ct, Rect2(at - (item.foot as Vector2) * Z, ct.get_size() * Z), false, tint)
+			else:
+				var c := Color("#9aa0a6") if item.effect == "smoke" else Color("#ff9a40")
+				draw_circle(at, 7.0, Color(c.r, c.g, c.b, tint.a * 0.8))
+				draw_string(font, at + Vector2(9, 4), "煙" if item.effect == "smoke" else "火", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 		# 明かりのある物は、暗い戦場での照らし方を重ねて見せる（壊れた姿では消える）
 		var light: Dictionary = maker.Lights.light_of(def)
 		if not light.is_empty() and not view.hidden and not view.state in ["broken", "burnt"]:
@@ -359,6 +372,7 @@ func setup(ed) -> void:
 	_link_dialog.file_selected.connect(func(path: String): import_link_image(_link_target, path))
 	add_child(_link_dialog)
 	states_section = StatesSection.new(self)
+	children_section = ChildrenSection.new(self)
 
 
 # モードのタブから開く。前に開いていた世界と物を保つ。
@@ -1065,6 +1079,7 @@ func _show_record() -> void:
 	_loop_fields(anim_ids, motion_sources)
 	_transition_fields()
 	states_section.build(_form)
+	children_section.build(_form)
 	_form.add_child(editor.make_note("コマ送りの絵は「素材」から取り込めます。Pixelorama からの書き出しにも対応しています。"))
 
 

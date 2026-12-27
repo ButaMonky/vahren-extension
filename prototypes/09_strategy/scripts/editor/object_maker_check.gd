@@ -91,6 +91,19 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 			var e: Variant = states[st]
 			if e is Dictionary and (e as Dictionary).has("cells") and ((e as Dictionary).cells as Array).is_empty():
 				out.append(_p("error", "%sの占めるマスが空です" % STATE_NAMES.get(st, st)))
+	var kids: Variant = draft.get("children", [])
+	if kids is Array:
+		for spec: Variant in kids:
+			if not spec is Dictionary: continue
+			if spec.has("id"):
+				var cid := String(spec.id)
+				if cid == id: out.append(_p("error", "子の物に自分自身は付けられません"))
+				elif not defs.has(cid): out.append(_p("warn", "子の物「%s」が見つかりません（戦闘では出ません）" % cid))
+				elif (defs[cid] as Dictionary).has("children"): out.append(_p("warn", "子の物「%s」にも子があります。子の子は出ません" % cid))
+			elif not String(spec.get("effect", "")) in ["smoke", "fire"]:
+				out.append(_p("warn", "子に物の ID か煙・火のどちらかを選んでください"))
+			if String(spec.get("when", "always")) in ["burning", "broken"] and int(draft.get("hp", 0)) <= 0:
+				out.append(_p("warn", "体力が0（壊れない）なので、燃えている間・壊れた後の子は出ません"))
 	var transitions: Variant = draft.get("transitions", {})
 	if transitions is Dictionary:
 		for state: String in transitions:

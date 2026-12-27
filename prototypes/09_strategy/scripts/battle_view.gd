@@ -12,6 +12,7 @@
 #  - ユニットや飾りは、斜面の高さに沿って上下する
 extends Node2D
 
+const ObjectChildren := preload("res://scripts/object_children.gd")
 const CollisionLayer := preload("res://scripts/object_collision_layer.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
@@ -1938,6 +1939,8 @@ func _atlas_object_definitions() -> Dictionary:
 		pending.append(String(ob.id))
 		if ob.has("_initial_id"):
 			pending.append(String(ob._initial_id))
+		for spec: Dictionary in ObjectChildren.specs(ob.def):
+			if spec.has("id"): pending.append(String(spec.id))
 	if sim.map.auto_placement != null:
 		pending.append_array(Array(sim.map.auto_placement.type_ids()))
 	var required := {}
@@ -2122,6 +2125,8 @@ func _build_atlas() -> void:
 		_register_object_art(ob, obj_slot, images)
 	for ob in sim.map.objects:
 		_register_object_art(ob, obj_slot, images)
+	for child in sim.map.child_objects:
+		_register_object_art(child, obj_slot, images)
 	# 棚に並べるように詰める（横幅は atlas_width で決める、高さは足りるだけ）
 	var aw := atlas_width(images.map(func(e: Array) -> Vector2i: return (e[0] as Image).get_size()))
 	var x0 := 1
@@ -2275,7 +2280,64 @@ func _add_statics() -> void:
 		var box := solid_box(ob)
 		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
 			batcher.set_last_static_order(box.x + box.y - 0.6)
+	_add_child_statics()
 	_send_no_reveal()
+
+
+# 物に付けた子の物（object_children.gd）：親のすぐ手前の奥行きで描く。出す条件（夜だけ・壊れた後など）に合う子だけ
+var _children_night := false
+
+
+func _add_child_statics() -> void:
+	_children_night = darkness >= ObjectChildren.NIGHT
+	for child: Dictionary in sim.map.child_objects:
+		if not ObjectChildren.visible(child, darkness): continue
+		var key := ob_key(child)
+		if not _obj_slot.has(key): continue
+		var parent: Dictionary = child._parent
+		var pp := _object_render_anchor(parent)
+		var p := _object_render_anchor(child)
+		var foot: Vector2 = batcher_foot(key, child.def)
+		var at := world(p.x, p.y, renderer.ground_at(pp.x, pp.y) + float(parent.get("base", 0)) + float(sim.map.object_lift(child))) - foot
+		var depth := pp.x + pp.y + 0.02
+		var margin := 0.6
+		for c in parent.def.get("cells", [[0, 0]]): margin = maxf(margin, float(int(c[0]) + int(c[1])) + 1.2)
+		if bool(child.def.get("above", false)):
+			depth = minf(depth + 30.0, 254.0)
+			margin = 0.05
+		batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
+
+
+# 子の粒（煙・火）を、出す条件に合わせて出し入れする
+var _child_fx := {}   # 子の辞書 → 粒の配列
+
+
+func _sync_child_effects() -> void:
+	if sim.map.child_effects.is_empty() and _child_fx.is_empty(): return
+	var alive := {}
+	for child: Dictionary in sim.map.child_effects:
+		alive[child] = true
+		var on := ObjectChildren.visible(child, darkness)
+		if on and not _child_fx.has(child): _child_fx[child] = _make_child_fx(child)
+		if _child_fx.has(child):
+			for n in _child_fx[child]:
+				if is_instance_valid(n): (n as GPUParticles2D).emitting = on
+	for child in _child_fx.keys():
+		if not alive.has(child):
+			for n in _child_fx[child]:
+				if is_instance_valid(n): n.queue_free()
+			_child_fx.erase(child)
+
+
+func _make_child_fx(child: Dictionary) -> Array:
+	var parent: Dictionary = child._parent
+	var p := Vector2(float(child.x) + 0.5 + float(child.dx), float(child.y) + 0.5 + float(child.dy))   # 親の置き位置＋ずれ
+	var probe := {"def": {"cells": [[0, 0]]}, "x": p.x - 0.5, "y": p.y - 0.5, "dx": 0.0, "dy": 0.0, "base": float(parent.get("base", 0)) + float(child.lift)}
+	var made := _make_fire(probe)
+	if String(child._effect) == "smoke":
+		(made[0] as Node).queue_free()   # 煙だけ
+		made = [made[1]]
+	return made
 
 
 # 固い物（通れず、足場でもなく、浮かせていない物）の足元の四角 (x0, y0, x1, y1)。当てはまらなければ z が -1。
@@ -2445,6 +2507,9 @@ func _send_no_reveal() -> void:
 		if ob.def.get("decal", false) or not keeps_shape(ob): continue
 		var key := ob_key(ob)
 		if _obj_slot.has(key) and not keep.has(_kind_of[_obj_slot[key]]): keep.append(_kind_of[_obj_slot[key]])
+	for child in sim.map.child_objects:   # 子の物は網点で抜かない（親と一緒に見せる）
+		var ckey := ob_key(child)
+		if _obj_slot.has(ckey) and not keep.has(_kind_of[_obj_slot[ckey]]): keep.append(_kind_of[_obj_slot[ckey]])
 	for id in sim.map.object_defs:
 		var def = sim.map.object_defs[id]
 		if typeof(def) != TYPE_DICTIONARY or not keeps_shape({"id": id, "def": def, "h": -1, "dir": 0, "state": ""}): continue
@@ -2701,6 +2766,8 @@ func batcher_foot(key: String, def: Dictionary) -> Vector2:
 
 # 物の絵がアトラスにそろっているか（エディターで新しい高さの城壁を置いたときなど）
 func batch_has_all_objects() -> bool:
+	for child in sim.map.child_objects:
+		if not _obj_slot.has(ob_key(child)): return false
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
 		if ob["def"].get("scenery", false) and ob.get("state", "") == "broken": continue
@@ -3079,7 +3146,8 @@ func _advance_loops() -> bool:
 
 
 func advance(delta: float) -> void:
-	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty:
+	var children_changed: bool = not sim.map.child_objects.is_empty() and (darkness >= ObjectChildren.NIGHT) != _children_night
+	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
 		else: _add_statics()
@@ -3088,6 +3156,7 @@ func advance(delta: float) -> void:
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	if object_lights != null: object_lights.update_lights(darkness, anim_time)
+	_sync_child_effects()
 	_hp_layer.queue_redraw()
 	if _status_layer != null:
 		_status_layer.queue_redraw()
