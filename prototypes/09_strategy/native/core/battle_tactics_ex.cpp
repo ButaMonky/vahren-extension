@@ -50,17 +50,25 @@ struct SquadTacticsEx final : SquadTactics {
 	}
 
 	int choose_target(Battle &b, Unit &u, Squad &sq, const UnitType &t, float lunge) const override {
-		float r = b.rules.engage_radius + (t.ranged ? t.reach : lunge);
-		// 複数の技（#1797）：ほかの技のうち一番遠くまで届く技の距離で敵を探す。
+		// 1つの技で敵を探す距離：遠くの技は届く距離、近接は突きの距離。光線は前へ・横へのずれと幅も足す。
+		auto radius_of = [&b](const UnitType &p, float step) {
+			float r = b.rules.engage_radius + (p.ranged ? p.reach : step);
+			if (p.instant_beam.width > 0) {
+				const InstantBeamDef &beam = p.instant_beam;
+				r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
+			}
+			return r;
+		};
+		float r = radius_of(t, lunge);
+		// 複数の技（#1797・#1112）：ほかの技のうち一番遠くまで届く技の距離で敵を探す。
+		// #2834：ほかの技の光線・固定の突きも主技と同じ規則で数える（今までは届く距離だけで、届くのに拾えない敵があった）。
+		//   突きの距離は、届くかの判定（battle_unit.cpp の update_unit）と同じ：原作式は主技の突き、新方式は技ごとの突き。
 		for (int alt : t.classic_alternates) {
-			if (b.types[alt].ranged) r = std::max(r, b.rules.engage_radius + b.types[alt].reach);
+			r = std::max(r, radius_of(b.types[alt], lunge));
 		}
-		for (int alt : t.skill_alternates) {   // 新方式のほかの技（#1112）も同じ
-			if (b.types[alt].ranged) r = std::max(r, b.rules.engage_radius + b.types[alt].reach);
-		}
-		if (t.instant_beam.width > 0) {
-			const InstantBeamDef &beam = t.instant_beam;
-			r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
+		for (int alt : t.skill_alternates) {
+			const UnitType &p = b.types[alt];
+			r = std::max(r, radius_of(p, u.fly || p.ranged ? 0.0f : p.fixed_strike.lunge_distance));
 		}
 		const int tgt = b.nearest_enemy(u, r);
 		u.target = tgt;
