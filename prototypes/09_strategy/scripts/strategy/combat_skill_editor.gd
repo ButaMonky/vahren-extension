@@ -4553,7 +4553,11 @@ func _clear() -> void:
 			edited.emit()
 	elif Skill.person_forget_skill(person, _active):
 		edited.emit()
-	elif person.erase("battle_skill"):
+	# 1つ目の技は、選んでいる技と同じとき、または技が見つからないときだけ外す。
+	# 前は無条件だったので、ほかの技を外した後にもう一度押すと1つ目まで消えた（#2834 E）。
+	elif person.has("battle_skill") and (person.battle_skill == _active \
+			or not scenario.get("battle_skills", {}).has(person.battle_skill)):
+		person.erase("battle_skill")
 		edited.emit()
 	_status()
 
