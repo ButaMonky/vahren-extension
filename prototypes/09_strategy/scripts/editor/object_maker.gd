@@ -8,6 +8,8 @@
 # 地図のマスには描き込まない。保存すると地図の物の定義を読み直す。
 extends VBoxContainer
 
+const ObjectStates := preload("res://scripts/object_states.gd")
+const SpriteTools := preload("res://scripts/editor/object_maker_sprite.gd")
 const Manage := preload("res://scripts/editor/object_maker_library.gd")
 const ChildrenSection := preload("res://scripts/editor/object_maker_children.gd")
 const ObjectTrial := preload("res://scripts/editor/object_trial.gd")
@@ -71,6 +73,7 @@ var _last_audit := {}
 var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
 var children_section            # 子の物とエフェクト（object_maker_children.gd）
+var sprite_tools                # 絵の道具（object_maker_sprite.gd）
 var visible_ids: Array = []     # 一覧に今出ている物（検索に当たった物）。まとめて変えるときの対象
 var _bulk_edit := ConfirmationDialog.new()
 var _recovery := ConfirmationDialog.new()
@@ -86,7 +89,7 @@ class ObjectPreview extends Control:
 	var maker
 	var state := "normal"
 	const CELL := Vector2(32, 16)
-	const Z := 3.0
+	var Z := 3.0   # 下見の拡大（絵の道具の＋－で変える）
 	var _dragging := false
 	var _rest := Vector2.ZERO
 
@@ -104,6 +107,13 @@ class ObjectPreview extends Control:
 
 	func _draw() -> void:
 		if maker == null or maker.draft.is_empty(): return
+		var sp = maker.sprite_tools
+		if sp.background == "checker":
+			for y in range(0, int(size.y), 12):
+				for x in range(0, int(size.x), 12):
+					draw_rect(Rect2(x, y, 12, 12), sp.background_color(Vector2i(x, y)))
+		else:
+			draw_rect(Rect2(Vector2.ZERO, size), sp.background_color(Vector2i.ZERO))
 		var view: Dictionary = maker.state_view(state)
 		var def: Dictionary = view.def
 		var cells: Array = def.get("cells", [[0, 0]])
@@ -132,6 +142,28 @@ class ObjectPreview extends Control:
 		if tex != null:
 			var foot: Vector2 = view.foot
 			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
+		# 兵の大きさの目安（隣のマスに、兵の背丈くらいの人の形）
+		if sp.show_soldier:
+			var sp_at := anchor + Vector2(CELL.x * 1.0, CELL.y * 1.0) * Z
+			var body := Rect2(sp_at + Vector2(-5, -30) * Z, Vector2(10, 22) * Z)
+			draw_rect(body, Color(0.24, 0.48, 0.88, 0.85))
+			draw_circle(sp_at + Vector2(0, -34) * Z, 5.0 * Z, Color(0.95, 0.82, 0.68, 0.9))
+			draw_line(sp_at + Vector2(-3, -8) * Z, sp_at + Vector2(-3, 0) * Z, Color(0.2, 0.2, 0.25), 2.0 * Z)
+			draw_line(sp_at + Vector2(3, -8) * Z, sp_at + Vector2(3, 0) * Z, Color(0.2, 0.2, 0.25), 2.0 * Z)
+		# 状態を並べて見る（下の帯に、通常・壊れかけ・燃える・壊れた・燃え尽きた の小さな絵）
+		if sp.show_strip:
+			var x0 := 12.0
+			for st: String in maker.Check.STATES:
+				var v: Dictionary = maker.state_view(st)
+				var t: Texture2D = v.texture
+				var box := Rect2(Vector2(x0, size.y - 120), Vector2(80, 80))
+				draw_rect(box, Color(0, 0, 0, 0.35))
+				if t != null:
+					var k := minf(76.0 / t.get_width(), 76.0 / t.get_height())
+					var sz := t.get_size() * minf(k, 2.0)
+					draw_texture_rect(t, Rect2(box.position + (box.size - sz) * 0.5, sz), false)
+				draw_string(font, box.position + Vector2(2, 94), maker.Check.STATE_NAMES[st], HORIZONTAL_ALIGNMENT_LEFT, 80, 12, Color("#d8dee4"))
+				x0 += 88.0
 		# 子の物（いつも出る子は濃く、条件つきの子は薄く）と粒の子の印
 		for item: Dictionary in maker.children_section.preview_items(state, CELL):
 			var at: Vector2 = anchor + (item.offset as Vector2) * Z
@@ -348,6 +380,8 @@ func setup(ed) -> void:
 		sb.pressed.connect(show_state.bind(st))
 		states.add_child(sb)
 	center.add_child(states)
+	sprite_tools = SpriteTools.new(self)
+	center.add_child(sprite_tools.toolbar())
 	_preview.name = "ObjectMakerPreview"
 	_preview.maker = self
 	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -850,6 +884,16 @@ func state_view(state: String) -> Dictionary:
 			view.texture = own[0]
 			view.foot = own[1]
 			return view
+	if view.state == "normal" and sprite_tools != null and sprite_tools.dir != 0:
+		var de: Dictionary = ObjectStates.dir_extra(draft, sprite_tools.dir)
+		if de.has("cells"):   # 向きで占めるマスが変わる物は、下見のマスも合わせる
+			view.def = draft.duplicate()
+			view.def["cells"] = de.cells
+		var turned: Array = sprite_tools.dir_texture()   # 下見の向きの絵
+		if not turned.is_empty():
+			view.texture = turned[0]
+			view.foot = turned[1]
+			return view
 	var tex := preview_texture()
 	if tex == null: return view
 	var foot := _draft_foot(tex)
@@ -996,7 +1040,14 @@ func _show_record() -> void:
 	import.tooltip_text = "PNG を選ぶと、この物の絵になります（足元は絵の下の真ん中）"
 	import.pressed.connect(func(): _image_dialog.popup_centered_ratio(0.6))
 	_form.add_child(import)
+	var trim := Button.new()
+	trim.name = "ObjectMakerTrim"
+	trim.text = "余白を切る"
+	trim.tooltip_text = "取り込んだ絵のまわりの透明な所を切り、足元の点を合わせます（絵のファイルを書き換えます）"
+	trim.pressed.connect(func(): sprite_tools.trim_margins())
+	_form.add_child(trim)
 	_foot_section()
+	sprite_tools.build_dirs(_form)
 	_form.add_child(_heading("足元の形（占めるマス）と足場"))
 	_form.add_child(editor.make_note("押して切り替えます。左上のマスが置いた位置です。「押したマスを」で、マスごとに足場の高さ・通れない・通れるを決められます（城壁の上だけ歩ける、段々の階段など）。"))
 	var tool_row := HBoxContainer.new()
@@ -1061,7 +1112,9 @@ func _show_record() -> void:
 	_check("ObjectMakerBlocksShots", "弓や鉄砲の射線をさえぎる（記録だけ。まだゲームでは効きません）", bool(draft.get("blocks_shots", false)), func(b):
 		if b: _put("blocks_shots", true)
 		else: _drop("blocks_shots"))
-	_check("ObjectMakerDirectional", "向きがある", bool(draft.get("directional", false)), func(b): _put("directional", b))
+	_check("ObjectMakerDirectional", "向きがある", bool(draft.get("directional", false)), func(b):
+		_put("directional", b)
+		_show_record.call_deferred())
 	_check("ObjectMakerOverlap", "ほかの物と同じマスに重ねて置ける", bool(draft.get("overlap", false)), func(b):
 		if b: _put("overlap", true)
 		else: draft.erase("overlap"); _put("name", draft.get("name", "")))

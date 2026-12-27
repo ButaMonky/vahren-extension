@@ -70,9 +70,31 @@ static func art(def: Dictionary, state: String) -> Array:
 	return [e["_img"], Vector2(float(f[0]), float(f[1]))]
 
 
-# 定義を読むときに、状態の絵を読み込んでおく（folder：世界のフォルダ）
+# 向きごとの絵と占めるマス（定義の dirs。"1"〜"3" の向きに image・foot・cells。向き 0 は定義そのもの）
+static func dir_extra(def: Dictionary, dir: int) -> Dictionary:
+	var d := posmod(dir, 4)
+	if d == 0: return {}
+	var all: Variant = def.get("dirs")
+	if not all is Dictionary: return {}
+	var v: Variant = (all as Dictionary).get(str(d))
+	return v if v is Dictionary else {}
+
+
+# 向きの絵：[Image, 足元] か空
+static func dir_art(def: Dictionary, dir: int) -> Array:
+	var e := dir_extra(def, dir)
+	if not e.has("_img"): return []
+	var f: Array = e.get("foot", def.get("foot", [0, 0]))
+	return [e["_img"], Vector2(float(f[0]), float(f[1]))]
+
+
+# 定義を読むときに、状態の絵と向きの絵を読み込んでおく（folder：世界のフォルダ）
 static func load_images(def: Dictionary, folder: String, loader: Callable) -> void:
-	var all: Variant = def.get("states")
+	for field in ["states", "dirs"]:
+		_load_group(def.get(field), folder, loader)
+
+
+static func _load_group(all: Variant, folder: String, loader: Callable) -> void:
 	if not all is Dictionary: return
 	for st in all:
 		var e: Variant = all[st]
