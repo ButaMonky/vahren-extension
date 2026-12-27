@@ -186,6 +186,7 @@ const FIGURE_FIELDS := {
 }
 const Custom := preload("cutscene_custom_objects.gd")
 const CustomDraw := preload("cutscene_custom_draw.gd")
+const ParticleOutputDraw := preload("cutscene_particle_output_draw.gd")
 const ScreenEffects := preload("cutscene_screen_effects.gd")
 const FRAME_SOURCE_NAMES := {
 	"frame_buffer": "フレームバッファ", "previous_object": "直前オブジェクト",
@@ -595,6 +596,12 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 				return "周辺ボケ光量の縦横比補正を確認してください。"
 			if frame_source.type == "frame_buffer" and (not frame_source.get("keep_alpha") is bool or not frame_source.get("clear_buffer") is bool):
 				return "フレームバッファの設定を確認してください。"
+		if track.has("particle_output"):
+			var output: Variant = track.particle_output
+			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") or track.has("figure") \
+					or track.has("model_object") or track.has("frame_source") or not output is Dictionary \
+					or not output.get("camera") is bool or not output.get("values") is Dictionary:
+				return "パーティクル出力の設定を確認してください。"
 		if track.has("model_object"):
 			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") or track.has("figure"):
 				return "モデルファイルと座標系の設定を確認してください。"
@@ -882,7 +889,7 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 		for parameter: Dictionary in track.get("expression_parameters", []):
 			channels[expression_motion_channel(parameter.id)] = ""
 			channels[expression_progress_channel(parameter.id)] = 0.0
-	if track.has("figure") or track.has("model_object") or track.has("frame_source"):
+	if track.has("figure") or track.has("model_object") or track.has("frame_source") or track.has("particle_output"):
 		channels.erase("figure_outline_size")
 		channels.erase("figure_outline_color")
 	var source: String = track.get("frame_source", {}).get("type", "")
@@ -893,6 +900,9 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 	if track.has("figure"):
 		for field: String in FIGURE_FIELDS:
 			channels[field] = FIGURE_FIELDS[field][4]
+		channels.color = "#ffffffff"
+	if track.has("particle_output"):
+		# パーティクル出力の図形の大きさは設定欄（particle_output）が持つ。色だけは物の項目。
 		channels.color = "#ffffffff"
 	if video_has_audio(track):
 		# 音声付きの動画ファイルは、AviUtl2 の標準再生と同じく音量（倍率）と左右も持つ。
@@ -1459,7 +1469,20 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				"offset": key_time, "pose": pose, "track": track}
 			if kind in GROUP_MATRIX_KINDS and (not group.is_empty() or extra != Transform2D.IDENTITY or not lens.is_empty()):
 				frame.group_transform = matrix
-			if kind == FRAME_CLIP and track.has("figure"):
+			if kind == FRAME_CLIP and track.has("particle_output") and track.particle_output is Dictionary:
+				# パーティクル出力：図形の絵を、配置の段（cutscene_particle_output_draw.gd）が粒の数だけ並べて描く。
+				var output: Dictionary = track.particle_output
+				var scene_fps := Moves.scene_fps(shot)
+				frame["figure"] = ParticleOutputDraw.figure_of(output)
+				frame["blend"] = ParticleOutputDraw.blend_of(output, LAYER_BLENDS, track.get("blend", "normal"))
+				pose.merge(ParticleOutputDraw.figure_pose(output), true)
+				var emitted: Array = [ParticleOutputDraw.placement(output, key_time, _key_horizon(track), scene_fps,
+					hash(str(track.get("split_group", track.id))), roundi(key_origin(track) * scene_fps))]
+				var rest: Variant = pose.get("object_effects", track.get("attached_effects", []))
+				if rest is Array:
+					emitted.append_array(rest)
+				pose.object_effects = emitted
+			elif kind == FRAME_CLIP and track.has("figure"):
 				frame["figure"] = track.figure.duplicate()
 				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP and source is Dictionary and source.get("type") == ScreenEffects.SCAN:
