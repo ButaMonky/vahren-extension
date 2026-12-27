@@ -16,6 +16,7 @@ const BlockArt := preload("res://scripts/block_art.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
 const Check := preload("object_maker_check.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
+const Lights := preload("res://scripts/object_lights.gd")
 const GRID := 6
 
 var editor
@@ -107,6 +108,16 @@ class ObjectPreview extends Control:
 		if tex != null:
 			var foot: Vector2 = view.foot
 			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
+		# 明かりのある物は、暗い戦場での照らし方を重ねて見せる（壊れた姿では消える）
+		var light: Dictionary = maker.Lights.light_of(def)
+		if not light.is_empty() and not view.hidden and view.state != "broken":
+			draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.08, 0.45))
+			var glow: Texture2D = maker.Lights.glow_texture()
+			var px := float(light.radius) * CELL.x * Z
+			var c: Color = light.color
+			var a: float = float(light.strength)
+			var center := anchor - Vector2(0, float(light.height) * Z)
+			draw_texture_rect(glow, Rect2(center - Vector2(px, px * 0.6), Vector2(px * 2.0, px * 1.2)), false, Color(c.r, c.g, c.b, a * 0.8))
 		# 足元の点（絵のこの点が置き位置に来る）
 		draw_circle(anchor, 4.0, Color("#ffd75e"))
 		draw_arc(anchor, 6.0, 0.0, TAU, 16, Color(0, 0, 0, 0.6), 1.5)
@@ -867,6 +878,7 @@ func _show_record() -> void:
 	_check("ObjectMakerAbove", "ユニットや物より手前に描く（立ちのぼる煙など）", bool(draft.get("above", false)), func(b):
 		if b: _put("above", true)
 		else: _drop("above"))
+	_light_fields()
 	_link_section()
 	_form.add_child(_heading("体力（0 なら壊れない）"))
 	_number("ObjectMakerHp", "体力", float(draft.get("hp", 0)), 0, 99999, func(v):
@@ -942,6 +954,39 @@ func _frame_sources() -> Dictionary:
 		var clip: Dictionary = clips[id]
 		result[id] = {"world": clip.world, "frames": int(clip.get("frames", 1)), "tags": clip.get("tags", {})}
 	return result
+
+
+# 明かり（定義の light）：暗い戦場で物のまわりを照らす。壊れると消える。
+func _light_fields() -> void:
+	_form.add_child(_heading("明かり（暗い戦場で照らす。壊れると消える）"))
+	var light: Dictionary = draft.get("light", {}) if draft.get("light") is Dictionary else {}
+	var on := not light.is_empty()
+	_check("ObjectMakerLight", "明かりを付ける（街灯・松明・たき火など）", on, func(b: bool):
+		if b: _put("light", {"radius": 3, "color": "#ffc870", "strength": 0.8})
+		else: _drop("light")
+		_show_record())
+	if not on: return
+	var norm := Lights.light_of(draft)
+	_number("ObjectMakerLightRadius", "照らす半径（マス）", float(norm.radius), 0.5, 32, func(v): _set_light("radius", v), 0.5)
+	_number("ObjectMakerLightStrength", "強さ（0〜1）", float(norm.strength), 0, 1, func(v): _set_light("strength", v), 0.05)
+	_number("ObjectMakerLightFlicker", "ゆらぎ（0〜1。火は 0.3 くらい）", float(norm.flicker), 0, 1, func(v): _set_light("flicker", v), 0.05)
+	_number("ObjectMakerLightHeight", "光の高さ（足元から px）", float(norm.height), -64, 512, func(v): _set_light("height", int(v)))
+	var row := HBoxContainer.new()
+	row.add_child(editor.make_label("光の色"))
+	var pick := ColorPickerButton.new()
+	pick.name = "ObjectMakerLightColor"
+	pick.custom_minimum_size = Vector2(80, 28)
+	pick.color = norm.color
+	pick.color_changed.connect(func(c: Color): _set_light("color", "#" + c.to_html(false)))
+	row.add_child(pick)
+	_form.add_child(row)
+	_form.add_child(editor.make_note("明かりは、マップギミックの「画面の暗さ」で戦場を暗くしたときに見えます。下見では暗くして表示します。"))
+
+
+func _set_light(key: String, value: Variant) -> void:
+	var light: Dictionary = (draft.get("light", {}) as Dictionary).duplicate() if draft.get("light") is Dictionary else {}
+	light[key] = value
+	_put("light", light)
 
 
 # 壊れ方：壊れかけ・燃え始めの体力の割合、燃える速さ、壊れたときの合図、魔守り・属性への耐性。

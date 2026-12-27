@@ -148,6 +148,20 @@ func _initialize() -> void:
 	check("足場を保存できる", maker.save_current())
 	saved = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
 	check("保存した足場", saved.objects.snowman.footing == {"0,0": "block"})
+	# 明かり
+	var lamp: CheckBox = maker.find_child("ObjectMakerLight", true, false)
+	lamp.button_pressed = true
+	await settle()
+	var radius = maker.find_child("ObjectMakerLightRadius", true, false)
+	check("明かりを付けると欄が出る", radius != null and maker.draft.light.radius == 3)
+	if radius != null: radius.value = 5.5
+	check("照らす半径を変えられる", is_equal_approx(float(maker.draft.light.radius), 5.5))
+	check("明かりを保存できる", maker.save_current())
+	saved = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
+	check("保存した明かり", is_equal_approx(float(saved.objects.snowman.light.radius), 5.5))
+	(maker.find_child("ObjectMakerLight", true, false) as CheckBox).button_pressed = false
+	await settle()
+	check("明かりを外すと欄を消す", not maker.draft.has("light") and maker.find_child("ObjectMakerLightRadius", true, false) == null)
 	await finish("物を作るの仕上げ")
 
 

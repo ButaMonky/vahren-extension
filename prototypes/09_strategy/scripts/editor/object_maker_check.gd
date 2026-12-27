@@ -55,6 +55,8 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		if not bool(draft.get("passable", true)): ignored.append("通れない")
 		if not ignored.is_empty():
 			out.append(_p("warn", "触れない物なので、%s は戦闘で効きません" % "・".join(ignored)))
+	if draft.get("light") is Dictionary and float((draft.light as Dictionary).get("strength", 0.8)) <= 0.0:
+		out.append(_p("warn", "明かりの強さが0なので、明かりは見えません"))
 	var footing: Variant = draft.get("footing", {})
 	if footing is Dictionary:
 		for key: String in footing:
