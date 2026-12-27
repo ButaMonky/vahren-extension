@@ -239,10 +239,13 @@ func _scene_play(stop: bool) -> void:
 	var layout: Variant = board._panel_layout
 	if layout._closed.has("player"):
 		layout._set_open("player", true)
-	if stop and board._playing:
+	var player: Control = board._scene_player
+	if stop and player.is_separate():
+		player._stop()
+	elif stop and board._playing:
 		board._stop_preview()
 	else:
-		board._scene_player._play()
+		player._play()
 
 
 # 選択中のシーンの物（Alt＋ダブルクリックで中に入れる帯）。無ければ空。
