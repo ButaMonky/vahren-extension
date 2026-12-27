@@ -1,6 +1,6 @@
 # #2834 系統A：レベル習得で人材のほかの技が抜ける（報告）
 
-- 起点：prototypes-02-09 の 8e68af08。ブランチ：claude/fix-2834a-learn-extras。
+- 起点：prototypes-02-09 の 8e68af08。ブランチ：claude/fix-2834a-learn-extras-3。
 - 担当：Claude Code（#2834 の振り分けで、スキルエディター完成のスレッドの担当）。
 
 ## 原因
