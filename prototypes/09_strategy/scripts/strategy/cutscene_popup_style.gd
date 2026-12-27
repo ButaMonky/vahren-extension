@@ -22,12 +22,9 @@ static func shortcut_hint(menu: PopupMenu, index: int, command: String) -> void:
 	var existing := menu.get_item_shortcut(index)
 	if existing != null and not menu.is_item_shortcut_disabled(index):
 		return
-	var assigned: Array = ShortcutSettings.bindings().get(command, [])
-	var text := ""
-	for key: String in assigned:
-		if not key.is_empty():
-			text = key
-			break
+	var text := ShortcutSettings.key_for(command)
+	if existing == null and text.is_empty():
+		return
 	if existing != null and existing.get_as_text() == text:
 		return
 	menu.set_item_shortcut_disabled(index, true)
