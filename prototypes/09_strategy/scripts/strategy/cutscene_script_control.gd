@@ -49,7 +49,10 @@ local huge = math.huge
 local function noop() end
 
 -- 数を文字にする所は LuaJIT（AviUtl2 の既定）と同じ書き方にする。Lua 5.4 は 3.0 を "3.0" と書くが、LuaJIT は "3"。
--- print・tostring・global・load("text", 数)・obj.mes・string.format("%s", 数) がこれを使う（文の中の .. はそのまま）。
+-- 文の中の .. や table.concat も含めて、この VM だけ Lua 本体の書き方を切り替える（tools/native/build_luaapi.sh の
+-- 足し。ほかの Lua の VM は今までどおり）。切り替えの無い古い部品でも、下の tostring で print などはそろえる。
+if debug.setjitnumbers then debug.setjitnumbers(true) end
+-- print・tostring・global・load("text", 数)・obj.mes・string.format("%s", 数) がこれを使う。
 local raw_tostring, raw_number_kind = tostring, math.type
 local function tostring(...)
     local v = ...

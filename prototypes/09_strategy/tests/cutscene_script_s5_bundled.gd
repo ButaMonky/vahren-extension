@@ -62,7 +62,7 @@ func _luajit_functions() -> void:
 	_lua("table.concat({math.frexp(-0.1)}, ',')", "-0.8,-3", "math.frexp（負・小さい数）")
 	_lua("table.concat({math.frexp(0)}, ',')", "0,0", "math.frexp(0)")
 	_lua("math.floor(math.cosh(1) * 1000 + 0.5) .. ',' .. math.floor(math.sinh(1) * 1000 + 0.5)", "1543,1175", "math.cosh・sinh")
-	_lua("math.tanh(50) .. ',' .. math.tanh(-50)", "1.0,-1.0", "math.tanh の端")
+	_lua("math.tanh(50) .. ',' .. math.tanh(-50)", "1,-1", "math.tanh の端")
 	_lua("math.frexp(1.7e308) > 0.9 and select(2, math.frexp(1.7e308))", "1024", "math.frexp（大きい数）")
 	_lua("math.ldexp(2^60, -1080) > 0", "true", "math.ldexp（とても小さい数）")
 	_lua("math.ldexp(0.5, 1024)", "8.9884656743116e+307", "math.ldexp（大きい数）")
@@ -84,6 +84,16 @@ func _number_text() -> void:
 	_lua("0/0", "nan", "nan はどの OS でも nan")
 	_lua("-math.huge", "-inf", "無限大")
 	_lua("select(2, pcall(tostring))", "bad argument #1 to 'tostring' (value expected)", "引数なしの tostring は誤り")
+	# 文の中の .. と table.concat も同じ（Lua 本体の切り替え、tools/native/build_luaapi.sh）。
+	_lua("'a' .. 3.0", "a3", ".. でつなぐ数")
+	_lua("table.concat({1.0, 2.5, -0.0}, ',')", "1,2.5,-0", "table.concat の数")
+	_lua("2 ^ 10 .. '/' .. 1e100", "1024/1e+100", ".. の大きい数")
+	_lua("math.type(3.0) .. math.type(3)", "floatinteger", "数の型そのものは変えない")
+	# ほかの Lua（戦闘・章のイベントなど）は今までどおり Lua 5.4 の書き方。
+	var other: Object = ClassDB.instantiate("LuaAPI")
+	other.bind_libraries(["base", "string", "table"])
+	other.do_string("x = 'a' .. 3.0 .. tostring(2.0) .. table.concat({1.0}, ',')")
+	_check(str(other.pull_variant("x")) == "a3.02.01.0", "ほかの Lua の VM は変わらない %s" % other.pull_variant("x"))
 	# print・テキストに出る数も同じ。
 	var r := _run("print(obj.track0, 1.5, 2 ^ 2)")
 	var logs := ScriptControl._list(r.get("logs", []))
