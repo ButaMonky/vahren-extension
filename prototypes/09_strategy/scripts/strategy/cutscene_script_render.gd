@@ -1239,8 +1239,11 @@ class Drawer extends Control:
 	func _show_runs(list: Array, before_image: Texture2D, after_image: Texture2D, figure_image: Texture2D) -> void:
 		var runs := []
 		for piece: Dictionary in list:
-			if piece.has("mesh") or runs.is_empty() or runs[runs.size() - 1].has("mesh"):
-				runs.append(piece if piece.has("mesh") else {"pieces": [piece]})
+			# 描画面の絵（物・下の絵）は透過を掛けた色で持つので、その写しは別のまとまりにして透過を掛けたまま重ねる。
+			var premultiplied := Group.premultiplied_source(piece)
+			if piece.has("mesh") or runs.is_empty() or runs[runs.size() - 1].has("mesh") \
+					or bool(runs[runs.size() - 1].premultiplied) != premultiplied:
+				runs.append(piece if piece.has("mesh") else {"pieces": [piece], "premultiplied": premultiplied})
 			else:
 				runs[runs.size() - 1].pieces.append(piece)
 		while _groups.size() > runs.size():
@@ -1762,7 +1765,21 @@ class BufferLayer extends Control:
 
 
 # 1つのまとまり。draw の四角（polygons）か、drawpoly の三角形の束（mesh）を描く。
+# 描画面の絵（物の絵 after・下の絵 before・figure）は透過を掛けた色で持つ。普通の重ね方では透過がもう一度掛かり、
+# 半透明の所が暗く薄くなるので、その絵の写しは透過を掛けたまま重ねる（頂点の色も同じ形にする）。
+# 読み込んだ絵・仮想バッファ・塗りは今までどおり普通の重ね方。
 class Group extends Control:
+	static var _premultiplied_material: CanvasItemMaterial
+
+	static func premultiplied_source(piece: Dictionary) -> bool:
+		return str(piece.get("source", "figure")) in ["after", "before", "figure"]
+
+	static func _premultiplied() -> CanvasItemMaterial:
+		if _premultiplied_material == null:
+			_premultiplied_material = CanvasItemMaterial.new()
+			_premultiplied_material.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+		return _premultiplied_material
+
 	var _run: Dictionary = {}
 	var _image: Texture2D
 	var _before: Texture2D
@@ -1782,7 +1799,7 @@ class Group extends Control:
 		if run.has("mesh"):
 			_prepare_mesh(run)
 		else:
-			material = null
+			material = _premultiplied() if bool(run.get("premultiplied", false)) else null
 			texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
 		queue_redraw()
 
@@ -1831,6 +1848,8 @@ class Group extends Control:
 				continue
 			var points: PackedVector2Array = piece.points
 			var color: Color = piece.get("color", Color.WHITE)
+			if material != null:
+				color = Color(color.r * color.a, color.g * color.a, color.b * color.a, color.a)
 			var colors := PackedColorArray()
 			colors.resize(points.size())
 			colors.fill(color)

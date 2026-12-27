@@ -2,6 +2,8 @@
 // 頂点の UV は「物の画像の中の 0〜1 の位置」で持つ。この位置を、サンプラー（範囲外の扱い）で整えてから、
 // 物の絵（描画面の絵）の UV に写して読む。物の絵がどこにあっても、同じ形で扱える。
 shader_type canvas_item;
+// 物の絵（描画面の絵）は透過を掛けた色で持つので、そのまま重ねる（半透明の所に透過が二重に掛からない）。
+render_mode blend_premul_alpha;
 
 // 0: clip（範囲外は透明）  1: clamp（範囲外は端の色）  2: loop（くり返し）  3: mirror（折り返しのくり返し）
 // 4: dot（範囲外は透明。拡大しても補間しないのは部品側の texture_filter で決める）
@@ -17,7 +19,8 @@ uniform vec2 edge = vec2(0.0);
 varying vec4 tint;
 
 void vertex() {
-	tint = COLOR;
+	// 頂点の色も、透過を掛けた形にする。
+	tint = vec4(COLOR.rgb * COLOR.a, COLOR.a);
 }
 
 void fragment() {
