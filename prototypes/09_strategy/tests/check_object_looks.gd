@@ -16,6 +16,10 @@ func _initialize() -> void:
 	_check(ObjectStates.look_of(def, "", false, "winter") == "winter", "昼の冬は冬の絵")
 	_check(ObjectStates.look_of(def, "snow", false, "summer") == "", "どれも無ければふだんの絵")
 	_check(ObjectStates.look_of({}, "rain", true, "winter") == "", "見た目の無い物")
+	var eve := {"looks": {"evening": {"image": "e.png"}, "night": {"image": "n.png"}, "winter": {"image": "w.png"}}}
+	_check(ObjectStates.look_of(eve, "", false, "winter", true) == "evening", "夕方は季節より強い")
+	_check(ObjectStates.look_of(eve, "", true, "winter", true) == "night", "夜は夕方より強い")
+	_check(ObjectStates.look_of({"looks": {"winter": {}}}, "", false, "winter", true) == "winter", "夕方の絵が無ければ季節の絵")
 	var raw := BattleMap.blank_dict(8, 8)
 	raw["season"] = "autumn"
 	var map := BattleMap.new()

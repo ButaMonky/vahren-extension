@@ -88,19 +88,21 @@ static func dir_art(def: Dictionary, dir: int) -> Array:
 	return [e["_img"], Vector2(float(f[0]), float(f[1]))]
 
 
-# 季節・時間・天気ごとの見た目（定義の looks）。強い順：天気（嵐は無ければ雨）→ 夜 → 季節。絵だけを変える
+# 季節・時間・天気ごとの見た目（定義の looks）。強い順：天気（嵐は無ければ雨）→ 夜（夕方）→ 季節。絵だけを変える
 #   "looks": {"night": {"image": ...}, "rain": {...}, "snow": {...}, "storm": {...}, "spring"/"summer"/"autumn"/"winter": {...}}
-const LOOKS := ["night", "rain", "snow", "storm", "spring", "summer", "autumn", "winter"]
-const LOOK_NAMES := {"night": "夜", "rain": "雨", "snow": "雪", "storm": "嵐", "spring": "春", "summer": "夏", "autumn": "秋", "winter": "冬"}
+const LOOKS := ["evening", "night", "rain", "snow", "storm", "spring", "summer", "autumn", "winter"]
+const LOOK_NAMES := {"evening": "夕方", "night": "夜", "rain": "雨", "snow": "雪", "storm": "嵐", "spring": "春", "summer": "夏", "autumn": "秋", "winter": "冬"}
+const EVENING := 0.15   # 画面の暗さがこれ以上で夜（0.35）より明るいと夕方
 
 
 # 今の天気・暗さ・季節で使う見た目の名前（無ければ空）
-static func look_of(def: Dictionary, weather: String, night: bool, season: String) -> String:
+static func look_of(def: Dictionary, weather: String, night: bool, season: String, evening := false) -> String:
 	var all: Variant = def.get("looks")
 	if not all is Dictionary or (all as Dictionary).is_empty(): return ""
 	var order: Array = [weather]
 	if weather == "storm": order.append("rain")
 	if night: order.append("night")
+	elif evening: order.append("evening")
 	order.append(season)
 	for k in order:
 		if k != "" and (all as Dictionary).get(k) is Dictionary: return String(k)

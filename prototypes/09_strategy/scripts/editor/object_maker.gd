@@ -146,15 +146,9 @@ class ObjectPreview extends Control:
 			var foot: Vector2 = view.foot
 			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
 		# 看板の文字
-		var sign_def: Dictionary = maker.Signs.sign_of(def)
+		var sign_def: Dictionary = maker.Signs.sign_of(def, {"dir": maker.sprite_tools.dir})
 		if not sign_def.is_empty() and not view.state in ["broken", "burnt"]:
-			var sat: Vector2 = anchor + (sign_def.offset as Vector2) * Z
-			var ssize := int(sign_def.size * Z)
-			for line in String(sign_def.text).split("\n"):
-				var sw := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, ssize).x
-				if sign_def.outline: draw_string_outline(font, sat - Vector2(sw * 0.5, 0), line, HORIZONTAL_ALIGNMENT_LEFT, -1, ssize, 3, Color(0, 0, 0, 0.85))
-				draw_string(font, sat - Vector2(sw * 0.5, 0), line, HORIZONTAL_ALIGNMENT_LEFT, -1, ssize, sign_def.color)
-				sat.y += ssize * 1.2
+			maker.Signs.draw_sign(self, sign_def, anchor + (sign_def.offset as Vector2) * Z, Z)
 		# 兵の大きさの目安（隣のマスに、兵の背丈くらいの人の形）
 		if sp.show_soldier:
 			var sp_at := anchor + Vector2(CELL.x * 1.0, CELL.y * 1.0) * Z

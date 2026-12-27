@@ -60,6 +60,12 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		out.append(_p("warn", "通れない物なので、進む重さは効きません（通れる物・足場の上だけに効きます）"))
 	if draft.has("place_on") and not String(draft.place_on) in ["any", "land", "water"]:
 		out.append(_p("warn", "置ける場所「%s」は分かりません（land・water・any のどれか）" % String(draft.place_on)))
+	if bool(draft.get("directional", false)) and draft.get("dirs") is Dictionary and not (draft.dirs as Dictionary).is_empty():
+		var lacking: Array = []
+		for k in ["1", "2", "3"]:
+			if not ((draft.dirs as Dictionary).get(k, {}) as Dictionary).has("image"): lacking.append(k)
+		if not lacking.is_empty():
+			out.append(_p("info", "向き %s の絵がありません（元の絵を使います）" % "・".join(lacking)))
 	if draft.get("break_events") is Array and not (draft.break_events as Array).is_empty() and String(draft.get("break_anim", "")) == "":
 		out.append(_p("warn", "壊れる動きが無いので、コマの音・エフェクトは出ません"))
 	if int(draft.get("footprint_change_index", 0)) > 0 and String(draft.get("break_anim", "")) == "":

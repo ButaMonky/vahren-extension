@@ -1,0 +1,57 @@
+# 置いた看板ごとの文字：地図の欄で変え、取り消し・保存・開き直しで保たれる。
+extends SceneTree
+
+const MapData := preload("res://scripts/battle_map.gd")
+const Signs := preload("res://scripts/object_signs.gd")
+var ok := 0
+var ng := 0
+
+
+func check(label: String, passed: bool) -> void:
+	if passed: ok += 1
+	else: ng += 1
+	print("OK " if passed else "NG ", label)
+
+
+func _initialize() -> void:
+	await process_frame
+	var ed = load("res://scenes/editor.tscn").instantiate()
+	root.add_child(ed)
+	for i in 4:
+		await process_frame
+	ed.replace_map(MapData.blank_dict(32, 24), false)
+	var sign_def: Dictionary = (ed.map.object_defs.get("tree_round", {}) as Dictionary).duplicate(true)
+	sign_def["sign"] = {"text": "宿屋", "offset": [0, -30]}
+	ed.map.object_defs["test_signboard"] = sign_def
+	ed.map.common_object_defs = ed.map.object_defs
+	ed.set_mode("object")
+	var tool = ed.tools[ed.tool_i]
+	tool._choose_mode(tool.Mode.SELECT)
+	ed.begin_edit()
+	ed.place_object("test_signboard", Vector2i(5, 5))
+	ed.place_object("tree_round", Vector2i(11, 6))
+	ed.end_edit("試験の準備")
+	tool.object_selection.keep(ed, [0])
+	tool._update_selection_details()
+	await process_frame
+	var field: LineEdit = tool._inspector.find_child("ObjectSignText", true, false)
+	check("看板の物には文字の欄がある", field != null)
+	check("欄の薄い字は素材の文字", field != null and field.placeholder_text == "宿屋")
+	if field != null:
+		field.text = "酒場\\n二階"
+		field.text_submitted.emit(field.text)
+		check("置いた物に文字が入る（\\n は改行）", ed.map.objects[0].get("sign_text", "") == "酒場\n二階")
+		check("描く文字も置いた物の文字", Signs.sign_of(ed.map.objects[0].def, ed.map.objects[0]).text == "酒場\n二階")
+		ed.undo()
+		check("取り消すと素材の文字に戻る", not ed.map.objects[0].has("sign_text"))
+		ed.redo()
+		var saved: Dictionary = ed.map_for_save()
+		check("文字のある物だけ保存する", saved.objects[0].get("sign_text") == "酒場\n二階" and not saved.objects[1].has("sign_text"))
+		ed.replace_map(saved, false)
+		check("開き直しても文字が同じ", ed.map.objects.size() == 2 and ed.map.objects[0].get("sign_text", "") == "酒場\n二階")
+	tool.object_selection.keep(ed, [1])
+	tool._update_selection_details()
+	await process_frame
+	check("看板でない物には文字の欄が無い", tool._inspector.find_child("ObjectSignText", true, false) == null)
+	print("置いた看板の文字：成功 %d、失敗 %d" % [ok, ng])
+	quit(1 if ng > 0 else 0)

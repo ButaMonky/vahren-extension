@@ -716,6 +716,30 @@ func _event_name_field(ob: Dictionary) -> void:
 	_inspector.add_child(row)
 
 
+# 看板の物は、置いた物ごとに文字を変えられる（空欄なら素材の文字）。改行は \n
+func _sign_text_field(ob: Dictionary) -> void:
+	_inspector.add_child(editor.make_label("看板の文字（空欄なら素材の文字）"))
+	var row := HBoxContainer.new()
+	var field := LineEdit.new()
+	field.name = "ObjectSignText"
+	field.text = String(ob.get("sign_text", "")).replace("\n", "\\n")
+	field.placeholder_text = String((ob.def.sign as Dictionary).get("text", "")).replace("\n", "\\n")
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var apply := func(text: String) -> void:
+		var sel := _sel()
+		if sel.size() != 1 or not is_same(editor.map.objects[sel[0]], ob): return
+		var value := text.strip_edges().replace("\\n", "\n")
+		if value == String(ob.get("sign_text", "")): return
+		_after_op(Ops.set_value(editor, sel, "sign_text", null if value.is_empty() else value, "看板の文字"), sel)
+	field.text_submitted.connect(apply)
+	row.add_child(field)
+	var apply_button := Button.new()
+	apply_button.text = "適用"
+	apply_button.pressed.connect(func() -> void: apply.call(field.text))
+	row.add_child(apply_button)
+	_inspector.add_child(row)
+
+
 # 名前が重なるときは元の参照を保つ。空欄にすると名前を外す。
 func _apply_event_name(text: String, field: LineEdit, original: Dictionary) -> void:
 	var sel := _sel()
@@ -744,6 +768,7 @@ func _build_inspector() -> void:
 	_inspector.add_child(editor.make_label("選んだ物の性質（%d 個）" % objs.size()))
 	if objs.size() == 1:
 		_event_name_field(first)
+		if first.def.get("sign") is Dictionary: _sign_text_field(first)
 	var all_adjust := true
 	var any_dir := false
 	var any_team := false
