@@ -355,12 +355,13 @@ func cell_props(i: int, terrain_id: String = "") -> Array:
 	if not map.void_cells.is_empty() and map.void_cells[i]: return [2,10,0]
 	var td: Dictionary = map.terrain_defs[terrain_id] if terrain_id != "" else map.terrain_def(Vector2i(i % map.width, i / map.width))
 	var w := 1 if bool(td.get("passable", true)) and map.blocked[i] == 0 else 0
+	var weight: int = map.obj_cost[i] if i < map.obj_cost.size() else 0   # 茂み・瓦礫など物で決めた重さ
 	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
-		return [1, 10, 0]   # 足場の物の上：下の地形に関係なく歩ける。地形の効果もかからない
+		return [1, maxi(10, weight), 0]   # 足場の物の上：下の地形に関係なく歩ける。地形の効果もかからない
 	var bits := 0
 	for e in td.get("effects", []):
 		bits |= 1 << _effect_bit(String(e["id"]) if e is Dictionary else String(e))
-	return [w, int(td["move_cost"]), bits]
+	return [w, maxi(int(td["move_cost"]), weight), bits]
 
 
 # 同じ地形の通常マスでは、通行・費用・効果をまとめて再利用する。
@@ -373,7 +374,7 @@ func _fill_cell_properties(walk: PackedByteArray, cost: PackedInt32Array, tfx: P
 	for i in cells:
 		var id: String = _terrain_ids[_selected[i]]
 		var props: Array
-		if map.blocked[i] or (i < map.obj_walk.size() and map.obj_walk[i]) or (not map.void_cells.is_empty() and map.void_cells[i]):
+		if map.blocked[i] or (i < map.obj_walk.size() and map.obj_walk[i]) or (i < map.obj_cost.size() and map.obj_cost[i] > 0) or (not map.void_cells.is_empty() and map.void_cells[i]):
 			props = cell_props(i, id)
 		else:
 			if not plain.has(id): plain[id] = cell_props(i, id)
@@ -876,7 +877,7 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 	if not map.void_cells.is_empty() and map.void_cells[i]: return [0,10,1.0]
 	var pr := cell_props(i, terrain_id)
 	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
-		return [1, 10, 1.0]   # 足場の物の上は、どの動き方でも普通に歩ける
+		return [1, pr[1], 1.0]   # 足場の物の上は、どの動き方でも普通に歩ける（物で決めた重さだけ効く）
 	var td: Dictionary = map.terrain_defs[terrain_id] if terrain_id != "" else map.terrain_def(Vector2i(i % map.width, i / map.width))
 	var enter = null
 	var cmul := 1.0

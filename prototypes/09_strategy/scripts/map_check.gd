@@ -3,6 +3,7 @@
 #   となりへ進めるかは BattleMap.can_step（段差が max_step 以下）と同じ決まり。斜めは上下左右がどちらも進めるときだけなので、上下左右だけ調べれば十分。
 #   結果は {"level": "error"（遊べない）/ "warn"（たぶん間違い）, "kind", "message", "cells": [Vector2i…]} の配列。
 extends RefCounted
+const PlaceRules := preload("res://scripts/object_place_rules.gd")
 
 const MIN_ISLAND := 4      # これより小さい「つながらない場所」は知らせない（柱の上などのため）
 const DIRS4: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
@@ -166,6 +167,7 @@ static func _check_objects(map, out: Array) -> void:
 	var on_void: Array = []
 	var hanging: Array = []
 	var no_team: Array = []
+	var misplaced: Array = []
 	var overlap: Array = []
 	var void_set := {}
 	for c in map.void_cells: void_set[c] = true
@@ -186,6 +188,7 @@ static func _check_objects(map, out: Array) -> void:
 		if any_out: outside.append(k)
 		if any_void: on_void.append(k)
 		if String(def.get("gate", "")) == "own" and not int(ob.get("team", 2)) in [0, 1]: no_team.append(k)
+		if not any_out and PlaceRules.has_rules(def) and PlaceRules.reason(map, def, cells) != "": misplaced.append(k)
 		if bool(def.get("decal", false)) or map.overlaps_freely(ob): continue
 		var lo := 1 << 30
 		var hi := 0
@@ -220,4 +223,5 @@ static func _check_objects(map, out: Array) -> void:
 	report.call("warn", "object_hanging", hanging, "足場から一部はみ出して、宙に浮いた物があります（%d 個）")
 	report.call("warn", "object_outside", outside, "地図の外にはみ出した物があります（%d 個）")
 	report.call("warn", "object_void", on_void, "空白の上に置いた物があります（%d 個）")
+	report.call("warn", "object_place", misplaced, "置ける場所の決まり（水の上だけ・陸だけ・傾き）に合わない物があります（%d 個）")
 	report.call("warn", "gate_no_team", no_team, "「味方だけ通れる門」なのに勢力が決まっていない門があります（%d 個。戦闘では閉じた門になります）")

@@ -55,6 +55,13 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		if not bool(draft.get("passable", true)): ignored.append("通れない")
 		if not ignored.is_empty():
 			out.append(_p("warn", "触れない物なので、%s は戦闘で効きません" % "・".join(ignored)))
+	if int(draft.get("move_cost", 0)) > 0 and not bool(draft.get("passable", true)) and not bool(draft.get("walkable", false)) and not draft.has("footing"):
+		out.append(_p("warn", "通れない物なので、進む重さは効きません（通れる物・足場の上だけに効きます）"))
+	if draft.has("place_on") and not String(draft.place_on) in ["any", "land", "water"]:
+		out.append(_p("warn", "置ける場所「%s」は分かりません（land・water・any のどれか）" % String(draft.place_on)))
+	for spec in [["blocks_shots", "射線をさえぎる"], ["footprint_change_index", "占めるマスが変わる場面（footprint_change_index）"]]:
+		if draft.has(spec[0]) and draft[spec[0]] != false:
+			out.append(_p("info", "%s は記録だけで、まだゲームでは効きません" % spec[1]))
 	if draft.get("light") is Dictionary and float((draft.light as Dictionary).get("strength", 0.8)) <= 0.0:
 		out.append(_p("warn", "明かりの強さが0なので、明かりは見えません"))
 	var footing: Variant = draft.get("footing", {})

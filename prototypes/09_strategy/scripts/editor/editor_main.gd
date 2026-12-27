@@ -13,6 +13,7 @@
 # 道具は scripts/editor/tool_*.gd に1つずつ分かれている。増やすときは TOOLS に足す。
 extends Node2D
 
+const PlaceRules := preload("res://scripts/object_place_rules.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
@@ -1560,7 +1561,7 @@ func _index_core(id: String, h: int, skip: int, free: bool, pending: Array = [])
 				occupied[e[0]] = true
 		if existing.id == id:
 			repeated[Vector3i(existing.x, existing.y, map.object_height(existing))] = true
-	return {"occupied": occupied, "repeated": repeated, "support": support, "level": level}
+	return {"occupied": occupied, "repeated": repeated, "support": support, "level": level, "def": pdef}
 
 
 # 直線の下見も確定も、先に置けた物の足場と占有範囲を次の候補に反映する。
@@ -1584,7 +1585,7 @@ func _placement_reason(index: Dictionary, origin: Vector2i, cells: Array[Vector2
 		if selection_weight(cell) < 0.5: return "選択範囲の外"
 		if index.occupied.has(cell): return "別の物と重なる"
 	if index.repeated.has(Vector3i(origin.x,origin.y,index.level)): return "同じ高さに同じ物がある"
-	return ""
+	return PlaceRules.reason(map, index.get("def", {}), cells)
 
 
 func _can_place(index: Dictionary, origin: Vector2i, cells: Array[Vector2i]) -> bool:
