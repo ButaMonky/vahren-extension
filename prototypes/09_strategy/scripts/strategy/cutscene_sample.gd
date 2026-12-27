@@ -1255,7 +1255,7 @@ static func _keys_match(prop: String, keys: Variant, example: Variant, duration:
 		previous = time
 		var ease: Variant = key[2] if key.size() >= 3 else "linear"
 		if ease not in EASINGS:
-			if not motion or ease not in Motion.METHODS or is_discrete_channel(prop, example):
+			if not motion or not Motion.is_method(ease) or is_discrete_channel(prop, example):
 				return false
 			if index == keys.size() - 1 and ease not in Motion.ENDLESS:
 				return false
