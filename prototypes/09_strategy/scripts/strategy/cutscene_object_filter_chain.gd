@@ -426,8 +426,9 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 					if title == SCRIPT_COPIES or title == SCENE_SCRIPT else Pieces.new()
 				drawer.size = Vector2(_source.size)
 				drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				if title == ParticleOutputDraw.TITLE:
-					# 描画面の絵は透過を掛けた色で持つので、そのまま重ねる（縁が暗くならない）。粒の色も透過を掛けて渡す。
+				if drawer is Pieces:
+					# 描画面の絵は透過を掛けた色で持つので、そのまま重ねる。普通の重ね方だと透過がもう一度掛かり、
+					# 半透明の物の写し・破片が暗く薄くなる（縁も暗くなる）。頂点の色は Pieces が透過を掛けて渡す。
 					var premultiplied := CanvasItemMaterial.new()
 					premultiplied.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
 					drawer.material = premultiplied

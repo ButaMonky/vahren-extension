@@ -235,7 +235,8 @@ func _pixels(label: String) -> void:
 	got = await _read([Vector2(960, 540), Vector2(1500, 540), Vector2(420, 540), Vector2(960, 900)])
 	_check(got[0].b > 0.9, "%s：フレアの中心は明るい %s" % [label, got[0]])
 	_check(got[1].b > background.b + 0.05 and got[2].b > background.b + 0.05, "%s：水平光芒が横に伸びる %s" % [label, got])
-	_check(absf(got[3].b - background.b) < 0.05, "%s：縦には伸びない %s" % [label, got[3]])
+	# 中心の丸い光は縦にも少し届く（透過を1回だけ掛けて重ねるので、薄い所も消えない）。縦の明るさは横の光芒より十分弱い。
+	_check(got[3].b - background.b < (got[1].b - background.b) * 0.5, "%s：縦には伸びない %s" % [label, got[3]])
 	_show({"duration": 2.0, "tracks": [_track("custom_flare", {"custom_flare_horizontal": 0.0})]})
 	got = await _read([Vector2(1500, 540)])
 	_check(absf(got[0].b - background.b) < 0.05, "%s：水平光芒 0 なら横に伸びない %s" % [label, got[0]])
