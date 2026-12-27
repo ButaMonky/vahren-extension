@@ -10,6 +10,7 @@ var name := ""
 var world := ""                      # どの世界の素材を主に使うか（素材ライブラリの世界の名前。空なら決めない）
 var weather := ""                    # 既定の天気（data/strategy/rules.json の weathers の id。空なら天気なし）
 var bgm := ""                        # 戦闘の曲の合図（data/audio の cues の名前。空なら自動で選ぶ）
+const ObjectStates := preload("res://scripts/object_states.gd")
 const Backdrop := preload("map_backdrop.gd")
 var backdrop_image := ""             # 遠景の参照（地図の隣の ./名前.png。空なら遠景なし、#1793）
 var backdrop_source := ""            # 遠景の画像の実際の場所（地図を開いた側が決める。ファイルには書かない）
@@ -304,15 +305,10 @@ static func object_height(ob: Dictionary) -> int:
 # 物の今の性質（壊れていれば、定義の broken の中身で上書きしたもの）
 static func obj_props(ob: Dictionary) -> Dictionary:
 	var def: Dictionary = ob["def"]
-	if String(ob.get("state", "")) != "broken":
-		return def
-	var p := def.duplicate()
-	var b: Dictionary = def.get("broken", {"passable": true, "walkable": false, "height": 0})
-	# マスごとの足場は壊れる前の形。壊れた後は broken に footing が無ければ物全体の性質だけにする
-	p.erase("footing")
-	for k in b:
-		p[k] = b[k]
-	return p
+	var st := String(ob.get("state", ""))
+	if st == "" or st == "normal": return def
+	# 状態ごとの姿と性質（壊れた後の broken・定義の states）は object_states.gd で重ねる
+	return ObjectStates.props(def, ObjectStates.art_state(ob))
 
 
 # 地面に描く物（定義の decal）：マス番号 → そのマスにかかる物の一覧（置いた順）
@@ -819,6 +815,7 @@ func object_plane_anchor(ob: Dictionary) -> Vector2:
 func object_cells(ob: Dictionary) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var def: Dictionary = ob["def"]
+	if ob.has("state") and def.has("states"): def = obj_props(ob)   # 状態で占めるマスが変わる物
 	if ob.has("prefab_pose") and ob.prefab_pose != PREFAB_IDENTITY and not bool(def.get("decal", false)):
 		var pose: Dictionary = ob.prefab_pose
 		var cells: Array = def.get("cells", [[0, 0]])

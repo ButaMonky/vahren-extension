@@ -4,8 +4,9 @@
 #     戦闘の決まり（battle_map.gd の obj_props・object_transitions.gd・structures.gd）と同じ順で選ぶ
 extends RefCounted
 
-const STATES := ["normal", "damaged", "burning", "broken"]
-const STATE_NAMES := {"normal": "通常", "damaged": "壊れかけ", "burning": "燃える", "broken": "壊れた"}
+const ObjectStates := preload("res://scripts/object_states.gd")
+const STATES := ObjectStates.STATES
+const STATE_NAMES := ObjectStates.NAMES
 
 
 # draft：編集中の定義。id：その ID。defs：ID → 定義（編集中の世界と地図の定義を合わせたもの）。
@@ -78,6 +79,18 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		var clip := String(draft.get(key, ""))
 		if not clip.is_empty() and not clips.has(clip):
 			out.append(_p("warn", "コマ送り素材「%s」が見つかりません" % clip))
+	var states: Variant = draft.get("states", {})
+	if states is Dictionary:
+		for st: String in states:
+			if not st in STATES or st == "normal":
+				out.append(_p("warn", "状態「%s」は戦闘では起きません（壊れかけ・燃える・壊れた・燃え尽きた）" % st))
+			elif hp <= 0:
+				out.append(_p("warn", "体力が0（壊れない）なので、%sの姿は戦闘で使いません" % STATE_NAMES[st]))
+			elif st in ["burning", "burnt"] and not draft.get("burnable", false):
+				out.append(_p("warn", "燃えない物なので、%sの姿は使いません" % STATE_NAMES[st]))
+			var e: Variant = states[st]
+			if e is Dictionary and (e as Dictionary).has("cells") and ((e as Dictionary).cells as Array).is_empty():
+				out.append(_p("error", "%sの占めるマスが空です" % STATE_NAMES.get(st, st)))
 	var transitions: Variant = draft.get("transitions", {})
 	if transitions is Dictionary:
 		for state: String in transitions:
@@ -107,11 +120,14 @@ static func has_error(list: Array) -> bool:
 #   燃える物でなければ「燃える」は起きないので、壊れかけと同じ姿を返す。景観物が壊れると見えなくなる。
 static func state_props(draft: Dictionary, id: String, state: String, defs: Dictionary) -> Dictionary:
 	var use_state := state
-	if state == "burning" and not draft.get("burnable", false):
+	var burnable := bool(draft.get("burnable", false))
+	if state == "burning" and not burnable:
 		use_state = "damaged"
+	if state == "burnt" and not burnable:
+		use_state = "broken"
 	var transitions: Variant = draft.get("transitions", {})
 	if use_state != "normal" and int(draft.get("hp", 0)) > 0 and transitions is Dictionary:
-		var target := String(transitions.get(use_state, ""))
+		var target := String(transitions.get("broken" if use_state == "burnt" else use_state, ""))
 		if not target.is_empty() and target != id and defs.has(target):
 			var t: Dictionary = defs[target]
 			return {"id": target, "def": t, "state": "normal", "passable": bool(t.get("passable", true)),
@@ -119,13 +135,11 @@ static func state_props(draft: Dictionary, id: String, state: String, defs: Dict
 	if use_state == "normal" or int(draft.get("hp", 0)) <= 0:
 		return {"id": id, "def": draft, "state": "normal", "passable": bool(draft.get("passable", true)),
 			"walkable": bool(draft.get("walkable", false)), "height": int(draft.get("height", 0)), "hidden": false}
-	if use_state == "broken":
-		var b: Dictionary = draft.get("broken", {"passable": true, "walkable": false, "height": 0})
-		return {"id": id, "def": draft, "state": "broken", "passable": bool(b.get("passable", true)),
-			"walkable": bool(b.get("walkable", false)), "height": int(b.get("height", 0)),
-			"hidden": bool(draft.get("scenery", false))}
-	return {"id": id, "def": draft, "state": use_state, "passable": bool(draft.get("passable", true)),
-		"walkable": bool(draft.get("walkable", false)), "height": int(draft.get("height", 0)), "hidden": false}
+	# 状態ごとの姿と性質は戦闘と同じ決まり（object_states.gd）で重ねる
+	var p := ObjectStates.props(draft, use_state)
+	return {"id": id, "def": p, "state": use_state, "passable": bool(p.get("passable", true)),
+		"walkable": bool(p.get("walkable", false)), "height": int(p.get("height", 0)),
+		"hidden": bool(draft.get("scenery", false)) and use_state in ["broken", "burnt"]}
 
 
 # 下見のマスごとの通り方：足元のマス → [種類（walk/pass/block）, 足場の高さ]。
@@ -133,7 +147,8 @@ static func state_props(draft: Dictionary, id: String, state: String, defs: Dict
 static func cell_kinds(def: Dictionary, view: Dictionary) -> Dictionary:
 	var out := {}
 	var whole := "walk" if view.get("walkable", false) else ("pass" if view.get("passable", true) else "block")
-	var footing: Variant = def.get("footing", {}) if String(view.get("state", "normal")) != "broken" else {}
+	# 壊れた姿の def は object_states.gd の props で、書いていない footing が外してある
+	var footing: Variant = def.get("footing", {})
 	for c in def.get("cells", [[0, 0]]):
 		var at := Vector2i(int(c[0]), int(c[1]))
 		var kind := whole

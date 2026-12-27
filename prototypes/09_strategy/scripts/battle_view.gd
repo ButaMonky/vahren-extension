@@ -12,6 +12,7 @@
 #  - ユニットや飾りは、斜面の高さに沿って上下する
 extends Node2D
 
+const ObjectStates := preload("res://scripts/object_states.gd")
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
@@ -2487,7 +2488,7 @@ func ob_key(ob: Dictionary) -> String:
 			for play in _break_plays:
 				if is_same(play.ob,ob): return _break_key(clip_id,play.frame)
 			return _break_key(clip_id,_break_clips[clip_id].frames.size()-1)
-	var k := obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), String(ob.get("state", "")), int(ob.get("link", -1)))
+	var k := obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), "" if not ob.has("state") else ObjectStates.art_state(ob), int(ob.get("link", -1)))
 	return k + "|F" if flipped(ob) else k
 
 
@@ -2524,10 +2525,12 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 	else:
 		# 欠落は開いた時の案内に出す。画像だけがなくても物の定義は残す。
 		base = [Image.create_empty(1, 1, false, Image.FORMAT_RGBA8), Vector2.ZERO]
-	var st := String(ob.get("state", ""))
-	if st == "" or st == "normal":
+	var st := ObjectStates.art_state(ob)
+	if st == "normal":
 		return base
-	return BlockArt.state_image(base[0], base[1], st, def)
+	var own := ObjectStates.art(def, st)   # 定義の states に描いた状態の絵
+	if not own.is_empty(): return own
+	return BlockArt.state_image(base[0], base[1], "broken" if st == "burnt" else st, def)
 
 
 # 素材の足元を基準に、固定済みの物も配置時と同じ大きさ・向きで編集画面に描く。

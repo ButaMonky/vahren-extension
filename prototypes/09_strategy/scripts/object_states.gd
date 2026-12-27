@@ -1,0 +1,84 @@
+extends RefCounted
+# 物の状態ごとの姿と性質（定義の states）。戦闘の地図・絵と、「物を作る」の下見で同じ決まりを使う。
+#   状態：normal（通常）・damaged（壊れかけ）・burning（燃える）・broken（壊れた）・burnt（燃え尽きた＝燃えながら壊れた）
+#   定義の例：
+#     "states": {"damaged": {"image": "objects/house_crack.png"},
+#                "broken": {"image": "objects/house_ruin.png", "foot": [40, 50], "cells": [[0,0],[1,0]]},
+#                "burnt": {"image": "objects/house_ash.png", "height": 2}}
+#   書ける項目：image・foot（絵）、height・passable・walkable・cells・footing・move_cost（性質）、light など定義の項目。
+#   壊れた姿は、前からある broken（性質だけ）を先に重ね、その上に states.broken、燃え尽きたなら states.burnt を重ねる。
+#   燃え尽きたの指定が無ければ、壊れたと同じ姿。状態の絵が無ければ、決まった作り方（暗くする・瓦礫）で作る。
+
+const STATES := ["normal", "damaged", "burning", "broken", "burnt"]
+const NAMES := {"normal": "通常", "damaged": "壊れかけ", "burning": "燃える", "broken": "壊れた", "burnt": "燃え尽きた"}
+const SHAPE_KEYS := ["height", "passable", "walkable", "cells", "footing", "move_cost"]
+const DEFAULT_BROKEN := {"passable": true, "walkable": false, "height": 0}
+
+
+# 置いた物の今の姿の名前（燃えながら壊れた物は burnt）
+static func art_state(ob: Dictionary) -> String:
+	var st := String(ob.get("state", ""))
+	if st == "": return "normal"
+	if st == "broken" and bool(ob.get("_burnt", false)): return "burnt"
+	return st
+
+
+static func extra(def: Dictionary, state: String) -> Dictionary:
+	var all: Variant = def.get("states")
+	if not all is Dictionary: return {}
+	var v: Variant = (all as Dictionary).get(state)
+	return v if v is Dictionary else {}
+
+
+# 状態 state のときの定義（通常ならそのまま返す。変えるときだけ写しを作る）
+static func props(def: Dictionary, state: String) -> Dictionary:
+	if state == "" or state == "normal": return def
+	if state == "broken" or state == "burnt":
+		var p := def.duplicate()
+		# マスごとの足場は壊れる前の形。壊れた後は書いた所に footing が無ければ物全体の性質だけにする
+		p.erase("footing")
+		var b: Variant = def.get("broken", DEFAULT_BROKEN)
+		if b is Dictionary:
+			for k in b: p[k] = b[k]
+		for k in extra(def, "broken"): p[k] = extra(def, "broken")[k]
+		if state == "burnt":
+			for k in extra(def, "burnt"): p[k] = extra(def, "burnt")[k]
+		return p
+	var e := extra(def, state)
+	if e.is_empty(): return def
+	var q := def.duplicate()
+	if e.has("cells") and not e.has("footing"): q.erase("footing")
+	for k in e: q[k] = e[k]
+	return q
+
+
+# 状態が変わると占めるマス・通り方・高さが変わるか（地図を作り直す必要があるか）
+static func changes_shape(def: Dictionary, state: String) -> bool:
+	if state == "broken" or state == "burnt": return true
+	var e := extra(def, state)
+	for k in SHAPE_KEYS:
+		if e.has(k): return true
+	return false
+
+
+# 状態の絵：[Image, 足元] か、書いていなければ空。燃え尽きたの絵が無ければ壊れたの絵
+static func art(def: Dictionary, state: String) -> Array:
+	var e := extra(def, state)
+	if not e.has("_img") and state == "burnt": e = extra(def, "broken")
+	if not e.has("_img"): return []
+	var f: Array = e.get("foot", def.get("foot", [0, 0]))
+	return [e["_img"], Vector2(float(f[0]), float(f[1]))]
+
+
+# 定義を読むときに、状態の絵を読み込んでおく（folder：世界のフォルダ）
+static func load_images(def: Dictionary, folder: String, loader: Callable) -> void:
+	var all: Variant = def.get("states")
+	if not all is Dictionary: return
+	for st in all:
+		var e: Variant = all[st]
+		if not e is Dictionary or not (e as Dictionary).has("image"): continue
+		var path := String(e.image)
+		if not path.begins_with("res://") and not path.is_absolute_path(): path = folder.path_join(path)
+		if not FileAccess.file_exists(path): continue
+		var img: Image = loader.call(path)
+		if img != null and not img.is_empty(): e["_img"] = img

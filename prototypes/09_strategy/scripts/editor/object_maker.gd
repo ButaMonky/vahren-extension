@@ -8,6 +8,7 @@
 # 地図のマスには描き込まない。保存すると地図の物の定義を読み直す。
 extends VBoxContainer
 
+const StatesSection := preload("res://scripts/editor/object_maker_states.gd")
 const Library := preload("res://scripts/library.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const FrameClipEditor := preload("frame_clip_editor.gd")
@@ -65,6 +66,7 @@ var _audit_summary := Label.new()
 var _report_dialog := FileDialog.new()
 var _last_audit := {}
 var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
+var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
 
 
 # 足元のマスと高さ、物の絵を斜めから見た形で描く。state の姿（差し替え先・壊れた絵・通れるか）で描く。
@@ -121,7 +123,7 @@ class ObjectPreview extends Control:
 			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
 		# 明かりのある物は、暗い戦場での照らし方を重ねて見せる（壊れた姿では消える）
 		var light: Dictionary = maker.Lights.light_of(def)
-		if not light.is_empty() and not view.hidden and view.state != "broken":
+		if not light.is_empty() and not view.hidden and not view.state in ["broken", "burnt"]:
 			draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.08, 0.45))
 			var glow: Texture2D = maker.Lights.glow_texture()
 			var px := float(light.radius) * CELL.x * Z
@@ -346,6 +348,7 @@ func setup(ed) -> void:
 	_link_dialog.title = "つながり方ごとの絵を選ぶ"
 	_link_dialog.file_selected.connect(func(path: String): import_link_image(_link_target, path))
 	add_child(_link_dialog)
+	states_section = StatesSection.new(self)
 
 
 # モードのタブから開く。前に開いていた世界と物を保つ。
@@ -744,6 +747,9 @@ func _refresh_checks() -> void:
 func show_state(state: String) -> void:
 	_preview.state = state
 	_preview.queue_redraw()
+	if states_section != null and states_section.editing != state:
+		states_section.editing = state
+		states_section._fill()
 
 
 # 状態ごとの下見：Check.state_props に、絵と足元の点を足す。
@@ -760,6 +766,12 @@ func state_view(state: String) -> Dictionary:
 		view.texture = _state_textures[key][0]
 		view.foot = _state_textures[key][1]
 		return view
+	if view.state != "normal":
+		var own: Array = states_section.texture(view.state)   # その状態に描いた絵
+		if not own.is_empty():
+			view.texture = own[0]
+			view.foot = own[1]
+			return view
 	var tex := preview_texture()
 	if tex == null: return view
 	var foot := _draft_foot(tex)
@@ -771,15 +783,16 @@ func state_view(state: String) -> Dictionary:
 	if not _state_textures.has(key):
 		if _state_textures.size() > 48: _state_textures.clear()
 		var base: Image = tex.get_image()
-		if draft.has("block") and view.state == "broken":
+		if draft.has("block") and view.state in ["broken", "burnt"]:
 			var made: Array = BlockArt.make(draft, maxi(1, int(view.height)), 0)
 			base = made[0]
 			foot = made[1]
 		# 状態の絵は名前ごとに覚えられるので、下見だけの名前で作り、覚えた分はすぐ捨てる
 		var d := draft.duplicate()
 		d.name = "物を作る|" + key
-		var res: Array = BlockArt.state_image(base, foot, view.state, d)
-		BlockArt._cache.erase("st|%s|%s|%d|%d" % [d.name, view.state, base.get_width(), base.get_height()])
+		var art_state := "broken" if view.state == "burnt" else String(view.state)
+		var res: Array = BlockArt.state_image(base, foot, art_state, d)
+		BlockArt._cache.erase("st|%s|%s|%d|%d" % [d.name, art_state, base.get_width(), base.get_height()])
 		_state_textures[key] = [ImageTexture.create_from_image(res[0]), res[1]]
 	view.texture = _state_textures[key][0]
 	view.foot = _state_textures[key][1]
@@ -1041,6 +1054,7 @@ func _show_record() -> void:
 	_form.add_child(anim_row)
 	_loop_fields(anim_ids, motion_sources)
 	_transition_fields()
+	states_section.build(_form)
 	_form.add_child(editor.make_note("コマ送りの絵は「素材」から取り込めます。Pixelorama からの書き出しにも対応しています。"))
 
 
