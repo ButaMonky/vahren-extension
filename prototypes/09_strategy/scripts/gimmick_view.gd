@@ -734,6 +734,7 @@ func update(t: float, delta: float, play_cutscene_audio := true, playback_speed 
 	_bolt.alpha = clampf(flash * 1.5, 0.0, 1.0)
 	_bolt.queue_redraw()
 	var c := tint.lerp(Color.BLACK, darken)
+	view.darkness = darken
 	_modulate.color = c.lerp(Color(1.3, 1.3, 1.4), clampf(flash * 0.8, 0.0, 1.0))
 	if shake <= 0.05:
 		camera.offset = Vector2.ZERO

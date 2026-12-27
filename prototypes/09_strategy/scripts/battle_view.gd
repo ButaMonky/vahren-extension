@@ -50,6 +50,8 @@ var selected := {}                              # 選んでいる部隊の id �
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
+var darkness := 0.0                         # 画面の暗さ（マップギミックの screen。物の明かりの強さに使う）
+var object_lights                           # 物の明かり（object_lights.gd）。明かりのある物がある地図だけ作る
 var _status_layer: StatusLayer
 var _status_visuals_mask := 0
 var _stone_textured := false   # 石化を石の絵に差し替えて描いているか（そうなら灰色の重ね描きは出さない）
@@ -1788,6 +1790,25 @@ func inherit_batch_assets(previous) -> void:
 	_rig_view.inherit_atlas(previous._rig_view)
 
 func _build_batch() -> void:
+	_build_batch_sprites()
+	_sync_object_lights()
+
+
+# 明かりのある物があれば明かりの係を作り、地図の物に合わせて作り直す。
+func _sync_object_lights() -> void:
+	if object_lights == null:
+		var any := false
+		for def: Variant in sim.map.object_defs.values():
+			if def is Dictionary and def.has("light"):
+				any = true
+				break
+		if not any: return
+		object_lights = preload("object_lights.gd").new()
+		object_lights.setup(self)
+	object_lights.rebuild()
+
+
+func _build_batch_sprites() -> void:
 	var reuse: bool = _inherited_types != null and (sim.types.is_empty() or _inherited_types == sim.type_ids) and batch_has_all_objects()
 	_inherited_types = null
 	if not reuse:
@@ -3046,6 +3067,7 @@ func advance(delta: float) -> void:
 	_update_terrain_window()
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
+	if object_lights != null: object_lights.update_lights(darkness, anim_time)
 	_hp_layer.queue_redraw()
 	if _status_layer != null:
 		_status_layer.queue_redraw()

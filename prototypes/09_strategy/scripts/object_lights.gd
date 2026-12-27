@@ -1,0 +1,117 @@
+# 物の明かり（定義の light）。マップギミックの「画面の暗さ」で暗くした戦場で、物のまわりを足し算の光で照らす。
+#   light = {"radius": 照らす半径（マス）, "color": "#ffc870", "strength": 0〜1, "flicker": ゆらぎ 0〜1, "height": 光の高さ（px）}
+#   壊れた物の明かりは消える。差し替えで明かりの無い物に変わった時も消える。昼（暗さ 0）は何も描かない。
+# 光は暗さの掛からない層（CanvasLayer 1）に、地図と同じ座標で描く。物ごとに1枚の丸い絵を足すだけなので数百個でも軽い。
+extends Node2D
+
+const TEX_SIZE := 128
+const CELL_PX := 32.0
+
+static var _texture: Texture2D
+
+var view
+var _layer: CanvasLayer
+var _rows: Array = []   # [置いた物, 絵, 揺れの位相]
+
+
+# 定義の light を読み、欠けた欄を既定で埋める。明かりの無い物は空。
+static func light_of(def: Dictionary) -> Dictionary:
+	var raw: Variant = def.get("light")
+	if not raw is Dictionary: return {}
+	var radius := _num(raw.get("radius"), 3.0, 0.25, 32.0)
+	return {"radius": radius, "color": Color.from_string(str(raw.get("color", "#ffc870")), Color("#ffc870")),
+		"strength": _num(raw.get("strength"), 0.8, 0.0, 1.0), "flicker": _num(raw.get("flicker"), 0.0, 0.0, 1.0),
+		"height": _num(raw.get("height"), 16.0, -256.0, 1024.0)}
+
+
+static func _num(value: Variant, fallback: float, lo: float, hi: float) -> float:
+	if (value is int or value is float) and is_finite(float(value)): return clampf(float(value), lo, hi)
+	return fallback
+
+
+# 暗さに対する明るさ。暗さ 0.6 で最大。
+static func intensity(light: Dictionary, darkness: float, flick := 0.0) -> float:
+	var a := float(light.strength) * clampf(darkness / 0.6, 0.0, 1.0)
+	return a * (1.0 - float(light.flicker) * clampf(flick, 0.0, 1.0))
+
+
+static func glow_texture() -> Texture2D:
+	if _texture == null:
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+		g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0)])
+		var t := GradientTexture2D.new()
+		t.gradient = g
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = TEX_SIZE
+		t.height = TEX_SIZE
+		_texture = t
+	return _texture
+
+
+func setup(p_view) -> void:
+	view = p_view
+	name = "ObjectLights"
+	_layer = CanvasLayer.new()
+	_layer.name = "ObjectLightLayer"
+	_layer.layer = 1
+	_layer.follow_viewport_enabled = true
+	view.add_child(_layer)
+	_layer.add_child(self)
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	material = mat
+	visible = false
+
+
+# 地図の物が変わったときに作り直す（明かりのある物、差し替えで明かりを持つ物だけ）。
+func rebuild() -> void:
+	for row: Array in _rows: (row[1] as Node).queue_free()
+	_rows.clear()
+	if view == null or view.sim == null: return
+	var defs: Dictionary = view.sim.map.object_defs
+	for ob: Dictionary in view.sim.map.objects:
+		if not _may_light(ob.def, defs): continue
+		var s := Sprite2D.new()
+		s.texture = glow_texture()
+		s.use_parent_material = true
+		s.visible = false
+		add_child(s)
+		_rows.append([ob, s, float((int(ob.x) * 31 + int(ob.y) * 17) % 97) * 0.37])
+
+
+static func _may_light(def: Dictionary, defs: Dictionary) -> bool:
+	if not light_of(def).is_empty(): return true
+	var transitions: Variant = def.get("transitions")
+	if transitions is Dictionary:
+		for id: Variant in transitions.values():
+			if defs.has(id) and not light_of(defs[id]).is_empty(): return true
+	return false
+
+
+func update_lights(darkness: float, time: float) -> void:
+	var on := darkness > 0.01 and not _rows.is_empty()
+	visible = on
+	if not on: return
+	transform = view.get_global_transform()
+	for row: Array in _rows:
+		var ob: Dictionary = row[0]
+		var s: Sprite2D = row[1]
+		var light := light_of(ob.def)
+		if light.is_empty() or String(ob.get("state", "")) == "broken" or view.sim.map.hidden_in_editor(ob):
+			s.visible = false
+			continue
+		var phase: float = row[2]
+		var flick := 0.5 + 0.5 * sin(time * 11.0 + phase) * sin(time * 7.3 + phase * 2.0)
+		var a := intensity(light, darkness, flick)
+		s.visible = a > 0.005
+		if not s.visible: continue
+		var p: Vector2 = view._object_render_anchor(ob)
+		var lift := float(view.sim.map.object_lift(ob))
+		s.position = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y) + float(ob.get("base", 0)) + lift) - Vector2(0, float(light.height))
+		var px := float(light.radius) * CELL_PX * 2.0 / TEX_SIZE
+		s.scale = Vector2(px, px * 0.6)
+		var c: Color = light.color
+		s.modulate = Color(c.r * a, c.g * a, c.b * a, 1.0)
