@@ -4802,7 +4802,8 @@ func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catal
 					row["id"] = skill_id
 				out.append(row)
 		else:
-			out.append({"skill": skill, "followup": _deployed_followup(skill, entry.get("followup"), catalog)})
+			# 技ID も渡す（#2834：召喚の限度数 ⑨ の「この技」の鍵。主技と同じく _name_summon_skill で型に付ける）。
+			out.append({"id": String(entry.get("id", "")), "skill": skill, "followup": _deployed_followup(skill, entry.get("followup"), catalog)})
 	return out
 
 
@@ -4817,6 +4818,7 @@ func _add_skill_alternates(index: int, more: Array, id: String, def: Dictionary,
 	var profiles := PackedInt32Array()
 	for entry: Dictionary in more:
 		profiles.append(_add_motion_type(id, def, path, rig, entry.skill, type_index, entry.followup))
+		_name_summon_skill(profiles[-1], String(entry.get("id", "")))
 	if not native.set_unit_type_skill_alternates(index, profiles):
 		_target_warn("ほかの攻撃の技（battle_extra_skills）を登録できませんでした。1つ目の技だけで戦います。")
 
@@ -4953,10 +4955,12 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					_name_summon_skill(overrides[key], String(squad.get("leader_skill_id", "")))
 					_add_learned_extras(overrides[key], more, id, definition, source, rig, type_index, charge)
 					# 1つ目が新方式の技（または兵種の既定の攻撃）なら、新方式のほかの技（#1112）を付ける。
+					var new_extras: Array = []
 					if has_extras and not (custom and skill.kind == CombatSkill.Classic.KIND) and own.is_empty():
-						_add_skill_alternates(overrides[key], _extra_rows(squad, false, type_index, catalog, CombatSkill.PERSON_EXTRA_LIMIT),
-							id, definition, source, rig, type_index)
-					_add_leader_learn_chain(overrides[key], squad, definition, source, rig, type_index, custom, own, more, charge)
+						new_extras = _extra_rows(squad, false, type_index, catalog, CombatSkill.PERSON_EXTRA_LIMIT)
+						_add_skill_alternates(overrides[key], new_extras, id, definition, source, rig, type_index)
+					_add_leader_learn_chain(overrides[key], squad, definition, source, rig, type_index, custom, own, more, charge,
+						not new_extras.is_empty())
 				else:
 					overrides[key] = index
 			index = overrides[key]
@@ -4966,7 +4970,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 
 # 補正や人材の技で作り直した隊長の型の鎖（#2672）。覚えた技はほかの技へ足し、replace は1つ目の技にも当てる。
 func _add_leader_learn_chain(base: int, squad: Dictionary, def: Dictionary, path: String, rig: Dictionary,
-		type_index: Dictionary, custom: bool, own: Array, more: Array, charge: Dictionary) -> void:
+		type_index: Dictionary, custom: bool, own: Array, more: Array, charge: Dictionary, new_extras := false) -> void:
 	var id := String(squad.leader)
 	# 台本が指定して撃つ技の型は、覚える技で変えない。
 	if not def.has("learn") or squad.has("script_skill_id"):
@@ -4975,6 +4979,13 @@ func _add_leader_learn_chain(base: int, squad: Dictionary, def: Dictionary, path
 	if learn_rows.is_empty():
 		return
 	var entries := own.slice(0, 1)
+	# 兵種の技が無く新方式のほかの技（#1112）を付けた隊長は、原作式の覚える技を足さない（#2834、A のレビューの残り②）。
+	# 原作式の技と新方式のほかの技は1つの型に混ぜられない（C++ が断る）ので、覚えた型に替えるとほかの技が消えていた。
+	# 1つ目が新方式の技の隊長（下の custom の分岐）と同じ扱い。決め事：覚えた後も新方式のほかの技を残す（2026-12-27）。
+	# new_extras：この型に新方式のほかの技を付けたか。
+	if new_extras:
+		_target_warn("兵種 %s の隊長は新方式のほかの技を持つため、覚える技（learn）は足せません。" % id)
+		return
 	if custom:
 		var skill: Dictionary = squad.leader_skill
 		if skill.kind != CombatSkill.Classic.KIND:
