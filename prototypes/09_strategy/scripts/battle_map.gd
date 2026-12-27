@@ -376,6 +376,8 @@ func object_footprint(ob: Dictionary) -> Array:
 	var def: Dictionary = obj_props(ob)
 	var cells := object_cells(ob)
 	var local: Array = def.get("cells", [[0, 0]])
+	if def.has("dirs") and ObjectStates.dir_extra(def, int(ob.get("dir", 0))).has("cells"):
+		local = ObjectStates.dir_extra(def, int(ob.get("dir", 0))).cells
 	var h := object_height(ob)
 	var shift := h - int(def.get("height", 0))
 	var closed := gates_closed and gate_mode(ob) == "closed"
@@ -820,6 +822,9 @@ func object_cells(ob: Dictionary) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var def: Dictionary = ob["def"]
 	if ob.has("state") and def.has("states"): def = obj_props(ob)   # 状態で占めるマスが変わる物
+	if def.has("dirs") and ObjectStates.dir_extra(def, int(ob.get("dir", 0))).has("cells"):
+		def = def.duplicate()
+		def["cells"] = ObjectStates.dir_extra(def, int(ob.get("dir", 0))).cells   # 向きで占めるマスが変わる物
 	if ob.has("prefab_pose") and ob.prefab_pose != PREFAB_IDENTITY and not bool(def.get("decal", false)):
 		var pose: Dictionary = ob.prefab_pose
 		var cells: Array = def.get("cells", [[0, 0]])

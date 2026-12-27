@@ -2521,6 +2521,8 @@ func _send_no_reveal() -> void:
 # アトラスの中の物の絵を探すための名前（箱の物は高さと向きも、傷んだ物は状態も含める）
 func obj_key(id: String, def: Dictionary, h: int, dir: int, state := "", link := -1) -> String:
 	var k := ("%s|%d|%d" % [id, h, dir]) if def.has("block") else id
+	if not def.has("block") and posmod(dir, 4) != 0 and not ObjectStates.dir_extra(def, dir).is_empty():
+		k += "|D%d" % posmod(dir, 4)   # 向きごとの絵
 	# つながる物は、隣の仲間の向き（link）ごとに絵が違う
 	if link >= 0 and def.has("connect") and (def.has("block") or def.has("_link_img")):
 		k += "|L%d" % link
@@ -2590,6 +2592,8 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 	var base: Array
 	if def.has("block"):
 		base = BlockArt.make(def, maxi(1, sim.map.object_height(ob)), int(ob["dir"]), int(ob.get("link", -1)) if def.has("connect") else -1)
+	elif not ObjectStates.dir_art(def, int(ob.get("dir", 0))).is_empty():
+		base = ObjectStates.dir_art(def, int(ob.get("dir", 0)))
 	elif def.has("_link_img") and def["_link_img"].has(int(ob.get("link", -1))):
 		base = [def["_link_img"][int(ob["link"])], Vector2(def["foot"][0], def["foot"][1])]
 	elif def.has("_img"):
