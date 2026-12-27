@@ -12,6 +12,7 @@
 #  - ユニットや飾りは、斜面の高さに沿って上下する
 extends Node2D
 
+const CollisionLayer := preload("res://scripts/object_collision_layer.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
@@ -50,6 +51,8 @@ var cull_rect := Rect2(-1e9, -1e9, 2e9, 2e9)   # 画面に映っている範囲�
 var selected := {}                              # 選んでいる部隊の id → true（main が入れる）
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
+var collision_layer   # 当たりの見える化（object_collision_layer.gd。B キー）
+var show_collision := false
 var _hp_layer: HpLayer
 var darkness := 0.0                         # 画面の暗さ（マップギミックの screen。物の明かりの強さに使う）
 var object_lights                           # 物の明かり（object_lights.gd）。明かりのある物がある地図だけ作る
@@ -1540,6 +1543,12 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_grid_layer.z_index = 2
 	_grid_layer.visible = show_grid
 	add_child(_grid_layer)
+	collision_layer = CollisionLayer.new()
+	collision_layer.name = "ObjectCollisionLayer"
+	collision_layer.view = self
+	collision_layer.z_index = 2
+	collision_layer.visible = show_collision
+	add_child(collision_layer)
 	_hp_layer = HpLayer.new()
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
@@ -2579,6 +2588,7 @@ func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) 
 	else:
 		_add_statics()
 	if not ob["def"].get("scenery", false): terrain_changed(sim.map.object_cells(ob))
+	if collision_layer != null: collision_layer.object_changed()
 	var id := "%s:%d:%d" % [ob.get("_initial_id", ob.id), int(ob.x), int(ob.y)]
 	if st == "burning" and not _fires.has(id):
 		_fires[id] = _make_fire(ob)
@@ -2812,6 +2822,13 @@ func set_zones(v: bool) -> void:
 func effect_color(id: String) -> Color:
 	var d: Dictionary = effect_defs.get(id, {})
 	return Color(String(d.get("color", "#ffffff")))
+
+
+func set_collision(v: bool) -> void:
+	show_collision = v
+	if collision_layer != null:
+		collision_layer.visible = v
+		collision_layer.queue_redraw()
 
 
 func set_grid(v: bool) -> void:
