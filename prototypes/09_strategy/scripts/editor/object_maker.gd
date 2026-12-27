@@ -1215,7 +1215,28 @@ func _show_record() -> void:
 		else: _put("break_anim", anims.get_item_text(i)))
 	anim_row.add_child(anims)
 	_form.add_child(anim_row)
+	_number("ObjectMakerFootprintChange", "占めるマスが変わるコマ（壊れる動きの何コマ目。0 ですぐ）", float(draft.get("footprint_change_index", 0)), 0, 999, func(v):
+		if int(v) <= 0: _drop("footprint_change_index")
+		else: _put("footprint_change_index", int(v)))
+	_break_event_fields()
 	_loop_fields(anim_ids, motion_sources)
+	var mode_row := HBoxContainer.new()
+	mode_row.add_child(editor.make_label("ふだんの動きの再生"))
+	var mode := OptionButton.new()
+	mode.name = "ObjectMakerAnimMode"
+	for item in [["素材のまま", ""], ["繰り返す", "loop"], ["一回だけ", "once"], ["行って戻る", "pingpong"]]:
+		mode.add_item(item[0])
+		mode.set_item_metadata(mode.item_count - 1, item[1])
+		if item[1] == String(draft.get("anim_mode", "")): mode.select(mode.item_count - 1)
+	mode.item_selected.connect(func(i: int):
+		var v := String(mode.get_item_metadata(i))
+		if v == "": _drop("anim_mode")
+		else: _put("anim_mode", v))
+	mode_row.add_child(mode)
+	_form.add_child(mode_row)
+	_number("ObjectMakerAnimSpeed", "ふだんの動きの速さ（倍）", float(draft.get("anim_speed", 1.0)), 0.1, 8.0, func(v):
+		if is_equal_approx(float(v), 1.0): _drop("anim_speed")
+		else: _put("anim_speed", snappedf(float(v), 0.05)), 0.05)
 	_transition_fields()
 	states_section.build(_form)
 	children_section.build(_form)
@@ -1543,6 +1564,73 @@ func _break_fields() -> void:
 		spin.value_changed.connect(_set_consti.bind(key))
 		grid.add_child(spin)
 	_form.add_child(grid)
+
+
+# 壊れる動きのコマに付ける音・エフェクト（定義の break_events）
+func _break_event_fields() -> void:
+	var box := VBoxContainer.new()
+	box.name = "ObjectMakerBreakEvents"
+	var events: Array = (draft.get("break_events", []) as Array).duplicate(true) if draft.get("break_events") is Array else []
+	for i in events.size():
+		var e: Dictionary = events[i]
+		var row := HBoxContainer.new()
+		row.name = "BreakEvent_%d" % i
+		row.add_child(editor.make_label("コマ"))
+		var frame := SpinBox.new()
+		frame.name = "Frame"
+		frame.min_value = 0
+		frame.max_value = 999
+		frame.value = int(e.get("frame", 0))
+		frame.value_changed.connect(func(v: float): set_break_event(i, "frame", int(v)))
+		row.add_child(frame)
+		row.add_child(editor.make_label("音"))
+		var sound := LineEdit.new()
+		sound.name = "Sound"
+		sound.custom_minimum_size.x = 110
+		sound.text = String(e.get("sound", ""))
+		sound.text_changed.connect(func(t: String): set_break_event(i, "sound", t.strip_edges() if t.strip_edges() != "" else null))
+		row.add_child(sound)
+		var fx := OptionButton.new()
+		fx.name = "Effect"
+		for item in [["エフェクトなし", ""], ["煙", "smoke"], ["火と煙", "fire"]]:
+			fx.add_item(item[0])
+			fx.set_item_metadata(fx.item_count - 1, item[1])
+			if item[1] == String(e.get("effect", "")): fx.select(fx.item_count - 1)
+		fx.item_selected.connect(func(k: int):
+			var v := String(fx.get_item_metadata(k))
+			set_break_event(i, "effect", v if v != "" else null))
+		row.add_child(fx)
+		var remove := Button.new()
+		remove.name = "Remove"
+		remove.text = "消す"
+		remove.pressed.connect(func():
+			var list: Array = (draft.get("break_events", []) as Array).duplicate(true)
+			list.remove_at(i)
+			if list.is_empty(): _drop("break_events")
+			else: _put("break_events", list)
+			_show_record())
+		row.add_child(remove)
+		box.add_child(row)
+	var add := Button.new()
+	add.name = "ObjectMakerBreakEventAdd"
+	add.text = "壊れる動きのコマに音・エフェクトを足す"
+	add.pressed.connect(func():
+		var list: Array = (draft.get("break_events", []) as Array).duplicate(true) if draft.get("break_events") is Array else []
+		list.append({"frame": 1, "effect": "smoke"})
+		_put("break_events", list)
+		_show_record())
+	box.add_child(add)
+	_form.add_child(box)
+
+
+func set_break_event(index: int, key: String, value: Variant) -> void:
+	var list: Array = (draft.get("break_events", []) as Array).duplicate(true) if draft.get("break_events") is Array else []
+	if index < 0 or index >= list.size(): return
+	var e: Dictionary = list[index]
+	if value == null: e.erase(key)
+	else: e[key] = value
+	list[index] = e
+	_put("break_events", list)
 
 
 func _percent_field(node_name: String, caption: String, key: String, fallback: float) -> void:

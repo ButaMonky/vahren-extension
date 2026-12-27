@@ -311,7 +311,7 @@ static func object_height(ob: Dictionary) -> int:
 static func obj_props(ob: Dictionary) -> Dictionary:
 	var def: Dictionary = ob["def"]
 	var st := String(ob.get("state", ""))
-	if st == "" or st == "normal": return def
+	if st == "" or st == "normal" or ob.get("_shape_pending", false): return def   # 壊れる動きの途中は前の姿のまま
 	# 状態ごとの姿と性質（壊れた後の broken・定義の states）は object_states.gd で重ねる
 	return ObjectStates.props(def, ObjectStates.art_state(ob))
 
