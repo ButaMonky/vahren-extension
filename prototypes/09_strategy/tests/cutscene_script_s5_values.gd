@@ -282,8 +282,10 @@ func _json_types() -> void:
 	var expression := "table.concat({tostring(n), tostring(b), tostring(s), tostring(f), w, tostring(c), tostring(u), " \
 		+ "tostring(k), tostring(m), tostring(obj.check0), tostring(p[1]), tostring(p[2]), tostring(t), tostring(obj.track0), " \
 		+ "tostring(d), tostring(e), tostring(#list), tostring(list[1].col), tostring(list[1].pos), " \
-		+ "tostring(list[2].col), tostring(list[2].pos), name}, ' ')"
-	var expected := "1 true 2 1.5 y 16711680 255 nil 16777215 true 1 2.5 5.0 4.0 1 65280 2 255 0.0 nil 1.0 乙"
+		+ "tostring(list[2].col), tostring(list[2].pos), name, math.type(t), math.type(obj.track0), math.type(list[1].pos), " \
+		+ "math.type(list[2].pos), math.type(n), math.type(c)}, ' ')"
+	# 数の書き方は LuaJIT（AviUtl2）と同じ（5.0 は "5"）。小数か整数かは math.type で確かめる。
+	var expected := "1 true 2 1.5 y 16711680 255 nil 16777215 true 1 2.5 5 4 1 65280 2 255 0 nil 1 乙 float float float float integer integer"
 	_lua(source, saved, expression, expected, "保存した値の型")
 	_lua(source, _json(saved), expression, expected, "JSON を往復した後の型")
 

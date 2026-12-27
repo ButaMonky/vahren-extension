@@ -42,10 +42,19 @@ local limit = debug.sethook
 local set_environment = debug.setupvalue
 local cpu_clock = os.clock
 local scripts = {}
+local drawing_scripts = {}
 local floor = math.floor
 local huge = math.huge
 
 local function noop() end
+
+-- 数を文字にする所は LuaJIT（AviUtl2 の既定）と同じ書き方にする。Lua 5.4 は 3.0 を "3.0" と書くが、LuaJIT は "3"。
+-- print・tostring・global・load("text", 数)・obj.mes・string.format("%s", 数) がこれを使う（文の中の .. はそのまま）。
+local raw_tostring, raw_number_kind = tostring, math.type
+local function tostring(v)
+    if raw_number_kind(v) == "float" then return string.format("%.14g", v) end
+    return raw_tostring(v)
+end
 
 -- 画素の関数（#2673 段階3a）。画素そのものは Godot 側（cutscene_script_pixels.gd）が持ち、ここはその Callable を呼ぶだけ。
 -- 先に局所変数へ移す（文の中で何度も呼ぶので、大域の表を引かない）。
@@ -216,17 +225,14 @@ local function HSV(...)
 end
 
 -- rotation(x0,y0,…,x3,y3, 拡大, 角度)：4つの点を原点中心に拡大して回し、8つの数を返す。角度は度。
-local function rotation(...)
-    local v = {...}
-    local scale, angle = number_of(v[9], 1), math.rad(number_of(v[10]))
-    local cs, sn = math.cos(angle), math.sin(angle)
-    local out = {}
-    for i = 0, 3 do
-        local x, y = number_of(v[i * 2 + 1]), number_of(v[i * 2 + 2])
-        out[#out + 1] = (x * cs - y * sn) * scale
-        out[#out + 1] = (x * sn + y * cs) * scale
-    end
-    return table.unpack(out)
+-- 図形ワイプのように1コマで何千回も呼ばれるので、表を作らずに直接返す。
+local function rotation(x0, y0, x1, y1, x2, y2, x3, y3, zoom, r)
+    local scale, angle = number_of(zoom, 1), math.rad(number_of(r))
+    local c, s = math.cos(angle) * scale, math.sin(angle) * scale
+    x0, y0, x1, y1 = number_of(x0), number_of(y0), number_of(x1), number_of(y1)
+    x2, y2, x3, y3 = number_of(x2), number_of(y2), number_of(x3), number_of(y3)
+    return x0 * c - y0 * s, x0 * s + y0 * c, x1 * c - y1 * s, x1 * s + y1 * c,
+        x2 * c - y2 * s, x2 * s + y2 * c, x3 * c - y3 * s, x3 * s + y3 * c
 end
 
 -- obj.interpolation(t, p0, p1, p2, p3)：p1 と p2 の間の t（0〜1）の位置をカトマル・ロム曲線で返す。
@@ -318,8 +324,33 @@ end
 
 local safe_math = copy(math)
 safe_math.pow = safe_math.pow or function(a, b) return a ^ b end
+-- Lua 5.4 で無くなった、LuaJIT にはある関数（AviUtl2 の標準スクリプトが math.atan2 を使う）。
+safe_math.atan2 = function(y, x) return math.atan(y, x) end
+safe_math.log10 = function(x) return math.log(x, 10) end
+safe_math.ldexp = function(m, e) return m * 2.0 ^ e end
+safe_math.frexp = function(x)
+    if x == 0 or x ~= x or x == huge or x == -huge then return x, 0 end
+    local e = floor(math.log(math.abs(x), 2)) + 1
+    local m = x / 2.0 ^ e
+    -- 割った後の丸めで 0.5 未満・1 以上にずれた分を直す。
+    if math.abs(m) >= 1 then m, e = m / 2, e + 1 elseif math.abs(m) < 0.5 then m, e = m * 2, e - 1 end
+    return m, e
+end
+safe_math.cosh = function(x) local a = math.exp(x) return (a + 1 / a) / 2 end
+safe_math.sinh = function(x) local a = math.exp(x) return (a - 1 / a) / 2 end
+safe_math.tanh = function(x)
+    if x > 20 then return 1.0 elseif x < -20 then return -1.0 end
+    local a = math.exp(2 * x)
+    return (a - 1) / (a + 1)
+end
+safe_math.mod = math.fmod
 local safe_table = copy(table)
 safe_table.getn = function(t) return #t end
+safe_table.maxn = function(t)
+    local n = 0
+    for key in pairs(t) do if type(key) == "number" and key > n then n = key end end
+    return n
+end
 safe_math, safe_table = read_only(safe_math), read_only(safe_table)
 -- string.format：%d などの整数の書式に小数（0.0166 など）が来ても、小数点以下を捨てて書式にそろえる。
 -- 本物の Lua 5.4 では誤りになるが、AviUtl の文（string.format("%02d", obj.time % 60) など）がそのまま動くようにする。
@@ -340,6 +371,8 @@ local function friendly_format(format, ...)
             local v = args[index]
             if integer_formats[conv] and type(v) == "number" and v == v and v ~= huge and v ~= -huge then
                 if conv == "u" then args[index] = floor(v) else args[index] = v >= 0 and floor(v) or -floor(-v) end
+            elseif conv == "s" and raw_number_kind(v) == "float" then
+                args[index] = tostring(v)
             end
             at = stop + 1
         end
@@ -375,6 +408,8 @@ function compile_script_control(id, source)
     local chunk, problem = load(source, "@スクリプト制御", "t", {})
     if not chunk then return problem end
     scripts[id] = chunk
+    -- 描く関数（draw・drawpoly）が文にあるか。あれば命令数の上限を 210万まで上げる（run_script_control の最後）。
+    drawing_scripts[id] = string.find(source, "draw", 1, true) ~= nil
     return ""
 end
 
@@ -591,6 +626,8 @@ function run_script_control(id, values)
     -- 設定は1回の文の中だけ覚える（文ごとに既定へ戻る）。Lua は絵を作らず、描く命令を list に順に並べるだけ。
     local opts = {}
     local list, n_entries, n_draws = {}, 0, 0
+    -- 引数の形の drawpoly を続けて呼んだ分の束（{"q", cfg, w, h, 数の並び, 透明度の並び}）と、入っている四角形の数。
+    local quad_batch, quad_n = nil, 0
     local obj_changed, effect_all, drew_frm, scanned = false, false, false, 0
     -- frm に描く命令（draw・drawpoly）を記録した回数（multiobject が「関数の中で自分で描いたか」を調べる）。
     local frm_n = 0
@@ -686,6 +723,16 @@ function run_script_control(id, values)
         return table.unpack(out, 1, count)
     end
     local concat = table.concat
+    -- 行の中身が数（か数に読める文字）だけかを調べる。string.pack の "n" は数でない値で誤りになり、数を文字に
+    -- 書き直さないので、table.concat で調べるより速い（球体の 2500 行×32 個で 20ms ほど違う）。行が表でなければ偽。
+    local unpack_row, pack = table.unpack, string.pack
+    local pack_formats = {}
+    local function numbers_only(row, size)
+        if type(row) ~= "table" then return false end
+        local format = pack_formats[size]
+        if not format then format = string.rep("n", size); pack_formats[size] = format end
+        return (raw_pcall(pack, format, unpack_row(row, 1, size)))
+    end
 
     -- 名前つきバッファが使えるか（cache は 16 個まで）。
     local function usable(name)
@@ -748,7 +795,7 @@ function run_script_control(id, values)
             while not drew_frm and scanned < n_entries do
                 scanned = scanned + 1
                 local e = list[scanned]
-                if (e[1] == "d" or e[1] == "p") and e[2].to == "frm" then drew_frm = true end
+                if (e[1] == "d" or e[1] == "p" or e[1] == "q") and e[2].to == "frm" then drew_frm = true end
             end
             return opts.draw_state or drew_frm
         end
@@ -839,13 +886,13 @@ function run_script_control(id, values)
                 return
             end
             if keep <= 0 then return end
-            -- 行の長さが先頭と同じで、中身が数か文字だけの行だけを使う（ほかの形の行は飛ばす）。
-            -- 大きすぎる行や循環する表を Godot へ渡さないため。table.concat は数・文字以外があると失敗する。
+            -- 行の長さが先頭と同じで、中身が数（数に読める文字を含む）だけの行だけを使う（ほかの形の行は飛ばす）。
+            -- 大きすぎる行や循環する表を Godot へ渡さないため（numbers_only は数以外があると偽）。
             -- 命令数を節約するため、まず先頭から続く正しい行を数え、全部正しければ table.move で写す。
             local good = 0
             for i = 1, keep do
                 local row = first[i]
-                if not pcall(concat, row, ",", 1, size) or row[size + 1] ~= nil then break end
+                if not numbers_only(row, size) or row[size + 1] ~= nil then break end
                 good = i
             end
             local rows_kept
@@ -857,7 +904,7 @@ function run_script_control(id, values)
                 for i = 1, rows do
                     if good >= keep then break end
                     local row = first[i]
-                    if pcall(concat, row, ",", 1, size) and row[size + 1] == nil then
+                    if numbers_only(row, size) and row[size + 1] == nil then
                         good = good + 1
                         rows_kept[good] = row
                     end
@@ -871,8 +918,42 @@ function run_script_control(id, values)
             entry = {"p", cfg, rows_kept, number_of(o.w), number_of(o.h), plain_numbers(...)}
         else
             if quads_left <= 0 then return end
+            -- UV まで全部数で書いた呼び出し（星・雪のように何千回も呼ぶ形）は、直前の束に足す。
+            -- 1回ずつ別の命令にすると、Godot 側で命令を1つずつ作り直すのが重い（1500 回で 30ms ほど）。
+            local x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, u0, v0, u1, v1, u2, v2, u3, v3, a = first, ...
+            x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3 = tonumber(x0), tonumber(y0), tonumber(z0), tonumber(x1),
+                tonumber(y1), tonumber(z1), tonumber(x2), tonumber(y2), tonumber(z2), tonumber(x3), tonumber(y3), tonumber(z3)
+            u0, v0, u1, v1, u2, v2, u3, v3 = tonumber(u0), tonumber(v0), tonumber(u1), tonumber(v1), tonumber(u2),
+                tonumber(v2), tonumber(u3), tonumber(v3)
+            if x0 and y0 and z0 and x1 and y1 and z1 and x2 and y2 and z2 and x3 and y3 and z3
+                    and u0 and v0 and u1 and v1 and u2 and v2 and u3 and v3 then
+                local w, h = number_of(o.w), number_of(o.h)
+                local last = list[n_entries]
+                if last == nil or last ~= quad_batch or last[2] ~= cfg or last[3] ~= w or last[4] ~= h then
+                    quad_batch, quad_n = {"q", cfg, w, h, {}, {}}, 0
+                    n_entries = n_entries + 1
+                    list[n_entries] = quad_batch
+                end
+                quads_left = quads_left - 1
+                local d, k = quad_batch[5], quad_n * 20
+                d[k + 1], d[k + 2], d[k + 3], d[k + 4], d[k + 5] = x0, y0, z0, u0, v0
+                d[k + 6], d[k + 7], d[k + 8], d[k + 9], d[k + 10] = x1, y1, z1, u1, v1
+                d[k + 11], d[k + 12], d[k + 13], d[k + 14], d[k + 15] = x2, y2, z2, u2, v2
+                d[k + 16], d[k + 17], d[k + 18], d[k + 19], d[k + 20] = x3, y3, z3, u3, v3
+                quad_n = quad_n + 1
+                quad_batch[6][quad_n] = tonumber(a) or 1
+                if cfg.to == "frm" then frm_n = frm_n + 1 end
+                return
+            end
             quads_left = quads_left - 1
-            entry = {"p", cfg, false, number_of(o.w), number_of(o.h), plain_numbers(first, ...)}
+            -- 命令数を節約するため、引数は表へ一度に入れてから数に直す（33 個より後ろは捨てる）。
+            local count = select("#", ...) + 1
+            entry = {"p", cfg, false, number_of(o.w), number_of(o.h), first, ...}
+            if count > 33 then
+                for i = 39, count + 5 do entry[i] = nil end
+                count = 33
+            end
+            for i = 6, count + 5 do entry[i] = tonumber(entry[i]) end
         end
         n_entries = n_entries + 1
         list[n_entries] = entry
@@ -1909,9 +1990,11 @@ function run_script_control(id, values)
     set_environment(chunk, 1, environment)
     over_limit = false
     -- 命令数の上限。30万命令ごとに合図を受け、ふだんは1回目（30万）で止める。draw を 4096 回（記録の上限）呼ぶ文が
-    -- 収まる量（#2673 2a）。multiobject を呼んだ文だけ 7回目（210万）まで許す（4096 個を回す分、#2673 2g）。
-    -- 止まらない文が毎コマ 200万命令まで走って重くならないよう、上げるのは multiobject を使う文だけにする。
-    hook_count, hook_allowed = 0, 1
+    -- 収まる量（#2673 2a）。multiobject・画素の関数を使う文は 7回目（210万）まで許す（#2673 2g・3a）。
+    -- 描く関数（draw・drawpoly）が書いてある文も 210万まで許す。AviUtl2 の標準スクリプトの星・雪・雨（drawpoly・draw を
+    -- 千回以上）や球体・図形ワイプ（頂点の表を何千個も作ってから描く）が 30万を超えるため。
+    -- 描かずに回り続ける文は今どおり 30万で止める（止まらない文で毎コマ重くならないように）。
+    hook_count, hook_allowed = 0, drawing_scripts[id] and 7 or 1
     limit(function()
         hook_count = hook_count + 1
         if hook_count >= hook_allowed then over_limit = true; error(LIMIT_MESSAGE, 0) end
@@ -1923,6 +2006,20 @@ function run_script_control(id, values)
     if pany and popen[0] and popen[0] > 0 and pixel_pending(0) == 1 then px_emit(0, true) end
     -- frm（3d）：書いた所があれば差分を出す（描く順は段階2h の「frm への書き込み→draw」のまま、物の出力の上に重ねる）。
     if pany and popen[1] and popen[1] > 0 and pixel_pending(1) == 1 then px_emit(1, true) end
+    -- 描く命令の設定の表（cfg）と obj の写し（snap）は、前の命令と同じ表なら false にして渡す。
+    -- Godot へ渡す時に表は命令ごとに作り直されるので、draw を千回呼ぶ文では同じ表を千回作ることになり重い。
+    -- Godot 側（_finish_list）は false を「前と同じ」として読む。
+    local prev_cfg, prev_snap
+    for i = 1, n_entries do
+        local e = list[i]
+        local kind = e[1]
+        if kind == "d" or kind == "p" or kind == "q" then
+            if e[2] == prev_cfg then e[2] = false else prev_cfg = e[2] end
+            if kind == "d" then
+                if e[3] == prev_snap then e[3] = false else prev_snap = e[3] end
+            end
+        end
+    end
     local result = {problem = "", mes_text = mes_text, chunk_at = chunk_at, effects = effects, list = list, logs = logs, obj_changed = obj_changed,
         effect_all = effect_all, reads_frame = reads_frame, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm,
         anchors = anchors, anchor_over = anchor_over, sounds = sounds}
@@ -2183,16 +2280,43 @@ static func _finish_list(result: Dictionary) -> void:
 	var blend := "none"
 	var copies := []
 	var drew := false
+	# Lua は前の命令と同じ cfg・snap を false にして渡す（DRIVER の最後）。ここで前の値に戻す。
+	var last_cfg: Variant = {}
+	var last_snapshot: Variant = null
+	var last_d := {}
+	var last_common := {}
+	# 最後の obj の値（draw の差を作る元）。命令ごとに辞書を引かないよう先に数にしておく。
+	var last_values := PackedFloat64Array()
+	for i in DRAW_NUMBER_KEYS.size():
+		var key: String = DRAW_NUMBER_KEYS[i]
+		last_values.append(_num(result.get(key), 1.0 if key == "zoom" or key == "alpha" else 0.0))
 	for entry: Variant in _list(result.get("list", [])):
 		var op: Dictionary = {}
 		if entry is Dictionary and entry.has("op"):
 			op = _plain_op(entry)
 		else:
 			var code: Variant = _at(entry, 1)
+			if entry is Array and (code == "d" or code == "p" or code == "q") and (entry as Array).size() >= 3:
+				var items: Array = entry
+				if items[1] is Dictionary:
+					last_cfg = items[1]
+					last_common = {}
+				else:
+					items[1] = last_cfg
+				if code == "d":
+					if items[2] is Array or items[2] is Dictionary:
+						last_snapshot = items[2]
+						last_d = _draw_shift(last_snapshot, last_values)
+					if last_common.is_empty():
+						last_common = _common(last_cfg, "clip")
+					op = _draw_op_fast(items, last_d, last_common)
+					code = ""
 			if code == "d":
 				op = _draw_op(entry, result)
 			elif code == "p":
 				op = _poly_op(entry)
+			elif code == "q":
+				op = _quad_batch_op(entry)
 		if op.is_empty():
 			continue
 		ops.append(op)
@@ -2310,6 +2434,39 @@ static func _draw_op(entry: Variant, result: Dictionary) -> Dictionary:
 	return op
 
 
+# draw の d（呼んだ時の obj の値と最後の値の差。zoom・alpha は比）。last は DRAW_NUMBER_KEYS の順の最後の値。
+static func _draw_shift(snapshot: Variant, last: PackedFloat64Array) -> Dictionary:
+	var d := {}
+	for i in DRAW_NUMBER_KEYS.size():
+		var key: String = DRAW_NUMBER_KEYS[i]
+		var ratio := key == "zoom" or key == "alpha"
+		var raw: Variant = snapshot[i] if snapshot is Array and i < (snapshot as Array).size() else _at(snapshot, i + 1)
+		var before := float(raw) if raw is float or raw is int else _num(raw, 1.0 if ratio else 0.0)
+		if ratio:
+			d[key] = before / last[i] if last[i] != 0.0 else 1.0
+		else:
+			d[key] = before - last[i]
+	return d
+
+
+# 配列で来た draw の命令（ふつうの形）。d は同じ写しの命令どうしで同じ辞書を使う（描き手は読むだけ）。
+static func _draw_op_fast(items: Array, d: Dictionary, common: Dictionary) -> Dictionary:
+	var op := common.duplicate()
+	var v := [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+	var size := items.size()
+	for i in 8:
+		if 3 + i < size:
+			var value: Variant = items[3 + i]
+			if value is float or value is int:
+				v[i] = float(value)
+			elif value is String and value.is_valid_float():
+				v[i] = value.to_float()
+	op["op"] = "draw"
+	op["v"] = v
+	op["d"] = d
+	return op
+
+
 # drawpoly の命令。form：1＝引数で1枚、2＝四角形の表の並び、3＝頂点の表の並び。
 # data は頂点ごとに stride 個の数（位置3＋UV2、法線つきは＋3、色つきは位置3＋色4（＋法線3））の平らな並び。
 # 形が違う表が混ざっていたら最初の形だけ使い、頂点数で割り切れない余りは捨てる。
@@ -2325,29 +2482,44 @@ static func _poly_op(entry: Variant) -> Dictionary:
 	var data := PackedFloat64Array()
 	if not (rows is Array or rows is Dictionary):
 		# 形1：x0,y0,z0, … x3,y3,z3[, u0,v0, … u3,v3][, alpha]
-		var tail := []
-		var i := 6
-		while true:
-			var value: Variant = _at(entry, i)
-			if value == null:
-				break
-			tail.append(_num(value, 0.0))
-			i += 1
-		if tail.size() < 12:
+		# 星・雪のように1つの文で何千回も呼ばれるので、配列で来た時（ふつうの形）は添字で直接読む。
+		var tail := PackedFloat64Array()
+		if entry is Array:
+			var items: Array = entry
+			for index in range(5, items.size()):
+				var value: Variant = items[index]
+				if value == null:
+					break
+				tail.append(float(value) if value is float or value is int else _num(value, 0.0))
+		else:
+			var i := 6
+			while true:
+				var value: Variant = _at(entry, i)
+				if value == null:
+					break
+				tail.append(_num(value, 0.0))
+				i += 1
+		var size := tail.size()
+		if size < 12:
 			return {}
-		var uv := [0.0, 0.0, width, 0.0, width, height, 0.0, height]
 		var alpha := 1.0
 		# UV を省いたか（省いたら描き手は画像全体を使う。画像の大きさがまだ分からなくても動くように）。
-		op["uv_default"] = tail.size() < 20
-		if tail.size() >= 20:
-			uv = tail.slice(12, 20)
-			if tail.size() >= 21:
+		var own_uv := size >= 20
+		op["uv_default"] = not own_uv
+		if own_uv:
+			if size >= 21:
 				alpha = tail[20]
-		elif tail.size() >= 13:
+		elif size >= 13:
 			alpha = tail[12]
+		var uv := PackedFloat64Array([0.0, 0.0, width, 0.0, width, height, 0.0, height])
+		data.resize(20)
 		for corner in 4:
-			data.append_array(PackedFloat64Array([tail[corner * 3], tail[corner * 3 + 1], tail[corner * 3 + 2],
-				uv[corner * 2], uv[corner * 2 + 1]]))
+			var at := corner * 5
+			data[at] = tail[corner * 3]
+			data[at + 1] = tail[corner * 3 + 1]
+			data[at + 2] = tail[corner * 3 + 2]
+			data[at + 3] = tail[12 + corner * 2] if own_uv else uv[corner * 2]
+			data[at + 4] = tail[13 + corner * 2] if own_uv else uv[corner * 2 + 1]
 		op.merge({"form": 1, "n": 4, "count": 1, "stride": 5, "color": false, "normal": false, "uv_unit": "pixel",
 			"data": data, "alpha": alpha}, true)
 		return op
@@ -2375,8 +2547,18 @@ static func _poly_op(entry: Variant) -> Dictionary:
 		var numbers := _list(line)
 		if numbers.size() != first_size:
 			continue
-		for value: Variant in numbers:
-			data.append(_num(value, 0.0))
+		if form == 2:
+			# 中身は Lua 側で数（数に読める文字）だけと確かめてある。数だけの行（ふつう）は1行まとめて数の並びにする
+			# （球体の 2500 行でも速い）。max が数でなければ文字が混ざっているので、1つずつ読む。
+			var top: Variant = numbers.max()
+			if top is float or top is int:
+				data.append_array(PackedFloat64Array(numbers))
+			else:
+				for value: Variant in numbers:
+					data.append(_num(value, 0.0))
+		else:
+			for value: Variant in numbers:
+				data.append(_num(value, 0.0))
 		kept += 1
 	var count := kept if form == 2 else kept / group
 	if form == 3:
@@ -2385,6 +2567,35 @@ static func _poly_op(entry: Variant) -> Dictionary:
 	op.merge({"form": form, "n": 4 if form == 2 else group, "count": count, "stride": stride, "color": flags[0],
 		"normal": flags[1], "uv_unit": "pixel" if form == 2 else "unit", "data": data,
 		"alpha": _num(alpha_value, 1.0)}, true)
+	# 四角形の表の1行は「頂点4つの位置 → 4つの UV（か色）→ 4つの法線」の順（AviUtl2 の説明書）で、頂点ごとの並びではない。
+	# 描き手はこの印を見て、1行の中の番号を数え直す。
+	if form == 2:
+		op["layout"] = "rows"
+	return op
+
+
+# 引数の形の drawpoly を続けて呼んだ分をまとめた束（Lua 側の "q"）。data は UV つきの四角形を頂点ごとに並べた数
+# （1枚 20 個。layout の印は無く、形1と同じ並び）、alphas は1枚ごとの透明度。
+static func _quad_batch_op(entry: Variant) -> Dictionary:
+	if not entry is Array or (entry as Array).size() < 6:
+		return {}
+	var items: Array = entry
+	var data := PackedFloat64Array(items[4]) if items[4] is Array else PackedFloat64Array()
+	var alphas := PackedFloat64Array(items[5]) if items[5] is Array else PackedFloat64Array()
+	var count := mini(data.size() / 20, alphas.size())
+	if count <= 0:
+		return {}
+	data.resize(count * 20)
+	alphas.resize(count)
+	var op := _common(items[1], "clamp")
+	op.merge({"op": "poly", "w": _num(items[2], 0.0), "h": _num(items[3], 0.0), "form": 2, "n": 4, "count": count,
+		"stride": 5, "color": false, "normal": false, "uv_unit": "pixel", "data": data, "alpha": 1.0, "alphas": alphas,
+		"uv_default": false}, true)
+	# 1回だけの呼び出しは、前と同じ形1の命令にする（透明度は alpha に入れる）。
+	if count == 1:
+		op["form"] = 1
+		op["alpha"] = alphas[0]
+		op.erase("alphas")
 	return op
 
 
@@ -2500,7 +2711,8 @@ static func _compile_problem(source: String) -> String:
 		if not ClassDB.class_exists("LuaAPI"):
 			return "Luaを起動できません。"
 		_vm = ClassDB.instantiate("LuaAPI")
-		_vm.memory_limit = 8 * 1024 * 1024
+		# 図形ワイプ（AviUtl2 の標準のシーンチェンジ）は四角形の表を 5000 個ほど作るので、8 MiB では足りない。
+		_vm.memory_limit = 32 * 1024 * 1024
 		_vm.bind_libraries(["base", "math", "string", "table", "debug", "os"])
 		# 大きさを測る道具（段階2e）。Lua はファイルに触らず、この関数に聞く。
 		_vm.push_variant("asset_measure", Callable(Assets, "measure"))

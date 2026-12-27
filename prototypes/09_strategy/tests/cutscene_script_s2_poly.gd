@@ -212,8 +212,8 @@ func _cases(label: String) -> void:
 	_show("obj.setoption('sampler','dot'); obj.drawpoly(-50,-50,0, 50,-50,0, 50,50,0, -50,50,0, %s)" % uv)
 	got = await _read([_at(-40, 0), _at(10, 0)])
 	_check(_near(got[0], RED) and _empty(got[1]), "%s dot は外側が透明" % label)
-	# 9：四角形 20000 個。落ちずに描く。
-	_show("local q = {}\nlocal r = {-50,-50,0,0,0, 50,-50,0,100,0, 50,50,0,100,100, -50,50,0,0,100}\nfor i = 1, 20000 do q[i] = r end\nobj.drawpoly(q)")
+	# 9：四角形 20000 個。落ちずに描く。四角形の表の1行は「位置×4 → UV×4」の並び（AviUtl2 の説明書）。
+	_show("local q = {}\nlocal r = {-50,-50,0, 50,-50,0, 50,50,0, -50,50,0, 0,0, 100,0, 100,100, 0,100}\nfor i = 1, 20000 do q[i] = r end\nobj.drawpoly(q)")
 	got = await _read([_at(-30, 0), _at(30, 0)])
 	_check(_near(got[0], RED) and not _empty(got[1]), "%s 四角形 20000 個でも落ちない" % label)
 
