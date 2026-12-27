@@ -7,6 +7,7 @@
 # 物の id はライブラリ全体で1つ。同じ id があれば、後に読んだ世界のものが勝つ（共通 → 他の世界の順）。
 extends RefCounted
 
+const ObjectStates := preload("res://scripts/object_states.gd")
 const ROOT := "res://library"
 const TilesetRes := preload("res://scripts/tileset.gd")
 # 本体資源として配布する「共通」のアニメ。別の世界による上書きは持ち出す。
@@ -69,6 +70,7 @@ static func load_objects() -> Dictionary:
 			if def.has("image") and not String(def.image).begins_with("res://") and not String(def.image).begins_with("lib:") and not String(def.image).is_absolute_path():
 				def["image"] = "%s/%s/%s" % [ROOT, w, def.image]
 			_load_link_images(def, atlas, "%s/%s" % [ROOT, w])
+			ObjectStates.load_images(def, "%s/%s" % [ROOT, w], TilesetRes.load_png)
 			out[id] = def
 	return out
 

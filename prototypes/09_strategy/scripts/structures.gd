@@ -7,6 +7,7 @@
 # 結果は刻みごとの体力だけで決まるので、同じ種なら同じ結果になる。
 extends RefCounted
 
+const ObjectStates := preload("res://scripts/object_states.gd")
 const Transitions := preload("object_transitions.gd")
 
 const DAMAGED := 0.6         # これより体力の割合が下がると「傷」
@@ -258,8 +259,10 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 			st = "damaged"
 		if st == s["state"] or (st == "damaged" and s["state"] == "burning"):
 			continue
+		var was_burning: bool = s["state"] == "burning"
 		s["state"] = st
 		var ob: Dictionary = s["ob"]
+		if st == "broken" and was_burning: ob["_burnt"] = true   # 燃えながら壊れた（定義の states.burnt の姿）
 		if st == "broken":
 			var signal_id := break_signal(def)
 			if not signal_id.is_empty(): sim.record_battle_signal(signal_id)
@@ -275,7 +278,7 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		if not replacement.is_empty():
 			event["previous_def"] = def
 		sim.view_events.append(event)
-		if st == "broken" or not replacement.is_empty():
+		if st == "broken" or not replacement.is_empty() or ObjectStates.changes_shape(ob.def, st):
 			broken_cells.append_array(sim.map.object_cells(ob))
 	if broken_cells.is_empty():
 		return
