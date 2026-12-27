@@ -5,9 +5,12 @@
 #   <s大きさ,書体,スタイル,縁の大きさ>（+・-・* で相対）  <@書体,装飾>  <@+B> <@-B>  <$>（初期値に戻す）
 #   <r速度>  <c秒>  <p X,Y,Z>（+・- で相対）  <gw字間> <gh行間>  <tw横> <th縦> <tr角度>  ルビ </>漢字<!>かな</>  <//コメント//>
 # この作品では <p> だけの印はクリック待ちに使うので、座標の印は数を書いたときだけ読む（相対の基準に戻す <p> は無い）。
-# まだ描かない印：<&絵文字>（絵文字の置き場所が決まっていない）、<$名前>（テキストのプリセットが無い）。読んで外すだけ。
+#   <&絵文字名>（作品のフォルダの fonts の絵。cutscene_text_emoji.gd）
+# まだ描かない印：<$名前>（テキストのプリセットが無い）。読んで外すだけ。
 # 縦書きの揃え（anchor 9〜17）では、文字を上から下へ、行を右から左の列に並べる（印の無い縦書きと同じ置き方）。
 extends RefCounted
+
+const Emoji := preload("cutscene_text_emoji.gd")
 
 const SPAN_PREFIXES := ["gw", "gh", "tw", "th", "tr"]
 # ルビの大きさの既定（親の文字の大きさに掛ける）。
@@ -226,6 +229,8 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 	var width := float(base.get("width", 0.0))
 	# 縦書きでは pen は列の上からの位置で、1文字ごとに「文字の大きさ＋字間」だけ下へ進む。行は列（右から左）。
 	var vertical := int(base.get("anchor", -1)) >= 9
+	# 印 <&名前> で次の文字の前に置く絵文字（絵のファイルの場所）。
+	var pending: Array[String] = []
 	for index in breaks.size() + 1:
 		var finish: int = breaks[index] if index < breaks.size() else text.length()
 		if index == breaks.size() and start >= text.length():
@@ -263,6 +268,10 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 					else:
 						pen = spot.y if vertical else spot.x
 						lift = spot.x if vertical else spot.y
+				"&":
+					var picture := Emoji.path_of(String(mark.value))
+					if not picture.is_empty() and Emoji.aspect(picture) > 0.0:
+						pending.append(picture)
 				_:
 					apply(mark, state, initial)
 		while color_at < colors.size() and int(colors[color_at].at) <= start:
@@ -270,48 +279,62 @@ static func layout(text: String, marks: Array, colors: Array, base: Dictionary, 
 			color_at += 1
 			ink = Color(run.color, base.ink.a) if run.color is Color else base.ink
 			edge = Color(run.edge, base.edge.a) if run.edge is Color else base.edge
+		# 絵文字は次の文字の前に、文字と同じ並べ方で置く（本文の終わりの絵文字も置く）。
+		var units: Array[String] = pending.duplicate()
+		var emojis := units.size()
+		pending.clear()
+		if finish > start:
+			units.append(text.substr(start, finish - start))
+		for unit_at in units.size():
+			var piece := units[unit_at]
+			var picture := piece if unit_at < emojis else ""
+			if picture.is_empty() and piece == "\n":
+				lines.append({"width": 0.0, "size": float(state.size), "gh": 0.0, "ruby": 0.0})
+				pen = 0.0
+				lift = 0.0
+				fixed = null
+				block_from = finish
+				continue
+			var font: Font = font_for.call(String(state.family), bool(state.bold), bool(state.italic))
+			var pixels := maxi(1, roundi(float(state.size)))
+			# 絵文字の幅は、文字の大きさを高さにしたときの絵の幅。
+			var advance := (float(state.size) * Emoji.aspect(picture) if not picture.is_empty()
+				else font.get_string_size(piece, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x) * float(state.tw)
+			# 進む量：横書きは文字の幅、縦書きは文字の大きさ（縦の送り）。
+			var forward := float(state.size) * float(state.th) if vertical else advance
+			if fixed == null and width > 0.0 and pen > 0.0 and pen + forward > width:
+				lines.append({"width": 0.0, "size": float(state.size), "gh": 0.0, "ruby": 0.0})
+				pen = 0.0
+				lift = 0.0
+				block_from = start
+			var line: Dictionary = lines.back()
+			var glyph := {"index": index, "order": order, "at": start, "text": piece, "size": float(state.size), "pixels": pixels,
+				"font": font, "ink": ink, "edge": edge, "decoration": int(state.decoration), "outline": float(state.outline),
+				"strike": bool(state.strike), "tw": float(state.tw), "th": float(state.th), "tr": float(state.tr),
+				"advance": advance, "line": lines.size() - 1}
+			if vertical:
+				glyph.forward = forward
+			if fixed != null:
+				# 座標の印で決めた所（行に揃えない）。続く文字は行の進む向き（縦書きは下）へ並べる。
+				glyph.fixed = fixed
+				var moved := forward + float(state.gw)
+				fixed = fixed + (Vector2(0.0, moved) if vertical else Vector2(moved, 0.0))
+			else:
+				glyph.x = pen
+				glyph.lift = lift
+				pen += forward + float(state.gw)
+				line.width = maxf(float(line.width), pen - float(state.gw))
+				line.size = maxf(float(line.size), float(state.size))
+			line.gh = float(state.gh)
+			glyphs.append(glyph)
+			if not picture.is_empty():
+				# 絵文字は文字として数えない（表示の速さ・文字毎の動きは次の文字と一緒）。
+				glyph.text = ""
+				glyph.emoji = picture
+			else:
+				order += 1
 		if finish <= start:
 			break
-		var piece := text.substr(start, finish - start)
-		if piece == "\n":
-			lines.append({"width": 0.0, "size": float(state.size), "gh": 0.0, "ruby": 0.0})
-			pen = 0.0
-			lift = 0.0
-			fixed = null
-			block_from = finish
-			start = finish
-			continue
-		var font: Font = font_for.call(String(state.family), bool(state.bold), bool(state.italic))
-		var pixels := maxi(1, roundi(float(state.size)))
-		var advance := font.get_string_size(piece, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x * float(state.tw)
-		# 進む量：横書きは文字の幅、縦書きは文字の大きさ（縦の送り）。
-		var forward := float(state.size) * float(state.th) if vertical else advance
-		if fixed == null and width > 0.0 and pen > 0.0 and pen + forward > width:
-			lines.append({"width": 0.0, "size": float(state.size), "gh": 0.0, "ruby": 0.0})
-			pen = 0.0
-			lift = 0.0
-			block_from = start
-		var line: Dictionary = lines.back()
-		var glyph := {"index": index, "order": order, "at": start, "text": piece, "size": float(state.size), "pixels": pixels,
-			"font": font, "ink": ink, "edge": edge, "decoration": int(state.decoration), "outline": float(state.outline),
-			"strike": bool(state.strike), "tw": float(state.tw), "th": float(state.th), "tr": float(state.tr),
-			"advance": advance, "line": lines.size() - 1}
-		if vertical:
-			glyph.forward = forward
-		if fixed != null:
-			# 座標の印で決めた所（行に揃えない）。続く文字は行の進む向き（縦書きは下）へ並べる。
-			glyph.fixed = fixed
-			var moved := forward + float(state.gw)
-			fixed = fixed + (Vector2(0.0, moved) if vertical else Vector2(moved, 0.0))
-		else:
-			glyph.x = pen
-			glyph.lift = lift
-			pen += forward + float(state.gw)
-			line.width = maxf(float(line.width), pen - float(state.gw))
-			line.size = maxf(float(line.size), float(state.size))
-		line.gh = float(state.gh)
-		glyphs.append(glyph)
-		order += 1
 		start = finish
 	# 本文の終わりにある印（最後のルビなど）。
 	while mark_at < marks.size():
@@ -464,6 +487,9 @@ static func center(glyph: Dictionary) -> Vector2:
 # 本文に、見た目を変える印（色以外）があるか。あれば文字ごとに描く。
 static func needs_glyphs(marks: Array) -> bool:
 	for mark: Dictionary in marks:
-		if mark.name not in ["comment", "&"]:
+		if mark.name == "&":
+			if not Emoji.path_of(String(mark.value)).is_empty():
+				return true
+		elif mark.name != "comment":
 			return true
 	return false
