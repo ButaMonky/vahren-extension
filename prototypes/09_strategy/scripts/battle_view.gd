@@ -2224,10 +2224,15 @@ func _add_statics() -> void:
 			margin = front - depth + 0.05
 		if lift > 0.0:
 			margin += 0.6   # 浮いた物は、下の物やユニットより少し手前に描く
-		if bool(def.get("walkable", false)):
+		if sim.map.has_footing(def):
 			# 足場の物は少し先に描く（上に乗ったユニット・物が、物の後に描かれるように）
 			depth -= 0.9
 			margin += 0.9
+		if bool(def.get("above", false)):
+			# ユニットや物より手前に描く物（立ちのぼる煙・湯気など。定義の above）。奥行きは画素ごとに 0〜255 で比べるので、
+			# 絵の届く範囲（縦 30 マス分）だけ手前に置き、最大を超えないようにする
+			depth = minf(depth + 30.0, 254.0)
+			margin = 0.05
 		if def.get("scenery", false) and ob.get("state", "") == "broken": continue
 		var scale_factor := float(ob.get("scale", 1.0))
 		var angle := float(ob.get("angle", 0.0))
@@ -2247,7 +2252,7 @@ func _add_statics() -> void:
 # そこで深度の絵には、画面の縦の列ごとに建物の手前の面の奥行きを書き、ユニットや木は画素ごとに比べる。
 func solid_box(ob: Dictionary) -> Vector4:
 	var def: Dictionary = ob["def"]
-	if def.get("decal", false) or sim.map.object_lift(ob) > 0: return Vector4(0, 0, -1, -1)
+	if def.get("decal", false) or def.get("ghost", false) or sim.map.object_lift(ob) > 0: return Vector4(0, 0, -1, -1)
 	var props: Dictionary = sim.map.obj_props(ob)
 	if bool(props.get("passable", true)) or bool(props.get("walkable", false)): return Vector4(0, 0, -1, -1)
 	var lo := Vector2i(1 << 20, 1 << 20)
@@ -2391,6 +2396,7 @@ func set_fade_all(amount: float) -> void:
 func keeps_shape(ob: Dictionary) -> bool:
 	var def: Dictionary = ob["def"]
 	if def.has("reveal"): return not bool(def["reveal"])
+	if def.get("ghost", false): return true   # 触れない物（煙など）は抜かない
 	if def.has("block") or def.has("gate") or def.has("hp"): return true
 	var props: Dictionary = sim.map.obj_props(ob)
 	return not bool(props.get("passable", true)) or bool(props.get("walkable", false))

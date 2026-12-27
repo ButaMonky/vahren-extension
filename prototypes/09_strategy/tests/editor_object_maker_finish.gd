@@ -117,6 +117,37 @@ func _initialize() -> void:
 	root.get_viewport().gui_release_focus()
 	ed._unhandled_input(ctrl_z)
 	check("Ctrl+Z で体力の変更が戻る", int(maker.draft.get("hp", 0)) == 60)
+	# 触れない物・手前に描く・マスごとの足場
+	var ghost: CheckBox = maker.find_child("ObjectMakerGhost", true, false)
+	ghost.button_pressed = true
+	(maker.find_child("ObjectMakerAbove", true, false) as CheckBox).button_pressed = true
+	check("触れない・手前に描くの欄", maker.draft.get("ghost") == true and maker.draft.get("above") == true)
+	check("触れない物に体力があると注意", maker.current_problems().any(func(p): return String(p.text).contains("触れない物なので")))
+	ghost.button_pressed = false
+	(maker.find_child("ObjectMakerAbove", true, false) as CheckBox).button_pressed = false
+	check("外すと欄を消す", not maker.draft.has("ghost") and not maker.draft.has("above"))
+	var tool: OptionButton = maker.find_child("ObjectMakerCellTool", true, false)
+	tool.select(1)
+	tool.item_selected.emit(1)
+	maker.find_child("ObjectMakerCellHeight", true, false).value = 9
+	var c10: Button = maker.find_child("Cell_1_0", true, false)
+	c10.button_pressed = true
+	check("足場にするとマスが占めるマスに入り、高さが入る", maker.draft.footing.get("1,0") == 9 and Check.has_cell(maker.draft.cells, 1, 0))
+	check("マスに高さの数字が出る", c10.text == "9")
+	var kinds: Dictionary = Check.cell_kinds(maker.draft, maker.state_view("normal"))
+	check("下見のマスごとの通り方", kinds[Vector2i(1, 0)] == ["walk", 9] and kinds[Vector2i(0, 0)][0] == "block")
+	tool.select(2)
+	tool.item_selected.emit(2)
+	var c00: Button = maker.find_child("Cell_0_0", true, false)
+	c00.button_pressed = false   # 押すと切り替わるが、外さずに「通れない」を入れる
+	check("通れなくするでは占めるマスを外さない", c00.button_pressed and maker.draft.footing.get("0,0") == "block" and c00.text == "×")
+	tool.select(0)
+	tool.item_selected.emit(0)
+	c10.button_pressed = false
+	check("占める・外すでマスを外すと、そのマスの足場も消える", not maker.draft.footing.has("1,0") and not Check.has_cell(maker.draft.cells, 1, 0))
+	check("足場を保存できる", maker.save_current())
+	saved = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
+	check("保存した足場", saved.objects.snowman.footing == {"0,0": "block"})
 	await finish("物を作るの仕上げ")
 
 

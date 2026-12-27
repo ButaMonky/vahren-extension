@@ -306,6 +306,8 @@ static func obj_props(ob: Dictionary) -> Dictionary:
 		return def
 	var p := def.duplicate()
 	var b: Dictionary = def.get("broken", {"passable": true, "walkable": false, "height": 0})
+	# マスごとの足場は壊れる前の形。壊れた後は broken に footing が無ければ物全体の性質だけにする
+	p.erase("footing")
 	for k in b:
 		p[k] = b[k]
 	return p
@@ -337,7 +339,58 @@ static func object_lift(ob: Dictionary) -> int:
 
 # 同じマスに重ねて置ける物か（定義の overlap、地面に描く物、浮かせた物）
 static func overlaps_freely(ob: Dictionary) -> bool:
-	return bool(ob["def"].get("overlap", false)) or bool(ob["def"].get("decal", false)) or object_lift(ob) > 0
+	return bool(ob["def"].get("overlap", false)) or bool(ob["def"].get("decal", false)) or object_lift(ob) > 0 \
+		or bool(ob["def"].get("ghost", false))
+
+
+# 触れない物か（煙・湯気など見た目だけの物。定義の ghost）。通り方・高さ・占有・体力に効かない
+static func is_ghost(ob: Dictionary) -> bool:
+	return bool(ob["def"].get("ghost", false))
+
+
+# 定義の footing（マスごとの通り方）の一マス分。{"x,y": 足場の高さ | "block" | "pass"}。無ければ null
+static func footing_at(def: Dictionary, local: Array) -> Variant:
+	var footing: Variant = def.get("footing")
+	if not footing is Dictionary or local.size() < 2: return null
+	var v: Variant = footing.get("%d,%d" % [int(local[0]), int(local[1])])
+	if v is String and v in ["block", "pass"]: return v
+	if (v is int or v is float) and is_finite(float(v)): return clampi(int(v), 0, 255)
+	return null
+
+
+# 足場のマスがある物か（物全体の walkable、またはマスごとの足場）
+static func has_footing(def: Dictionary) -> bool:
+	if bool(def.get("walkable", false)): return true
+	var footing: Variant = def.get("footing")
+	if footing is Dictionary:
+		for v: Variant in footing.values():
+			if v is int or v is float: return true
+	return false
+
+
+# 物の占めるマスごとの通り方：[マス, "walk"/"block"/"pass", 足場の上の高さ（土台から）]。
+# 定義の footing のマスはそれに従い、無いマスは物全体の性質（walkable・passable・門）に従う。
+# 置いたときに高さを変えた物は、足場の高さも同じだけずらす。
+func object_footprint(ob: Dictionary) -> Array:
+	var def: Dictionary = obj_props(ob)
+	var cells := object_cells(ob)
+	var local: Array = def.get("cells", [[0, 0]])
+	var h := object_height(ob)
+	var shift := h - int(def.get("height", 0))
+	var closed := gates_closed and gate_mode(ob) == "closed"
+	var whole := "walk" if bool(def.get("walkable", false)) else ("block" if not bool(def.get("passable", true)) or closed else "pass")
+	var out: Array = []
+	for k in cells.size():
+		var kind := whole
+		var top := h
+		var v: Variant = footing_at(def, local[k]) if k < local.size() else null
+		if v is String:
+			kind = "block" if v == "pass" and closed else String(v)
+		elif v is int:
+			kind = "walk"
+			top = maxi(0, int(v) + shift)
+		out.append([cells[k], kind, top])
+	return out
 
 
 static func is_decal(ob: Dictionary) -> bool:
@@ -393,23 +446,26 @@ func rebuild_objects() -> void:
 				list.append(ob)
 				decal_at[idx(cc)] = list
 			continue
+		# 触れない物（煙など）は下の物の上に立つだけで、占有・高さ・通り方を変えない
+		var ghost := bool(def.get("ghost", false))
 		var base := 0
 		for cc in cells:
 			if in_bounds(cc):
 				base = maxi(base, obj_add[idx(cc)])
-				if not _auto_frozen: _manual_cells[idx(cc)] = true
+				if not _auto_frozen and not ghost: _manual_cells[idx(cc)] = true
 		ob["base"] = base
-		var h := object_height(ob)
-		var walkable := bool(def.get("walkable", false))
-		for cc in cells:
+		if ghost:
+			continue
+		for e: Array in object_footprint(ob):
+			var cc: Vector2i = e[0]
 			if not in_bounds(cc):
 				continue
 			var i := idx(cc)
-			if walkable:
-				obj_add[i] = base + h
+			if e[1] == "walk":
+				obj_add[i] = base + int(e[2])
 				obj_walk[i] = 1
 				blocked[i] = 0
-			elif not bool(def.get("passable", true)) or (gates_closed and gate_mode(ob) == "closed"):
+			elif e[1] == "block":
 				blocked[i] = 1
 	_rebuild_links()
 	if _auto_frozen: return
@@ -514,12 +570,28 @@ func _refresh_auto_physics(region: Rect2i) -> void:
 				_auto_physical.erase(i)
 			if types[i] == 0: continue
 			var def: Dictionary = object_defs[ids[types[i]]]
+			if def.get("ghost", false): continue
 			var walk: bool = def.get("walkable", false)
-			if not walk and def.get("passable", true): continue
+			if not walk and def.get("passable", true) and not def.has("footing"): continue
 			var cells := PackedInt32Array()
+			var kinds := PackedInt32Array()   # マスごと：0 通れる・1 通れない・2 足場（footing のある物だけ）
+			var heights := PackedInt32Array()
 			for cell in def.get("cells", [[0,0]]):
 				cells.append((y + int(cell[1])) * width + x + int(cell[0]))
+				if def.has("footing"):
+					var v: Variant = footing_at(def, cell)
+					var kind := 2 if walk else (0 if def.get("passable", true) else 1)
+					var top := int(def.get("height", 0))
+					if v is String: kind = 1 if v == "block" else 0
+					elif v is int:
+						kind = 2
+						top = int(v)
+					kinds.append(kind)
+					heights.append(top)
 			next[i] = {"cells":cells, "walk":walk, "height":int(def.get("height", 0))}
+			if def.has("footing"):
+				next[i].kinds = kinds
+				next[i].heights = heights
 	for entry: Dictionary in next.values(): _apply_physical(entry)
 	_auto_physical.merge(next)
 	_edges.clear()
@@ -533,6 +605,15 @@ func _apply_physical(entry: Dictionary) -> void:
 		obj_walk = obj_walk.duplicate()
 		obj_add = obj_add.duplicate()
 		_shared_manual_physics = false
+	if entry.has("kinds"):
+		for k in entry.cells.size():
+			var c: int = entry.cells[k]
+			if entry.kinds[k] == 2:
+				obj_walk[c] = 1
+				obj_add[c] = entry.heights[k]
+				blocked[c] = 0
+			elif entry.kinds[k] == 1: blocked[c] = 1
+		return
 	for c: int in entry.cells:
 		if entry.walk:
 			obj_walk[c] = 1
