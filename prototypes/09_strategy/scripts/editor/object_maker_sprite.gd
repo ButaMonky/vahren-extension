@@ -13,6 +13,9 @@ var background := "dark"
 var show_soldier := false
 var show_strip := false
 var dir := 0                     # 下見の向き
+var look := ""                   # 下見の見た目（季節・時間・天気。空ならふだん）
+var _import_look := ""
+var look_dialog := FileDialog.new()
 var _textures := {}
 var dialog := FileDialog.new()
 var _import_dir := 1
@@ -26,6 +29,12 @@ func _init(p_maker) -> void:
 	dialog.title = "この向きの絵を選ぶ"
 	dialog.file_selected.connect(func(path: String): import_dir_image(_import_dir, path))
 	maker.add_child(dialog)
+	look_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	look_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	look_dialog.filters = PackedStringArray(["*.png ; PNG 画像"])
+	look_dialog.title = "この見た目の絵を選ぶ"
+	look_dialog.file_selected.connect(func(path: String): import_look_image(_import_look, path))
+	maker.add_child(look_dialog)
 
 
 # 下見の上の帯（拡大・背景・兵の目安・状態を並べる・向き）
@@ -70,7 +79,99 @@ func toolbar() -> HFlowContainer:
 		maker._state_textures.clear()
 		maker._preview.queue_redraw())
 	bar.add_child(d)
+	var lk := OptionButton.new()
+	lk.name = "ObjectMakerViewLook"
+	lk.add_item("見え方：ふだん")
+	lk.set_item_metadata(0, "")
+	for k: String in ObjectStates.LOOKS:
+		lk.add_item("見え方：" + ObjectStates.LOOK_NAMES[k])
+		lk.set_item_metadata(lk.item_count - 1, k)
+	lk.tooltip_text = "季節・時間・天気ごとの見た目を下見する（書いていなければふだんの絵）"
+	lk.item_selected.connect(func(i: int):
+		look = String(lk.get_item_metadata(i))
+		maker._preview.queue_redraw())
+	bar.add_child(lk)
 	return bar
+
+
+# 下見の見た目の絵 [ImageTexture, 足元]。戦闘と同じ決まりで選ぶ（嵐が無ければ雨）
+func look_texture() -> Array:
+	if look == "": return []
+	var night := look == "night"
+	var weather := look if look in ["rain", "snow", "storm"] else ""
+	var season := look if look in ["spring", "summer", "autumn", "winter"] else ""
+	var chosen := ObjectStates.look_of(maker.draft, weather, night, season)
+	if chosen == "": return []
+	var e: Dictionary = maker.draft.looks[chosen]
+	return _texture_of(String(e.get("image", "")), e.get("foot", maker.draft.get("foot", [0, 0])))
+
+
+func _texture_of(image: String, foot: Array) -> Array:
+	if image == "": return []
+	var path := image
+	if not path.begins_with("res://") and not path.is_absolute_path(): path = maker.root.path_join(maker.world).path_join(path)
+	if not _textures.has(path):
+		if not FileAccess.file_exists(path): return []
+		var img := TilesetRes.load_png(path) if path.begins_with("res://") else Image.load_from_file(path)
+		if img == null: return []
+		_textures[path] = ImageTexture.create_from_image(img)
+	return [_textures[path], Vector2(float(foot[0]), float(foot[1]))]
+
+
+# 季節・時間・天気ごとの絵の欄
+func build_looks(form: VBoxContainer) -> void:
+	form.add_child(maker._heading("季節・時間・天気ごとの絵"))
+	form.add_child(maker.editor.make_note("雪の積もった屋根・夜の窓の明かり・秋の紅葉など。戦闘では 天気（嵐が無ければ雨）→ 夜 → 季節 の順に、書いてある絵を使います。書かなければふだんの絵です。"))
+	var looks: Dictionary = maker.draft.get("looks", {}) if maker.draft.get("looks") is Dictionary else {}
+	var grid := GridContainer.new()
+	grid.name = "ObjectMakerLooks"
+	grid.columns = 3
+	for k: String in ObjectStates.LOOKS:
+		grid.add_child(maker.editor.make_label(ObjectStates.LOOK_NAMES[k] + ("（絵あり）" if looks.has(k) else "")))
+		var pick := Button.new()
+		pick.name = "LookImport_" + k
+		pick.text = "絵を取り込む…"
+		pick.pressed.connect(func():
+			_import_look = k
+			look_dialog.popup_centered_ratio(0.6))
+		grid.add_child(pick)
+		var clear := Button.new()
+		clear.name = "LookClear_" + k
+		clear.text = "外す"
+		clear.disabled = not looks.has(k)
+		clear.pressed.connect(func():
+			set_look(k, null)
+			maker._show_record())
+		grid.add_child(clear)
+	form.add_child(grid)
+
+
+func set_look(k: String, value: Variant) -> void:
+	var all: Dictionary = (maker.draft.get("looks", {}) as Dictionary).duplicate(true) if maker.draft.get("looks") is Dictionary else {}
+	if value == null: all.erase(k)
+	else: all[k] = value
+	if all.is_empty(): maker.draft.erase("looks")
+	else: maker.draft["looks"] = all
+	maker._changed("looks.%s" % k)
+
+
+func import_look_image(k: String, source: String) -> bool:
+	if not k in ObjectStates.LOOKS or maker.selected_id == "": return false
+	var img := TilesetRes.load_png(source) if source.begins_with("res://") else Image.load_from_file(source)
+	if img == null or img.is_empty():
+		maker._message.text = "画像を読めません：" + source
+		return false
+	var folder: String = maker.root.path_join(maker.world).path_join("objects")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var file := "%s_%s.png" % [maker.selected_id, k]
+	if img.save_png(folder.path_join(file)) != OK:
+		maker._message.text = "画像を保存できません"
+		return false
+	_textures.erase(folder.path_join(file))
+	set_look(k, {"image": "objects/" + file, "foot": [img.get_width() / 2, img.get_height() - 2]})
+	maker._message.text = "「%s」の絵を取り込みました" % ObjectStates.LOOK_NAMES[k]
+	maker._show_record()
+	return true
 
 
 func set_zoom(value: float) -> void:
