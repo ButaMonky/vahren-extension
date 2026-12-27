@@ -63,6 +63,9 @@ func _luajit_functions() -> void:
 	_lua("table.concat({math.frexp(0)}, ',')", "0,0", "math.frexp(0)")
 	_lua("math.floor(math.cosh(1) * 1000 + 0.5) .. ',' .. math.floor(math.sinh(1) * 1000 + 0.5)", "1543,1175", "math.cosh・sinh")
 	_lua("math.tanh(50) .. ',' .. math.tanh(-50)", "1.0,-1.0", "math.tanh の端")
+	_lua("math.frexp(1.7e308) > 0.9 and select(2, math.frexp(1.7e308))", "1024", "math.frexp（大きい数）")
+	_lua("math.ldexp(2^60, -1080) > 0", "true", "math.ldexp（とても小さい数）")
+	_lua("math.ldexp(0.5, 1024)", "8.9884656743116e+307", "math.ldexp（大きい数）")
 	_lua("math.mod(7, 3)", "1", "math.mod")
 	_lua("table.maxn({1, 2, [10] = 3})", "10", "table.maxn")
 	_lua("math.pow(2, 10)", "1024", "math.pow（前からある）")
@@ -78,6 +81,9 @@ func _number_text() -> void:
 	_lua("string.format('%s/%s', 4.0, 'a')", "4/a", "string.format の %s も同じ書き方")
 	_lua("string.format('%d', 3.7)", "3", "%d に小数（前からある）")
 	_lua("7 // 2", "3", "整数はそのまま")
+	_lua("0/0", "nan", "nan はどの OS でも nan")
+	_lua("-math.huge", "-inf", "無限大")
+	_lua("select(2, pcall(tostring))", "bad argument #1 to 'tostring' (value expected)", "引数なしの tostring は誤り")
 	# print・テキストに出る数も同じ。
 	var r := _run("print(obj.track0, 1.5, 2 ^ 2)")
 	var logs := ScriptControl._list(r.get("logs", []))
@@ -95,6 +101,8 @@ func _limits() -> void:
 	_check(str(r.problem).contains("命令数"), "描く文でも止まらない文は止める")
 	r = _run("local n = 0\nfor i = 1, 400000 do n = n + 1 end")
 	_check(str(r.problem).contains("命令数"), "描かない文は今どおり 30万で止める")
+	r = _run("local s = obj.getoption('draw_state') -- drawing\nlocal n = 0\nfor i = 1, 400000 do n = n + 1 end")
+	_check(str(r.problem).contains("命令数"), "draw_state などの名前だけでは上げない")
 	# 球体（50×50 の四角形の表、1行 32 個）と同じ量の文が上限・記憶の上限で止まらない。
 	r = _run("""local v = {}
 for y = 0, 49 do
@@ -180,6 +188,10 @@ func _row_layout() -> void:
 		+ "local s = {-50,-50,0, 50,-50,0, 50,50,0, -50,50,0, 0,0, 1,0, 1,1, 0,'x'}\nobj.drawpoly({r, s, t, r})")
 	var bad_polys := _polys(bad)
 	_check(str(bad.problem).is_empty() and bad_polys.size() == 1 and int(bad_polys[0].count) == 2, "数でない行は飛ばす")
+	var named := _run("local r = {-50,-50,0, 50,-50,0, 50,50,0, -50,50,0, 0,0, 1,0, 1,1, 0,1}\nlocal s = {-50,-50,0, 50,-50,0, 50,50,0, -50,50,0, 0,0, 1,0, 1,1, 0,1}\n"
+		+ "s.me = s\nobj.drawpoly({r, s, r})")
+	var named_polys := _polys(named)
+	_check(str(named.problem).is_empty() and named_polys.size() == 1 and int(named_polys[0].count) == 2, "名前の鍵のある行は飛ばす")
 	var numeric := _run("obj.drawpoly({{'-50',-50,0, 50,-50,0, 50,50,0, -50,50,0, 0,0, 1,0, 1,1, 0,1}})")
 	_check(_polys(numeric).size() == 1 and (_polys(numeric)[0].data as PackedFloat64Array)[0] == -50.0, "数に読める文字は使う")
 

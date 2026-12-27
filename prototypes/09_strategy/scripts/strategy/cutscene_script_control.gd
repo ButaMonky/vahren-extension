@@ -51,8 +51,15 @@ local function noop() end
 -- 数を文字にする所は LuaJIT（AviUtl2 の既定）と同じ書き方にする。Lua 5.4 は 3.0 を "3.0" と書くが、LuaJIT は "3"。
 -- print・tostring・global・load("text", 数)・obj.mes・string.format("%s", 数) がこれを使う（文の中の .. はそのまま）。
 local raw_tostring, raw_number_kind = tostring, math.type
-local function tostring(v)
-    if raw_number_kind(v) == "float" then return string.format("%.14g", v) end
+local function tostring(...)
+    local v = ...
+    if raw_number_kind(v) == "float" then
+        -- nan・無限大は書式の書き方が OS で違う（Windows は -nan(ind)）ので、LuaJIT と同じ文字にそろえる。
+        if v ~= v then return "nan" end
+        if v == huge then return "inf" elseif v == -huge then return "-inf" end
+        return string.format("%.14g", v)
+    end
+    if select("#", ...) == 0 then error("bad argument #1 to 'tostring' (value expected)", 2) end
     return raw_tostring(v)
 end
 
@@ -327,11 +334,15 @@ safe_math.pow = safe_math.pow or function(a, b) return a ^ b end
 -- Lua 5.4 で無くなった、LuaJIT にはある関数（AviUtl2 の標準スクリプトが math.atan2 を使う）。
 safe_math.atan2 = function(y, x) return math.atan(y, x) end
 safe_math.log10 = function(x) return math.log(x, 10) end
-safe_math.ldexp = function(m, e) return m * 2.0 ^ e end
+-- 2 の累乗は 2 つに分けて掛ける（2^1024 などが無限大・0 にならないように）。
+safe_math.ldexp = function(m, e)
+    local half = e // 2
+    return m * 2.0 ^ half * 2.0 ^ (e - half)
+end
 safe_math.frexp = function(x)
     if x == 0 or x ~= x or x == huge or x == -huge then return x, 0 end
     local e = floor(math.log(math.abs(x), 2)) + 1
-    local m = x / 2.0 ^ e
+    local m = x / 2.0 ^ (e - 1) / 2
     -- 割った後の丸めで 0.5 未満・1 以上にずれた分を直す。
     if math.abs(m) >= 1 then m, e = m / 2, e + 1 elseif math.abs(m) < 0.5 then m, e = m * 2, e - 1 end
     return m, e
@@ -409,7 +420,8 @@ function compile_script_control(id, source)
     if not chunk then return problem end
     scripts[id] = chunk
     -- 描く関数（draw・drawpoly）が文にあるか。あれば命令数の上限を 210万まで上げる（run_script_control の最後）。
-    drawing_scripts[id] = string.find(source, "draw", 1, true) ~= nil
+    -- draw・drawpoly を呼ぶ所（「draw」「drawpoly」の後に括弧）。getoption("draw_state") などの名前では上げない。
+    drawing_scripts[id] = string.find(source, "%f[%w_]draw%w*%s*%(") ~= nil
     return ""
 end
 
@@ -731,7 +743,10 @@ function run_script_control(id, values)
         if type(row) ~= "table" then return false end
         local format = pack_formats[size]
         if not format then format = string.rep("n", size); pack_formats[size] = format end
-        return (raw_pcall(pack, format, unpack_row(row, 1, size)))
+        -- 名前の鍵などほかの中身のある行（自分を指す表など）は Godot へ渡さない。
+        if not raw_pcall(pack, format, unpack_row(row, 1, size)) then return false end
+        local ok, extra = raw_pcall(next, row, size)
+        return ok and extra == nil
     end
 
     -- 名前つきバッファが使えるか（cache は 16 個まで）。
