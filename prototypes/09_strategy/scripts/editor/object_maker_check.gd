@@ -61,7 +61,7 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 	if draft.has("place_on") and not String(draft.place_on) in ["any", "land", "water"]:
 		out.append(_p("warn", "置ける場所「%s」は分かりません（land・water・any のどれか）" % String(draft.place_on)))
 	for spec in [["blocks_shots", "射線をさえぎる"], ["footprint_change_index", "占めるマスが変わる場面（footprint_change_index）"]]:
-		if draft.has(spec[0]) and draft[spec[0]] != false:
+		if draft.has(spec[0]) and not (draft[spec[0]] is bool and draft[spec[0]] == false):
 			out.append(_p("info", "%s は記録だけで、まだゲームでは効きません" % spec[1]))
 	if draft.get("light") is Dictionary and float((draft.light as Dictionary).get("strength", 0.8)) <= 0.0:
 		out.append(_p("warn", "明かりの強さが0なので、明かりは見えません"))

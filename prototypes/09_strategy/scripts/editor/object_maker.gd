@@ -8,6 +8,7 @@
 # 地図のマスには描き込まない。保存すると地図の物の定義を読み直す。
 extends VBoxContainer
 
+const Manage := preload("res://scripts/editor/object_maker_library.gd")
 const ChildrenSection := preload("res://scripts/editor/object_maker_children.gd")
 const ObjectTrial := preload("res://scripts/editor/object_trial.gd")
 const StatesSection := preload("res://scripts/editor/object_maker_states.gd")
@@ -70,6 +71,11 @@ var _last_audit := {}
 var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
 var children_section            # 子の物とエフェクト（object_maker_children.gd）
+var visible_ids: Array = []     # 一覧に今出ている物（検索に当たった物）。まとめて変えるときの対象
+var _bulk_edit := ConfirmationDialog.new()
+var _recovery := ConfirmationDialog.new()
+var _recovered := {}
+var _last_autosave := 0
 var _trial_dialog := ConfirmationDialog.new()
 var trial_options := ObjectTrial.defaults()   # 試しの戦場の選び（開いている間は覚えておく）
 
@@ -275,7 +281,7 @@ func setup(ed) -> void:
 	list.custom_minimum_size.x = 240
 	columns.add_child(list)
 	_search.name = "ObjectMakerSearch"
-	_search.placeholder_text = "名前・分類・IDを検索"
+	_search.placeholder_text = "名前・分類・ID・タグ（#木）・★で検索"
 	_search.clear_button_enabled = true
 	_search.text_changed.connect(func(_t): _rebuild_tree())
 	list.add_child(_search)
@@ -285,6 +291,28 @@ func setup(ed) -> void:
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.item_selected.connect(_tree_chosen)
 	list.add_child(_tree)
+	var manage := HFlowContainer.new()
+	list.add_child(manage)
+	var fav := Button.new()
+	fav.name = "ObjectMakerFavorite"
+	fav.text = "★ お気に入り"
+	fav.tooltip_text = "開いている物をお気に入りにする・外す（このパソコンだけに覚えます）"
+	fav.pressed.connect(toggle_favorite)
+	manage.add_child(fav)
+	var bulk_edit := Button.new()
+	bulk_edit.name = "ObjectMakerBulkEdit"
+	bulk_edit.text = "見えている物をまとめて変える…"
+	bulk_edit.tooltip_text = "一覧に出ている物（検索に当たった物）の分類・タグ・出どころ・ライセンスをまとめて変えます"
+	bulk_edit.pressed.connect(func(): _bulk_edit.popup_centered(Vector2i(460, 260)))
+	manage.add_child(bulk_edit)
+	_build_bulk_edit()
+	_recovery.name = "ObjectMakerRecovery"
+	_recovery.title = "保存していない下書き"
+	_recovery.ok_button_text = "下書きを戻す"
+	_recovery.cancel_button_text = "捨てる"
+	_recovery.confirmed.connect(restore_recovery)
+	_recovery.canceled.connect(Manage.clear_recovery)
+	add_child(_recovery)
 	var actions := HFlowContainer.new()
 	list.add_child(actions)
 	for spec in [["新規", "New", new_object], ["複製", "Duplicate", duplicate_object], ["削除", "Delete", request_delete]]:
@@ -354,6 +382,7 @@ func setup(ed) -> void:
 	_discard.dialog_text = "この下書きの変更を破棄しますか？"
 	_discard.ok_button_text = "破棄して続ける"
 	_discard.confirmed.connect(func():
+		Manage.clear_recovery()
 		var action := _next
 		_next = Callable()
 		_original = draft.duplicate(true)
@@ -386,6 +415,7 @@ func open() -> void:
 	if not names.has(world): world = names[0]
 	_worlds.select(names.find(world))
 	_load_world(world, selected_id)
+	offer_recovery()
 
 
 # パレットの右クリックなどから、その物を開く（定義している世界を探す）。
@@ -426,11 +456,27 @@ func _rebuild_tree() -> void:
 	var top := _tree.create_item()
 	var query := _search.text.strip_edges()
 	var groups := {}
+	var favs := Manage.favorites(world)
+	visible_ids.clear()
+	# お気に入りと最近開いた物は、検索していないときだけ上にまとめて出す
+	if query == "":
+		for spec in [["★ お気に入り", favs], ["最近開いた物", Manage.recent(world)]]:
+			var ids: Array = (spec[1] as Array).filter(func(i): return objects().has(i))
+			if ids.is_empty(): continue
+			var head := _tree.create_item(top)
+			head.set_text(0, spec[0])
+			head.set_selectable(0, false)
+			for id: String in ids:
+				var it := _tree.create_item(head)
+				it.set_text(0, str(objects()[id].get("name", id)))
+				it.set_metadata(0, id)
 	for id: String in objects():
 		var rec: Dictionary = objects()[id]
 		var title := str(rec.get("name", id))
 		var cat := str(rec.get("category", "その他"))
-		if query != "" and not (title + " " + cat + " " + id).containsn(query): continue
+		if query != "" and not Manage.matches(rec, id, query, favs): continue
+		visible_ids.append(id)
+		if favs.has(id): title = "★ " + title
 		if not groups.has(cat):
 			var g := _tree.create_item(top)
 			g.set_text(0, cat)
@@ -464,6 +510,7 @@ func select_object(id: String) -> void:
 	draft = (objects()[id] as Dictionary).duplicate(true)
 	_original = draft.duplicate(true)
 	_reset_history()
+	Manage.touch_recent(world, id)
 	_show_record()
 	_rebuild_tree()
 
@@ -567,9 +614,11 @@ func _write_current(value: Variant) -> bool:
 	current.objects = group
 	var text := JSON.stringify(current, "	", false) + "
 "
+	Manage.backup(path, world)
 	var ok: bool = editor.files.write_text(path, text) if editor.get("files") != null else _write_plain(path, text)
 	if ok:
 		_library = current
+		Manage.clear_recovery()
 	else:
 		_message.text = "保存できません：" + path
 	return ok
@@ -692,6 +741,11 @@ func _changed(key := "") -> void:
 
 
 func _after_change() -> void:
+	# 保存していない下書きを、落ちても戻せるように控える（続けての変更は 1 秒に 1 回）
+	var now := Time.get_ticks_msec()
+	if dirty() and now - _last_autosave > 1000:
+		_last_autosave = now
+		Manage.save_recovery(root, world, selected_id, draft, _new)
 	_preview.queue_redraw()
 	_save.text = "この世界に保存" + ("＊" if dirty() else "")
 	_undo_button.disabled = _undo.is_empty()
@@ -901,6 +955,16 @@ func _show_record() -> void:
 	_form.add_child(_heading("名前と分類"))
 	_line("ObjectMakerName", "名前", str(draft.get("name", "")), func(t): _put("name", t))
 	_line("ObjectMakerCategory", "分類", str(draft.get("category", "その他")), func(t): _put("category", t))
+	_line("ObjectMakerTags", "タグ（読点かカンマで区切る）", "、".join(Manage.tags_of(draft)), func(t: String):
+		var tags: Array = Array(t.replace("、", ",").split(",", false)).map(func(x): return String(x).strip_edges()).filter(func(x): return x != "")
+		if tags.is_empty(): _drop("tags")
+		else: _put("tags", tags))
+	_line("ObjectMakerSource", "出どころ（作った人・元の素材）", str(draft.get("source", "")), func(t: String):
+		if t.strip_edges() == "": _drop("source")
+		else: _put("source", t.strip_edges()))
+	_line("ObjectMakerLicense", "ライセンス（配ってよい条件）", str(draft.get("license", "")), func(t: String):
+		if t.strip_edges() == "": _drop("license")
+		else: _put("license", t.strip_edges()))
 	_form.add_child(editor.make_note("ID：%s%s" % [selected_id, "（新しい物）" if _new else ""]))
 	var used_in: Array = usage().get(selected_id, [])
 	var where: Label = editor.make_note("使っている地図：" + ("なし" if used_in.is_empty() else "、".join(used_in.slice(0, 6).map(func(f): return String(f).get_file().get_basename())) + ("ほか %d" % (used_in.size() - 6) if used_in.size() > 6 else "")))
@@ -1123,6 +1187,7 @@ func plan_bulk_import(folder: String) -> void:
 func apply_bulk_import() -> Dictionary:
 	var write := Callable()
 	if editor.get("files") != null: write = editor.files.write_text
+	Manage.backup(root.path_join(world).path_join("library.json"), world)
 	var result := BulkImport.apply(_bulk_plan, root, world, write)
 	_bulk_plan = []
 	_message.text = "一括取り込み：新しく %d・更新 %d・取り込まない %d" % [result.added, result.updated, result.skipped]
@@ -1136,6 +1201,115 @@ func apply_bulk_import() -> Dictionary:
 
 
 # 全部の世界の物を調べ、結果の窓を出す（行を2回押すとその物を開く）。
+func toggle_favorite() -> bool:
+	if selected_id == "": return false
+	var on := Manage.toggle_favorite(world, selected_id)
+	_message.text = "「%s」を%s" % [draft.get("name", selected_id), "お気に入りにしました" if on else "お気に入りから外しました"]
+	_rebuild_tree()
+	return on
+
+
+func _build_bulk_edit() -> void:
+	_bulk_edit.name = "ObjectMakerBulkEditDialog"
+	_bulk_edit.title = "見えている物をまとめて変える"
+	_bulk_edit.ok_button_text = "まとめて変える"
+	var grid := GridContainer.new()
+	grid.columns = 2
+	for spec in [["category", "分類"], ["add_tag", "足すタグ"], ["remove_tag", "外すタグ"], ["source", "出どころ"], ["license", "ライセンス"]]:
+		grid.add_child(editor.make_label(spec[1]))
+		var e := LineEdit.new()
+		e.name = "ObjectMakerBulkEdit_" + spec[0]
+		e.placeholder_text = "空なら変えない"
+		e.custom_minimum_size.x = 240
+		grid.add_child(e)
+	_bulk_edit.add_child(grid)
+	_bulk_edit.confirmed.connect(func():
+		var changes := {}
+		for key in ["category", "add_tag", "remove_tag", "source", "license"]:
+			var t := (_bulk_edit.find_child("ObjectMakerBulkEdit_" + key, true, false) as LineEdit).text.strip_edges()
+			if t != "": changes[key] = t
+		apply_bulk_edit(changes))
+	add_child(_bulk_edit)
+
+
+# 一覧に出ている物（visible_ids）の分類・タグ・出どころ・ライセンスを、台帳に 1 回で書く。変えた数
+func apply_bulk_edit(changes: Dictionary, ids: Array = []) -> int:
+	if changes.is_empty(): return 0
+	var targets: Array = ids if not ids.is_empty() else visible_ids.duplicate()
+	var path := root.path_join(world).path_join("library.json")
+	var current := Library.load_world(world, root)
+	if current.is_empty() or not current.get("objects") is Dictionary:
+		_message.text = "素材台帳を読み直せません：" + path
+		return 0
+	var count := 0
+	for id: String in targets:
+		if not current.objects.has(id): continue
+		var rec: Dictionary = current.objects[id]
+		var before := rec.duplicate(true)
+		if changes.has("category"): rec["category"] = changes.category
+		if changes.has("source"): rec["source"] = changes.source
+		if changes.has("license"): rec["license"] = changes.license
+		var tags := Manage.tags_of(rec)
+		if changes.has("add_tag") and not tags.has(changes.add_tag): tags.append(changes.add_tag)
+		if changes.has("remove_tag"): tags.erase(changes.remove_tag)
+		if tags.is_empty(): rec.erase("tags")
+		else: rec["tags"] = tags
+		if rec != before: count += 1
+	if count == 0: return 0
+	Manage.backup(path, world)
+	var text := JSON.stringify(current, "	", false) + "\n"
+	var ok: bool = editor.files.write_text(path, text) if editor.get("files") != null else _write_plain(path, text)
+	if not ok:
+		_message.text = "保存できません：" + path
+		return 0
+	_library = current
+	# 開いている物を直していなければ、変えた内容を読み直す
+	if selected_id != "" and not dirty() and objects().has(selected_id):
+		draft = (objects()[selected_id] as Dictionary).duplicate(true)
+		_original = draft.duplicate(true)
+		_reset_history()
+		_show_record()
+	_message.text = "%d 個の物をまとめて変えました（前の台帳は控えに残しました）" % count
+	_after_save()
+	_rebuild_tree()
+	return count
+
+
+# 落ちる前の下書きがあれば、戻すか聞く
+func offer_recovery() -> bool:
+	_recovered = Manage.load_recovery(root)
+	if _recovered.is_empty(): return false
+	var w := String(_recovered.get("world", ""))
+	if not Library.worlds(root).has(w):
+		Manage.clear_recovery()
+		return false
+	var d: Dictionary = _recovered.draft
+	_recovery.dialog_text = "世界「%s」の「%s」に、保存していない下書きがあります。戻しますか？" % [w, d.get("name", _recovered.id)]
+	_recovery.popup_centered()
+	return true
+
+
+func restore_recovery() -> bool:
+	if _recovered.is_empty(): return false
+	var w := String(_recovered.world)
+	var id := String(_recovered.id)
+	if w != world:
+		world = w
+		_worlds.select(maxi(0, Library.worlds(root).find(w)))
+		_load_world(w, id)
+	if objects().has(id): select_object(id)
+	else:
+		selected_id = id
+		_new = true
+		_original = {}
+	draft = (_recovered.draft as Dictionary).duplicate(true)
+	_recovered = {}
+	_show_record()
+	_changed("recovery")
+	_message.text = "保存していない下書きを戻しました。保存すると台帳に入ります"
+	return true
+
+
 func _build_trial_dialog() -> void:
 	_trial_dialog.name = "ObjectMakerTrialDialog"
 	_trial_dialog.title = "試しの戦場"
