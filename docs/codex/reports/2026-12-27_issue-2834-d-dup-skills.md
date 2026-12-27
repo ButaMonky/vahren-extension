@@ -36,6 +36,7 @@ ID が違うのでまとめない。あわせて、原作式の行に技 ID を�
 |---|---|
 | check_issue_2834_dup_skills（直す前） | 成功 4・失敗 2（vt・ex とも bonus を撃たない） |
 | check_issue_2834_dup_skills（直した後） | 6/0 |
+| 独立レビューの指摘の後（leader_classic_more の行に技 ID を残す） | 8/0（中身が同じで ID の違う技を取り違えて bonus が落ちる道を追加。指摘前の修正ではこの道が落ちることをレビュー担当が実測） |
 | check_issue_2672_learn_skills | 72/0（この試験は「N passed」の書き方なので `tools/run_tests.ps1` は成功数を読めず「再確認」と出す。ログで 72/0 を確かめた） |
 | check_person_extra_skills | 34/0 |
 | check_summon_limits_forever | 21/0 |

@@ -4759,11 +4759,12 @@ func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary
 		var skill: Variant = entry.get("skill")
 		if not _supported_personal_skill(skill, type_index, catalog) or skill.kind != CombatSkill.Classic.KIND:
 			continue
-		out.append({"skill": skill, "classic": entry.classic})
+		# 技 ID を残す（ClassicShare.share が書く）。中身から探し直すと、中身が同じで ID の違う技を取り違える。
+		out.append({"skill": skill, "classic": entry.classic, "id": ClassicShare._id_of(entry, _classic_skills)})
 	# 1つ目の技と leader_classic_more の技と同じ ID の人材のほかの技は重ねない（#2834 D）。
 	var have: Array = [String(squad.get("leader_skill_id", ""))]
 	for entry: Dictionary in out:
-		have.append(ClassicShare._id_of(entry, _classic_skills))
+		have.append(entry.id)
 	out.append_array(_extra_rows(squad, true, type_index, catalog, ClassicShare.MAX_SKILLS - 1 - out.size(), have))
 	return out
 

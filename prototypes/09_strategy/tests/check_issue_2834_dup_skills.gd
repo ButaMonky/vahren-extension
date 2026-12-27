@@ -69,6 +69,16 @@ func _check_slot(combat: String) -> void:
 	# 対照：重なりが無ければ、今までどおり bonus は入る。
 	var plain := _make(combat, {"classic_skills": own}, {"leader_extra_skills": [_extra("bonus")]})
 	_check(_fired(plain, 0, 600).has(BONUS), "%s 対照：重なりが無ければ bonus を撃つ" % combat)
+	# 人材の1つ目の技 s0 と leader_classic_more（s1〜s30）の道。s0〜s30 は中身が同じなので、ID で見分けないと取り違える。
+	var skills := _skills()
+	var more: Array = []
+	for i in range(1, FULL):
+		more.append(_extra("s%d" % i))
+	var person := {"leader_skill_id": "s0", "leader_skill": skills.s0, "leader_classic": Classic.resolve(skills.s0, "s0", skills),
+		"leader_classic_more": more, "leader_extra_skills": [_extra("s1"), _extra("bonus")]}
+	var own_more := _make(combat, {"classic_skills": []}, person)
+	var got := _fired(own_more, 0, 600)
+	_check(got.has(BONUS), "%s leader_classic_more と同じ技 s1 も重ねず、bonus を撃つ %s" % [combat, got])
 
 
 # ②：兵種の技 sp（必殺技、1回）を人材のほかの技にも持つ。戦闘中に撃つのは1回だけ。
