@@ -1044,6 +1044,12 @@ static func _add_poly(batch: Dictionary, poly: Dictionary, basis: Transform2D, c
 	if corners < 3 or corners > 4 or stride < 5 or count * corners * stride > data.size():
 		return 0
 	var alpha := clampf(float(poly.get("alpha", 1.0)), 0.0, 1.0)
+	# 引数の形の drawpoly をまとめた束は、四角形ごとの透明度を持つ（無ければ全体の alpha）。
+	var alphas: PackedFloat64Array = poly.get("alphas", PackedFloat64Array())
+	# 四角形の表（layout が "rows"）は、1行が「位置×4 → UV（色）×4 → 法線×4」の並び。ほかは頂点ごとの並び。
+	var rows := str(poly.get("layout", "")) == "rows"
+	var row_size := corners * stride
+	var attribute := 4 if solid else 2
 	var culling := bool(poly.get("culling", false))
 	var pixel_uv := str(poly.get("uv_unit", "unit")) == "pixel"
 	# UV（画素）を 0〜1 の位置に直す割り算の元。Lua が知っている画像の大きさ（無ければ物の範囲）。
@@ -1055,12 +1061,22 @@ static func _add_poly(batch: Dictionary, poly: Dictionary, basis: Transform2D, c
 		# 1つ分けると最大 QUAD_GRID*QUAD_GRID*2 個の三角形になる。残りが足りなければここで打ち切る。
 		if added + QUAD_GRID * QUAD_GRID * 2 > budget:
 			break
+		var face_alpha := alpha
+		if index < alphas.size():
+			face_alpha = clampf(alphas[index], 0.0, 1.0)
+			# 透明な面は描いても見えないので飛ばす（星・雪の消えている粒）。
+			if face_alpha <= 0.0:
+				continue
 		var positions := PackedVector3Array()
 		var uvs := PackedVector2Array()
 		var colors := PackedColorArray()
 		var ok := true
 		for corner in corners:
 			var at := (index * corners + corner) * stride
+			var extra := at + 3
+			if rows:
+				at = index * row_size + corner * 3
+				extra = index * row_size + 12 + corner * attribute
 			var position := Vector3(data[at], data[at + 1], data[at + 2])
 			if not (is_finite(position.x) and is_finite(position.y) and is_finite(position.z)) or base_depth + position.z <= 1.0:
 				ok = false
@@ -1068,15 +1084,15 @@ static func _add_poly(batch: Dictionary, poly: Dictionary, basis: Transform2D, c
 			positions.append(position)
 			if solid:
 				uvs.append(Vector2.ZERO)
-				colors.append(_straight_color(data[at + 3], data[at + 4], data[at + 5], data[at + 6], alpha))
+				colors.append(_straight_color(data[extra], data[extra + 1], data[extra + 2], data[extra + 3], face_alpha))
 			else:
-				var uv := Vector2(data[at + 3], data[at + 4])
+				var uv := Vector2(data[extra], data[extra + 1])
 				if whole_image:
 					uv = [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)][corner]
 				elif pixel_uv:
 					uv = Vector2(uv.x / size_u, uv.y / size_v)
 				uvs.append(uv)
-				colors.append(Color(1.0, 1.0, 1.0, alpha))
+				colors.append(Color(1.0, 1.0, 1.0, face_alpha))
 		if not ok:
 			continue
 		if culling and not _faces_front(positions, basis, centre, base_depth):

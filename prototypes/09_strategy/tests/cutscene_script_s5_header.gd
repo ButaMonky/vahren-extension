@@ -234,11 +234,12 @@ func _types() -> void:
 # Lua まで通した型と、実行の入口。
 func _in_lua() -> void:
 	var source := "--track@t:t,0,10,5\n--check@a:a,1\n--check0:c,1\n--select@g:g,A=2\n--color@e:e,0x10\n--colorlist@f:f,0x20|0x30,2\n--value@j:j,{1,2.5}\n--color@n:n,nil\n"
-	source += "local s = table.concat({tostring(t), tostring(a), tostring(obj.check0), tostring(g), tostring(e), tostring(#f), tostring(f[2].col), tostring(f[2].pos), tostring(j[1]), tostring(j[2]), tostring(n)}, ' ')\nprint(s)"
+	source += "local s = table.concat({tostring(t), tostring(a), tostring(obj.check0), tostring(g), tostring(e), tostring(#f), tostring(f[2].col), tostring(f[2].pos), tostring(j[1]), tostring(j[2]), tostring(n), math.type(t), math.type(f[2].pos), math.type(j[1])}, ' ')\nprint(s)"
 	var values := ScriptControl.values_of({"x": 960.0, "y": 540.0}, 1.0, 4.0, 7, {})
 	var result := ScriptControl.run(source, values)
 	var logs: Array = ScriptControl._list(result.get("logs", []))
 	var text := str(logs[0].text) if logs.size() == 1 else str(result.get("problem"))
-	_check(text == "5.0 1 true 2 16 2 48 1.0 1 2.5 nil", "Lua の中の型 %s" % text)
+	# 数の書き方は LuaJIT（AviUtl2）と同じ（5.0 は "5"）。小数か整数かは math.type で確かめる。
+	_check(text == "5 1 true 2 16 2 48 1 1 2.5 nil float float integer", "Lua の中の型 %s" % text)
 	result = ScriptControl.run("@a\n--track@v:v,0,9,4\nobj.ox = v\n@b\nobj.ox = 8", values)
 	_check(str(result.get("problem", "x")).is_empty() and float(result.ox) == 4.0, "複数登録は最初の区切りが動く")

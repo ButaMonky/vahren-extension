@@ -105,7 +105,8 @@ func _follow() -> void:
 	ScriptInput.use(_sample_snapshot())
 	var values := ScriptControl.values_of({}, 0.0, 1.0, 0)
 	var text := ScriptControl.expand_text("<?mes(input.mouse())?>", values)
-	_check(text == "200.0", "本文の <?…?> から読める %s" % text)
+	# 数の書き方は LuaJIT（AviUtl2）と同じ（200.0 は "200"）。
+	_check(text == "200", "本文の <?…?> から読める %s" % text)
 	ScriptInput.use({})
 
 

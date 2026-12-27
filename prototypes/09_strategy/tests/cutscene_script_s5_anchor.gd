@@ -90,8 +90,8 @@ func _priority() -> void:
 	# 短い辺の半分 = 50。上から時計回り。
 	_lua(POS + "obj.setanchor('pos', 4)", join, "0.0,-50.0,50.0,0.0,0.0,50.0,-50.0,0.0", "4個は円の上",
 		null, Vector2(100, 100))
-	_lua(POS + "obj.setanchor('pos', 2)", "pos[2]", "-150.0", "半径は短い辺の半分", null, Vector2(400, 300))
-	_lua(POS + "obj.setanchor('pos', 2)", "pos[2]", "-50.0", "半径は最小 50", null, Vector2(20, 20))
+	_lua(POS + "obj.setanchor('pos', 2)", "pos[2]", "-150", "半径は短い辺の半分", null, Vector2(400, 300))
+	_lua(POS + "obj.setanchor('pos', 2)", "pos[2]", "-50", "半径は最小 50", null, Vector2(20, 20))
 	_lua(POS + "obj.setanchor('pos', 2, 'xyz')", "#pos .. ',' .. pos[3] .. ',' .. pos[6]", "6,0,0", "3D は z=0")
 
 
