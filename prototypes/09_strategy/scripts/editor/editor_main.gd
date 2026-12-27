@@ -2907,10 +2907,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif mode == "motion_maker": motion_maker.save_current()
 				else: terrain_maker.save_current()
 				get_viewport().set_input_as_handled()
-			elif mode == "motion_maker" and event.ctrl_pressed and not (owner is LineEdit or owner is TextEdit):
+			elif mode in ["motion_maker", "object_maker"] and event.ctrl_pressed and not (owner is LineEdit or owner is TextEdit):
 				if event.keycode in [KEY_Z, KEY_Y]:
-					if event.keycode == KEY_Y or event.shift_pressed: motion_maker.redo()
-					else: motion_maker.undo()
+					var target = motion_maker if mode == "motion_maker" else object_maker
+					if event.keycode == KEY_Y or event.shift_pressed: target.redo()
+					else: target.undo()
 					get_viewport().set_input_as_handled()
 			elif not (owner is LineEdit or owner is TextEdit or event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 				for definition in EditorModes.MODES:

@@ -1,7 +1,9 @@
 # 「物を作る」タブ。素材ライブラリの世界ごとに、物（木・家・城壁など）の中身を作る・直す。
 #   左：物の一覧（分類ごと・検索）と 新規・複製・削除
 #   真ん中：下見（足元のマスと高さ、物の絵）
-#   右：中身（名前・分類・絵・足元の形・高さ・足場・通れるか・向き・体力・壊れた後・壊れる動き）
+#   右：中身（名前・分類・絵・足元の点・足元の形・高さ・足場・通れるか・向き・体力・景観物・壊れた後・壊れる動き）と検査
+#   下見の上の「通常・壊れかけ・燃える・壊れた」で、戦闘での姿（差し替え先・通れるか・高さ）を確かめる
+#   下書きの変更は Ctrl+Z / Ctrl+Y（Ctrl+Shift+Z）で戻せる（文字の欄の中は欄の取り消し）
 # 保存先は <素材ライブラリ>/<世界>/library.json の "objects"。同じ ID なら後の世界が勝つ（library.gd と同じ）。
 # 地図のマスには描き込まない。保存すると地図の物の定義を読み直す。
 extends VBoxContainer
@@ -12,6 +14,8 @@ const FrameClipEditor := preload("frame_clip_editor.gd")
 const Structures := preload("res://scripts/structures.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
+const Check := preload("object_maker_check.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const GRID := 6
 
 var editor
@@ -37,40 +41,101 @@ var _link_dialog := FileDialog.new()
 var _link_target := 0
 var _next := Callable()
 var _rebuilding := false
+var _checks := VBoxContainer.new()
+var _undo_button := Button.new()
+var _redo_button := Button.new()
+var _undo: Array = []           # 下書きの前の姿（古い順）
+var _redo: Array = []
+var _snapshot: Dictionary = {}  # 直前に確定した下書き（その場で書き換える欄があっても前の姿を残す）
+var _last_key := ""
+var _last_time := 0
+var _clip_ids := {}             # コマ送り素材の ID（検査用。開くたびに読み直す）
+var _state_textures := {}       # 状態ごとの下見の絵 [絵, 足元]
+var _foot_fields: Array = []    # 足元の点の欄 [横, 縦]（ドラッグ中に値だけ合わせる）
+var _attributes := {}           # 属性の一覧（耐性の欄。開いて最初に読む）
 
 
-# 足元のマスと高さ、物の絵を斜めから見た形で描く。
+# 足元のマスと高さ、物の絵を斜めから見た形で描く。state の姿（差し替え先・壊れた絵・通れるか）で描く。
+# 通常の姿のとき、絵をドラッグするか矢印キーで足元の点を動かせる。
 class ObjectPreview extends Control:
 	var maker
+	var state := "normal"
 	const CELL := Vector2(32, 16)
+	const Z := 3.0
+	var _dragging := false
+	var _rest := Vector2.ZERO
+
+	func _init() -> void:
+		focus_mode = Control.FOCUS_CLICK
+
+	func origin() -> Vector2:
+		return Vector2(size.x * 0.5, size.y * 0.35)
+
+	func anchor_point(def: Dictionary) -> Vector2:
+		var an: Array = def.get("anchor", [0.5, 0.5])
+		var ax := float(an[0])
+		var ay := float(an[1])
+		return origin() + Vector2((ax - ay) * CELL.x * 0.5, (ax + ay) * CELL.y * 0.5) * Z
+
 	func _draw() -> void:
-		if maker == null: return
-		var z := 3.0
-		var origin := Vector2(size.x * 0.5, size.y * 0.35)
-		var cells: Array = maker.draft.get("cells", [[0, 0]])
+		if maker == null or maker.draft.is_empty(): return
+		var view: Dictionary = maker.state_view(state)
+		var def: Dictionary = view.def
+		var cells: Array = def.get("cells", [[0, 0]])
 		var filled := {}
 		for c in cells: filled[Vector2i(int(c[0]), int(c[1]))] = true
+		# 足場は青、通れるは緑、通れないは赤
+		var fill := Color("#5f8fc0") if view.walkable else (Color("#7cb06a") if view.passable else Color("#b0584f"))
+		var o := origin()
 		for y in maker.GRID:
 			for x in maker.GRID:
-				var p := origin + Vector2((x - y) * CELL.x * 0.5, (x + y) * CELL.y * 0.5) * z
-				var pts := PackedVector2Array([p, p + Vector2(CELL.x * 0.5, CELL.y * 0.5) * z, p + Vector2(0, CELL.y) * z, p + Vector2(-CELL.x * 0.5, CELL.y * 0.5) * z])
-				draw_colored_polygon(pts, Color("#7cb06a") if filled.has(Vector2i(x, y)) else Color("#3d4a3a"))
+				var p := o + Vector2((x - y) * CELL.x * 0.5, (x + y) * CELL.y * 0.5) * Z
+				var pts := PackedVector2Array([p, p + Vector2(CELL.x * 0.5, CELL.y * 0.5) * Z, p + Vector2(0, CELL.y) * Z, p + Vector2(-CELL.x * 0.5, CELL.y * 0.5) * Z])
+				draw_colored_polygon(pts, fill if filled.has(Vector2i(x, y)) else Color("#3d4a3a"))
 				pts.append(pts[0])
 				draw_polyline(pts, Color(0, 0, 0, 0.35), 1.0)
-		var img: Texture2D = maker.preview_texture()
-		if img != null:
-			var foot: Array = maker.draft.get("foot", [img.get_width() * 0.5, img.get_height()])
-			if maker.draft.has("block"): foot = [maker.block_foot.x, maker.block_foot.y]
-			# anchor は足元の点が来るマスの中の位置（マス単位。省略なら置いたマスの真ん中）。
-			var an: Array = maker.draft.get("anchor", [0.5, 0.5])
-			var ax := float(an[0])
-			var ay := float(an[1])
-			var anchor := origin + Vector2((ax - ay) * CELL.x * 0.5, (ax + ay) * CELL.y * 0.5) * z
-			var at := anchor - Vector2(float(foot[0]), float(foot[1])) * z
-			draw_texture_rect(img, Rect2(at, img.get_size() * z), false)
-		var h := int(maker.draft.get("height", 0))
-		var font := get_theme_default_font()
-		draw_string(font, Vector2(12, size.y - 16), "高さ %d（%d px）・占めるマス %d" % [h, h * 2, cells.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#d8dee4"))
+		var anchor := anchor_point(def)
+		var tex: Texture2D = view.texture
+		if tex != null:
+			var foot: Vector2 = view.foot
+			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
+		# 足元の点（絵のこの点が置き位置に来る）
+		draw_circle(anchor, 4.0, Color("#ffd75e"))
+		draw_arc(anchor, 6.0, 0.0, TAU, 16, Color(0, 0, 0, 0.6), 1.5)
+		var h := int(view.height)
+		var how := "足場" if view.walkable else ("通れる" if view.passable else "通れない")
+		var text := "%s：高さ %d（%d px）・%s・占めるマス %d" % [maker.Check.STATE_NAMES.get(state, state), h, h * 2, how, cells.size()]
+		if view.hidden: text += "・壊れると消える（景観物）"
+		elif view.id != maker.selected_id: text += "・「%s」に差し替え" % def.get("name", view.id)
+		elif state == "burning" and not maker.draft.get("burnable", false): text += "・燃えない物（壊れかけと同じ）"
+		elif state != "normal" and int(maker.draft.get("hp", 0)) <= 0: text += "・体力0なので変わらない"
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 16), text, HORIZONTAL_ALIGNMENT_LEFT, maxf(size.x - 24, 1), 18, Color("#d8dee4"))
+
+	func _gui_input(event: InputEvent) -> void:
+		if maker == null: return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed and maker.foot_editable():
+				_dragging = true
+				_rest = Vector2.ZERO
+				grab_focus()
+			elif not event.pressed and _dragging:
+				_dragging = false
+				maker.foot_drag_done()
+			accept_event()
+		elif event is InputEventMouseMotion and _dragging:
+			# 絵がマウスについてくるよう、足元の点を逆向きに動かす（1px 単位で、端数は持ち越す）
+			_rest -= event.relative / Z
+			var whole := Vector2(int(_rest.x), int(_rest.y))
+			if whole != Vector2.ZERO:
+				_rest -= whole
+				maker.move_foot(whole)
+			accept_event()
+		elif event is InputEventKey and event.pressed and maker.foot_editable():
+			var arrows := {KEY_LEFT: Vector2(1, 0), KEY_RIGHT: Vector2(-1, 0), KEY_UP: Vector2(0, 1), KEY_DOWN: Vector2(0, -1)}
+			if arrows.has(event.keycode):
+				maker.move_foot(arrows[event.keycode] * (8 if event.shift_pressed else 1))
+				maker.foot_drag_done()
+				accept_event()
 
 
 func setup(ed) -> void:
@@ -111,11 +176,40 @@ func setup(ed) -> void:
 		b.text = spec[0]
 		b.pressed.connect(spec[2])
 		actions.add_child(b)
+	_undo_button.name = "ObjectMakerUndo"
+	_undo_button.text = "元に戻す"
+	_undo_button.tooltip_text = "下書きの変更を一つ戻します（Ctrl+Z）"
+	_undo_button.pressed.connect(undo)
+	actions.add_child(_undo_button)
+	_redo_button.name = "ObjectMakerRedo"
+	_redo_button.text = "やり直し"
+	_redo_button.tooltip_text = "戻した変更をやり直します（Ctrl+Y）"
+	_redo_button.pressed.connect(redo)
+	actions.add_child(_redo_button)
+	var center := VBoxContainer.new()
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(center)
+	var states := HBoxContainer.new()
+	states.add_child(ed.make_label("下見の状態"))
+	var group := ButtonGroup.new()
+	for st: String in Check.STATES:
+		var sb := Button.new()
+		sb.name = "ObjectMakerState_" + st
+		sb.text = Check.STATE_NAMES[st]
+		sb.toggle_mode = true
+		sb.button_group = group
+		sb.button_pressed = st == "normal"
+		sb.tooltip_text = "戦闘で%sになったときの姿・通れるか・高さを下見します" % Check.STATE_NAMES[st]
+		sb.pressed.connect(show_state.bind(st))
+		states.add_child(sb)
+	center.add_child(states)
 	_preview.name = "ObjectMakerPreview"
 	_preview.maker = self
 	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_preview.custom_minimum_size = Vector2(420, 360)
-	columns.add_child(_preview)
+	_preview.tooltip_text = "絵をドラッグするか、押してから矢印キー（Shift で 8px）で足元の点を動かせます"
+	center.add_child(_preview)
 	var right := VBoxContainer.new()
 	right.custom_minimum_size.x = 340
 	columns.add_child(right)
@@ -126,6 +220,8 @@ func setup(ed) -> void:
 	_form.name = "ObjectMakerForm"
 	_form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_form)
+	_checks.name = "ObjectMakerChecks"
+	right.add_child(_checks)
 	_save.name = "ObjectMakerSave"
 	_save.text = "この世界に保存"
 	_save.pressed.connect(save_current)
@@ -196,6 +292,7 @@ func _load_world(value: String, preferred := "") -> void:
 	elif not ids.is_empty(): select_object(ids[0])
 	else:
 		draft = {}
+		_reset_history()
 		_show_record()
 
 
@@ -246,6 +343,7 @@ func select_object(id: String) -> void:
 	_new = false
 	draft = (objects()[id] as Dictionary).duplicate(true)
 	_original = draft.duplicate(true)
+	_reset_history()
 	_show_record()
 	_rebuild_tree()
 
@@ -290,6 +388,7 @@ func new_object() -> void:
 		selected_id = auto_id("object")
 		draft = {"name": "新しい物", "category": "その他", "cells": [[0, 0]], "passable": true, "height": 0}
 		_original = {}
+		_reset_history()
 		_show_record())
 
 
@@ -303,6 +402,7 @@ func duplicate_object() -> void:
 		selected_id = auto_id(selected_id)
 		draft = copy
 		_original = {}
+		_reset_history()
 		_show_record())
 
 
@@ -323,6 +423,7 @@ func _delete_confirmed() -> void:
 	selected_id = ""
 	draft = {}
 	_original = {}
+	_reset_history()
 	_after_save()
 	_load_world(world)
 
@@ -362,13 +463,10 @@ func _write_plain(path: String, text: String) -> bool:
 
 func save_current() -> bool:
 	if draft.is_empty(): return false
-	if str(draft.get("name", "")).strip_edges().is_empty():
-		_message.text = "名前を入れてください"
-		return false
-	var cells: Array = draft.get("cells", [])
-	if cells.is_empty():
-		_message.text = "足元のマスを1つ以上選んでください"
-		return false
+	for p in current_problems():
+		if p.level == "error":
+			_message.text = "保存できません：" + String(p.text)
+			return false
 	if not _write_current(draft.duplicate(true)): return false
 	_new = false
 	_original = draft.duplicate(true)
@@ -405,6 +503,7 @@ func import_image(source: String) -> bool:
 	draft.foot = [img.get_width() / 2, img.get_height() - 2]
 	_loaded_image = ImageTexture.create_from_image(img)
 	_loaded_path = dest
+	_changed("image")
 	_show_record()
 	return true
 
@@ -449,12 +548,209 @@ var block_foot := Vector2.ZERO
 
 func _put(key: String, value) -> void:
 	draft[key] = value
+	_changed(key)
+
+
+# 欄を消して定義のままに戻す（無い欄は戦闘で初期値として読む）。
+func _drop(key: String) -> void:
+	draft.erase(key)
+	_changed(key)
+
+
+# 下書きが変わったとき：取り消しの履歴・下見・保存ボタン・検査を合わせる。
+# 同じ欄を続けて動かした変更（横棒のドラッグなど）は一つの取り消しにまとめる。
+func _changed(key := "") -> void:
+	var now := Time.get_ticks_msec()
+	if key.is_empty() or key != _last_key or now - _last_time > 800:
+		_undo.append(_snapshot)
+		if _undo.size() > 200: _undo.pop_front()
+	_redo.clear()
+	_snapshot = draft.duplicate(true)
+	_last_key = key
+	_last_time = now
+	_after_change()
+
+
+func _after_change() -> void:
 	_preview.queue_redraw()
 	_save.text = "この世界に保存" + ("＊" if dirty() else "")
+	_undo_button.disabled = _undo.is_empty()
+	_redo_button.disabled = _redo.is_empty()
+	_refresh_checks()
+
+
+func _reset_history() -> void:
+	_undo.clear()
+	_redo.clear()
+	_snapshot = draft.duplicate(true)
+	_last_key = ""
+	_state_textures.clear()
+
+
+func undo() -> bool:
+	if _undo.is_empty(): return false
+	_redo.append(draft.duplicate(true))
+	draft = _undo.pop_back()
+	_snapshot = draft.duplicate(true)
+	_last_key = ""
+	_show_record()
+	return true
+
+
+func redo() -> bool:
+	if _redo.is_empty(): return false
+	_undo.append(draft.duplicate(true))
+	draft = _redo.pop_back()
+	_snapshot = draft.duplicate(true)
+	_last_key = ""
+	_show_record()
+	return true
+
+
+# 検査に使う定義：地図の定義に編集中の世界を重ね、選んでいる物は下書きにする。
+func all_defs() -> Dictionary:
+	var out := {}
+	if editor.map != null: out.merge(editor.map.object_defs)
+	out.merge(objects(), true)
+	if not draft.is_empty() and not selected_id.is_empty(): out[selected_id] = draft
+	return out
+
+
+func current_problems() -> Array:
+	var size := Vector2i.ZERO
+	if not draft.has("block") and not draft.get("decal", false):
+		var tex := preview_texture()
+		if tex != null: size = Vector2i(tex.get_size())
+	return Check.problems(draft, selected_id, all_defs(), _clip_ids, size)
+
+
+func _refresh_checks() -> void:
+	for child in _checks.get_children():
+		_checks.remove_child(child)
+		child.queue_free()
+	if draft.is_empty(): return
+	var list := current_problems()
+	var colors := {"error": Color("#ff8a80"), "warn": Color("#ffd166"), "info": Color("#9ecbff")}
+	var marks := {"error": "［直す］", "warn": "［注意］", "info": "［案内］"}
+	if list.is_empty():
+		var ok := Label.new()
+		ok.text = "検査：問題はありません"
+		ok.add_theme_color_override("font_color", Color("#8edc9a"))
+		_checks.add_child(ok)
+		return
+	for p in list:
+		var l := Label.new()
+		l.text = String(marks.get(p.level, "")) + String(p.text)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = 300
+		l.add_theme_color_override("font_color", colors.get(p.level, Color.WHITE))
+		_checks.add_child(l)
+
+
+# 下見の状態を切り替える（足元の点の欄は通常の姿のときだけ動かせる）。
+func show_state(state: String) -> void:
+	_preview.state = state
+	_preview.queue_redraw()
+
+
+# 状態ごとの下見：Check.state_props に、絵と足元の点を足す。
+func state_view(state: String) -> Dictionary:
+	var view: Dictionary = Check.state_props(draft, selected_id, state, all_defs())
+	view["texture"] = null
+	view["foot"] = Vector2.ZERO
+	if view.hidden: return view
+	if view.id != selected_id:
+		var key := "to|%s|%s" % [view.id, str(hash(view.def))]
+		if not _state_textures.has(key):
+			var art := _def_art(String(view.id), view.def)
+			_state_textures[key] = [ImageTexture.create_from_image(art[0]) if art[0] != null and not (art[0] as Image).is_empty() else null, art[1]]
+		view.texture = _state_textures[key][0]
+		view.foot = _state_textures[key][1]
+		return view
+	var tex := preview_texture()
+	if tex == null: return view
+	var foot := _draft_foot(tex)
+	if view.state == "normal":
+		view.texture = tex
+		view.foot = foot
+		return view
+	var key := "%s|%s" % [view.state, str(draft.hash())]
+	if not _state_textures.has(key):
+		if _state_textures.size() > 48: _state_textures.clear()
+		var base: Image = tex.get_image()
+		if draft.has("block") and view.state == "broken":
+			var made: Array = BlockArt.make(draft, maxi(1, int(view.height)), 0)
+			base = made[0]
+			foot = made[1]
+		# 状態の絵は名前ごとに覚えられるので、下見だけの名前で作り、覚えた分はすぐ捨てる
+		var d := draft.duplicate()
+		d.name = "物を作る|" + key
+		var res: Array = BlockArt.state_image(base, foot, view.state, d)
+		BlockArt._cache.erase("st|%s|%s|%d|%d" % [d.name, view.state, base.get_width(), base.get_height()])
+		_state_textures[key] = [ImageTexture.create_from_image(res[0]), res[1]]
+	view.texture = _state_textures[key][0]
+	view.foot = _state_textures[key][1]
+	return view
+
+
+# 別の物の通常の絵と足元の点（差し替え先の下見）。
+func _def_art(id: String, def: Dictionary) -> Array:
+	if def.has("block"):
+		return BlockArt.make(def, maxi(1, int(def.get("height", 6))), 0)
+	var img: Image = _transition_image(id) if objects().has(id) else null
+	if img == null and editor.map != null and editor.map.object_defs.has(id):
+		return [editor.object_image(id), editor.object_foot(id)]
+	var f: Array = def.get("foot", [0, 0])
+	return [img, Vector2(float(f[0]), float(f[1]))]
+
+
+func _draft_foot(tex: Texture2D) -> Vector2:
+	if draft.has("block"): return block_foot
+	var foot: Array = draft.get("foot", [tex.get_width() * 0.5, tex.get_height()])
+	return Vector2(float(foot[0]), float(foot[1]))
+
+
+# 足元の点を直せる物か（取り込んだ絵・素材の絵。箱・建物・地面に描く物は絵の作りで決まる）。
+func foot_editable() -> bool:
+	return _preview.state == "normal" and _foot_capable()
+
+
+func _foot_capable() -> bool:
+	return not draft.is_empty() and not draft.has("block") and not draft.get("decal", false) and preview_texture() != null
+
+
+func move_foot(delta: Vector2) -> void:
+	var tex := preview_texture()
+	if tex == null: return
+	var f := _draft_foot(tex) + delta
+	_put("foot", [int(f.x), int(f.y)])
+	if _foot_fields.size() == 2 and is_instance_valid(_foot_fields[0]):
+		_foot_fields[0].set_value_no_signal(f.x)
+		_foot_fields[1].set_value_no_signal(f.y)
+
+
+# ドラッグや矢印キーを終えたら、次の動きは別の取り消しにする。
+func foot_drag_done() -> void:
+	_last_key = ""
+
+
+func _set_foot(axis: int, value: float) -> void:
+	var tex := preview_texture()
+	if tex == null: return
+	var f := _draft_foot(tex)
+	f[axis] = value
+	_put("foot", [int(f.x), int(f.y)])
+
+
+func _set_anchor_axis(axis: int, value: float) -> void:
+	var an: Array = (draft.get("anchor", [0.5, 0.5]) as Array).duplicate()
+	an[axis] = snappedf(value, 0.25)
+	if is_equal_approx(float(an[0]), 0.5) and is_equal_approx(float(an[1]), 0.5): _drop("anchor")
+	else: _put("anchor", an)
 
 
 func _set_broken(key: String, value) -> void:
-	var broken: Dictionary = draft.get("broken", {})
+	var broken: Dictionary = (draft.get("broken", {}) as Dictionary).duplicate()
 	broken[key] = value
 	draft["broken"] = broken
 	_put("broken", broken)
@@ -465,8 +761,10 @@ func _show_record() -> void:
 		_form.remove_child(child)
 		child.queue_free()
 	_preview.queue_redraw()
+	_foot_fields.clear()
+	_clip_ids = _frame_sources()
 	_save.disabled = draft.is_empty()
-	_save.text = "この世界に保存" + ("＊" if dirty() else "")
+	_after_change()
 	if draft.is_empty():
 		_form.add_child(editor.make_note("左の一覧で物を選ぶか、「新規」で作ります。"))
 		return
@@ -499,6 +797,7 @@ func _show_record() -> void:
 	import.tooltip_text = "PNG を選ぶと、この物の絵になります（足元は絵の下の真ん中）"
 	import.pressed.connect(func(): _image_dialog.popup_centered_ratio(0.6))
 	_form.add_child(import)
+	_foot_section()
 	_form.add_child(_heading("足元の形（占めるマス）"))
 	_form.add_child(editor.make_note("押して切り替えます。左上のマスが置いた位置です。"))
 	var grid := GridContainer.new()
@@ -542,10 +841,13 @@ func _show_record() -> void:
 	_link_section()
 	_form.add_child(_heading("体力（0 なら壊れない）"))
 	_number("ObjectMakerHp", "体力", float(draft.get("hp", 0)), 0, 99999, func(v):
-		if int(v) <= 0: draft.erase("hp")
+		if int(v) <= 0: _drop("hp")
 		else: _put("hp", int(v)))
 	_number("ObjectMakerArmor", "固さ", float(draft.get("armor", 0)), 0, 99, func(v): _put("armor", int(v)))
 	_check("ObjectMakerBurnable", "燃える", bool(draft.get("burnable", false)), func(b): _put("burnable", b))
+	_check("ObjectMakerScenery", "景観物（部隊は狙わない。範囲の攻撃と火で傷み、壊れると消える）", bool(draft.get("scenery", false)), func(b):
+		if b: _put("scenery", true)
+		else: _drop("scenery"))
 	_check("ObjectMakerSiege", "攻める目標にする（城門など）", bool(draft.get("siege_target", false)), func(b): _put("siege_target", b))
 	var gate_row := HBoxContainer.new()
 	gate_row.add_child(editor.make_label("戦闘での門"))
@@ -564,24 +866,37 @@ func _show_record() -> void:
 		else: _put("gate", v))
 	gate_row.add_child(gate)
 	_form.add_child(gate_row)
+	_break_fields()
 	_form.add_child(_heading("壊れた後"))
 	var broken: Dictionary = draft.get("broken", {})
 	_check("ObjectMakerBrokenPassable", "通れる", bool(broken.get("passable", true)), func(b): _set_broken("passable", b))
 	_check("ObjectMakerBrokenWalkable", "上に乗れる", bool(broken.get("walkable", false)), func(b): _set_broken("walkable", b))
 	_number("ObjectMakerBrokenHeight", "高さ", float(broken.get("height", 0)), 0, 120, func(v): _set_broken("height", int(v)))
+	var rubble_row := HBoxContainer.new()
+	rubble_row.add_child(editor.make_label("瓦礫の色（燃えない物）"))
+	var rubble := ColorPickerButton.new()
+	rubble.name = "ObjectMakerRubbleColor"
+	rubble.custom_minimum_size = Vector2(80, 28)
+	rubble.color = Color.from_string(str(draft.get("rubble_color", "#8c8780")), Color("#8c8780"))
+	rubble.color_changed.connect(func(c: Color):
+		var html := "#" + c.to_html(false)
+		if html == "#8c8780": _drop("rubble_color")
+		else: _put("rubble_color", html))
+	rubble_row.add_child(rubble)
+	_form.add_child(rubble_row)
 	var anim_row := HBoxContainer.new()
 	anim_row.add_child(editor.make_label("壊れる動き"))
 	var anims := OptionButton.new()
 	anims.name = "ObjectMakerBreakAnim"
 	anims.add_item("なし")
-	var motion_sources := _frame_sources()
+	var motion_sources := _clip_ids
 	var anim_ids: Array = motion_sources.keys()
 	anim_ids.sort()
 	for id in anim_ids: anims.add_item(id)
 	var current := str(draft.get("break_anim", ""))
 	anims.select(maxi(0, anim_ids.find(current) + 1))
 	anims.item_selected.connect(func(i):
-		if i == 0: draft.erase("break_anim")
+		if i == 0: _drop("break_anim")
 		else: _put("break_anim", anims.get_item_text(i)))
 	anim_row.add_child(anims)
 	_form.add_child(anim_row)
@@ -598,6 +913,72 @@ func _frame_sources() -> Dictionary:
 		var clip: Dictionary = clips[id]
 		result[id] = {"world": clip.world, "frames": int(clip.get("frames", 1)), "tags": clip.get("tags", {})}
 	return result
+
+
+# 壊れ方：壊れかけ・燃え始めの体力の割合、燃える速さ、壊れたときの合図、魔守り・属性への耐性。
+# 決まった値と同じなら欄を消す（無い欄は戦闘で決まった値として読む）。
+func _break_fields() -> void:
+	_form.add_child(_heading("壊れ方"))
+	_percent_field("ObjectMakerDamagedAt", "壊れかけになる体力（%）", "damaged_at", Structures.DAMAGED)
+	_percent_field("ObjectMakerBurningAt", "燃え始める体力（%・燃える物）", "burning_at", Structures.BURNING)
+	_number("ObjectMakerBurnRate", "燃えて毎秒減る体力（%・景観物。0 なら 8〜12%）", float(draft.get("burn_rate", 0)), 0, 100, func(v):
+		if v <= 0: _drop("burn_rate")
+		else: _put("burn_rate", v), 0.5)
+	_line("ObjectMakerBreakSignal", "壊れたときの合図", str(draft.get("break_signal", "")), func(t: String):
+		if t.strip_edges().is_empty(): _drop("break_signal")
+		else: _put("break_signal", t.strip_edges()))
+	_form.add_child(editor.make_note("合図は章の条件（戦闘の結果の合図）で受け取れます。マップギミックの「結果の合図」と同じ名前の決まりです。"))
+	_number("ObjectMakerMagdef", "魔守り（新方式の戦闘）", float(draft.get("magdef", 0)), 0, 999, func(v):
+		if v <= 0: _drop("magdef")
+		else: _put("magdef", int(v)))
+	_form.add_child(editor.make_note("属性への耐性（0 致死 ／ 5 普通 ／ 10 無効。新方式の戦闘で効く）"))
+	var saved: Variant = draft.get("consti", {})
+	var stored: Dictionary = saved if saved is Dictionary else {}
+	var names := {}
+	if _attributes.is_empty(): _attributes = UnitStats.load_attributes()
+	var attributes := _attributes
+	for id: Variant in attributes:
+		var entry: Variant = attributes[id]
+		names[String(id)] = String(entry.get("name", id)) if entry is Dictionary else String(id)
+	var by_name := {}
+	for id: String in names: by_name[names[id]] = id
+	for key: Variant in stored:
+		if key is String and not names.has(key) and not by_name.has(key): names[key] = key
+	var grid := GridContainer.new()
+	grid.name = "ObjectMakerConsti"
+	grid.columns = 4
+	for id: String in names:
+		var key := id
+		if not stored.has(id) and stored.has(names[id]): key = names[id]
+		var label: Label = editor.make_label(names[id])
+		label.tooltip_text = id
+		grid.add_child(label)
+		var spin := SpinBox.new()
+		spin.name = "ObjectMakerConsti_" + id.validate_node_name()
+		spin.min_value = 0
+		spin.max_value = UnitStats.CONSTI_MAX
+		spin.step = 1
+		var value: Variant = stored.get(key)
+		spin.value = float(value) if (value is int or value is float) else float(UnitStats.CONSTI_DEFAULT)
+		spin.value_changed.connect(_set_consti.bind(key))
+		grid.add_child(spin)
+	_form.add_child(grid)
+
+
+func _percent_field(node_name: String, caption: String, key: String, fallback: float) -> void:
+	var current := roundf(float(draft.get(key, fallback * 100.0)))
+	_number(node_name, caption, current, 0, 100, func(v):
+		if is_equal_approx(v, roundf(fallback * 100.0)): _drop(key)
+		else: _put(key, int(v)))
+
+
+func _set_consti(value: float, key: String) -> void:
+	var saved: Variant = draft.get("consti", {})
+	var table: Dictionary = (saved as Dictionary).duplicate() if saved is Dictionary else {}
+	if roundi(value) == UnitStats.CONSTI_DEFAULT: table.erase(key)
+	else: table[key] = clampi(roundi(value), 0, UnitStats.CONSTI_MAX)
+	if table.is_empty(): _drop("consti")
+	else: _put("consti", table)
 
 
 # 同じ素材を開く場所と、物ごとの再生区間を並べて置く。
@@ -739,7 +1120,7 @@ func import_link_image(mask: int, source: String) -> bool:
 # 同じ世界の別素材を、被弾や破壊で差し替える設定と下見。
 func _transition_fields() -> void:
 	_form.add_child(_heading("条件を満たしたときに別の物へ変える"))
-	var conditions: Label = editor.make_note("体力が最大の%d%%未満で壊れかけ、燃える物は%d%%未満で燃え始めます。景観の物は着火でも燃え始めます。体力が0になると壊れます。" % [roundi(Structures.DAMAGED * 100), roundi(Structures.BURNING * 100)])
+	var conditions: Label = editor.make_note("体力が最大の%d%%未満で壊れかけ、燃える物は%d%%未満で燃え始めます。景観の物は着火でも燃え始めます。体力が0になると壊れます。" % [roundi(Structures.damaged_ratio(draft) * 100), roundi(Structures.burning_ratio(draft) * 100)])
 	conditions.name = "ObjectMakerTransitionConditions"
 	_form.add_child(conditions)
 	var materials: Array = objects().keys()
@@ -905,19 +1286,37 @@ func _line(node_name: String, caption: String, value: String, on_change: Callabl
 	_form.add_child(row)
 
 
-func _number(node_name: String, caption: String, value: float, lo: float, hi: float, on_change: Callable) -> void:
+func _number(node_name: String, caption: String, value: float, lo: float, hi: float, on_change: Callable, step := 1.0) -> Range:
 	var row := HBoxContainer.new()
 	row.add_child(editor.make_label(caption))
 	var slider = preload("number_slider.gd").new()
 	slider.name = node_name
 	slider.min_value = lo
 	slider.max_value = hi
-	slider.step = 1
+	slider.step = step
 	slider.value = value
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.value_changed.connect(on_change)
 	row.add_child(slider)
 	_form.add_child(row)
+	return slider
+
+
+# 足元の点（絵のどの点を置き位置に合わせるか）と、置き位置（足元の点が来るマスの中の位置）。
+func _foot_section() -> void:
+	var an: Array = draft.get("anchor", [0.5, 0.5])
+	if _foot_capable():
+		_form.add_child(_heading("足元の点（絵のこの点が置き位置に来る）"))
+		_form.add_child(editor.make_note("下見の絵をドラッグするか、下見を押して矢印キーで動かせます。黄色の点が置き位置です。"))
+		var f := _draft_foot(preview_texture())
+		_foot_fields = [
+			_number("ObjectMakerFootX", "絵の横（px）", f.x, -512, 4096, func(v): _set_foot(0, v)),
+			_number("ObjectMakerFootY", "絵の縦（px）", f.y, -512, 4096, func(v): _set_foot(1, v))]
+	elif not draft.has("block") and not draft.get("decal", false):
+		_form.add_child(editor.make_note("絵を取り込むと、足元の点を直せます。"))
+	_form.add_child(editor.make_note("置き位置（マス単位。0.5 なら左上のマスの真ん中。大きい物は占めるマスの真ん中に）"))
+	_number("ObjectMakerAnchorX", "置き位置の右下がり", float(an[0]), -1, GRID, func(v): _set_anchor_axis(0, v), 0.25)
+	_number("ObjectMakerAnchorY", "置き位置の左下がり", float(an[1]), -1, GRID, func(v): _set_anchor_axis(1, v), 0.25)
 
 
 func _check(node_name: String, caption: String, on: bool, on_change: Callable) -> void:

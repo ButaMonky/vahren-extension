@@ -14,6 +14,7 @@ var _area_damage := {}
 var _ignite := {}         # 次の刻みに着火する番号
 var _burning := {}        # 燃焼中の番号 → 毎秒減る体力
 var _rng := RandomNumberGenerator.new()
+var signals: Array[String] = []   # この刻みに壊れた物の合図（定義の break_signal）。呼び出し元が受け取って空にする
 
 
 # 戦闘開始と地図切り替えのときに呼ぶ。部隊・部隊用の乱数には触れない。
@@ -191,11 +192,14 @@ func step(tick: int, dt: float, view_events: Array, changed: Array[Vector2i]) ->
 		if item.hp <= 0.0:
 			state = "broken"
 			_burning.erase(i)
-		elif ob.def.get("burnable", false) and (_ignite.has(i) or ratio < Structures.BURNING):
+		elif ob.def.get("burnable", false) and (_ignite.has(i) or ratio < Structures.burning_ratio(ob.def)):
 			state = "burning"
-		elif old == "normal" and ratio < Structures.DAMAGED:
+		elif old == "normal" and ratio < Structures.damaged_ratio(ob.def):
 			state = "damaged"
 		if state == old: continue
+		if state == "broken":
+			var signal_id := Structures.break_signal(ob.def)
+			if not signal_id.is_empty(): signals.append(signal_id)
 		var event := {"type": "scenery_state", "ob": ob, "state": state, "map": _map}
 		var replacement := Transitions.replacement(_map, ob, state)
 		if replacement.is_empty():
@@ -209,7 +213,12 @@ func step(tick: int, dt: float, view_events: Array, changed: Array[Vector2i]) ->
 		view_events.append(event)
 		if state == "burning":
 			# 火の強さを最大体力の毎秒 8〜12% に決める。乱数を使うのは着火した刻みだけ。
-			_burning[i] = float(item.max_hp) * _rng.randf_range(0.08, 0.12)
+			# 定義の burn_rate（毎秒の %）があればその値（乱数は同じだけ引き、ほかの物の火を変えない）。
+			var rate := _rng.randf_range(0.08, 0.12)
+			var fixed: Variant = item.ob.def.get("burn_rate")
+			if (fixed is int or fixed is float) and is_finite(float(fixed)) and float(fixed) > 0.0:
+				rate = clampf(float(fixed), 0.1, 100.0) / 100.0
+			_burning[i] = float(item.max_hp) * rate
 		elif state == "broken":
 			var props: Dictionary = _map.obj_props(ob)
 			if ob.def.get("walkable", false) or props.get("walkable", false) or bool(ob.def.get("passable", true)) != bool(props.get("passable", true)):

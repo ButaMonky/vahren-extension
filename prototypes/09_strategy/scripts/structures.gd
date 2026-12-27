@@ -12,6 +12,8 @@ const Transitions := preload("object_transitions.gd")
 const DAMAGED := 0.6         # これより体力の割合が下がると「傷」
 const CHECKPOINT_STATES := ["normal", "damaged", "burning", "broken"]
 const BURNING := 0.35        # これより下がると「燃える」（burnable の物）
+# 物の定義で変えられる：damaged_at（壊れかけになる体力の %）・burning_at（燃え始める体力の %）・
+#   break_signal（壊れたときに章へ送る合図の名前。マップギミックの result_signal と同じ扱い）
 
 # 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
 var _sim_ref: WeakRef
@@ -212,6 +214,31 @@ func apply_rewind_states(names: Array) -> PackedInt32Array:
 	return changed
 
 
+# 定義ごとの「壊れかけ」「燃え始め」の体力の割合（0〜1）。書いていなければ決まった値。
+static func damaged_ratio(def: Dictionary) -> float:
+	return _ratio(def.get("damaged_at"), DAMAGED)
+
+
+static func burning_ratio(def: Dictionary) -> float:
+	return _ratio(def.get("burning_at"), BURNING)
+
+
+static func _ratio(value: Variant, fallback: float) -> float:
+	if (value is int or value is float) and is_finite(float(value)):
+		return clampf(float(value) / 100.0, 0.0, 1.0)
+	return fallback
+
+
+# 壊れたときの合図の名前（空なら送らない）。
+static func break_signal(def: Dictionary) -> String:
+	var value: Variant = def.get("break_signal")
+	if not value is String: return ""
+	var name: String = value.strip_edges().left(64)
+	while name.to_utf8_buffer().size() > 64:
+		name = name.left(-1)
+	return name.strip_edges()
+
+
 # 刻みごとに体力を見て、状態を変える。壊れたら地図の物を変える
 func step(broken_cells: Array[Vector2i] = []) -> void:
 	var given := broken_cells.size()
@@ -225,14 +252,17 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		var st := "normal"
 		if sim.alive[u] == 0 or sim.hp[u] <= 0.0:
 			st = "broken"
-		elif ratio < BURNING and bool(def.get("burnable", false)):
+		elif ratio < burning_ratio(def) and bool(def.get("burnable", false)):
 			st = "burning"
-		elif ratio < DAMAGED:
+		elif ratio < damaged_ratio(def):
 			st = "damaged"
 		if st == s["state"] or (st == "damaged" and s["state"] == "burning"):
 			continue
 		s["state"] = st
 		var ob: Dictionary = s["ob"]
+		if st == "broken":
+			var signal_id := break_signal(def)
+			if not signal_id.is_empty(): sim.record_battle_signal(signal_id)
 		var replacement := Transitions.replacement(sim.map, ob, st)
 		if replacement.is_empty():
 			ob["state"] = st
