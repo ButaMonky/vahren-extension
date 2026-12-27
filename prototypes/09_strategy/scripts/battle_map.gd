@@ -55,6 +55,7 @@ var _auto_physical := {}             # 足場・障害物の自動配置が占�
 var objects: Array = []              # 置かれたオブジェクト {"id","x","y","dx","dy","dir","h"（高さ。-1 で定義のまま）,"def","base"}
 var obj_add := PackedInt32Array()    # マスごとの「物の上の面」の高さ（地面からの上乗せ）。歩ける面 = 地面の高さ + これ
 var obj_walk := PackedByteArray()    # 1 = 足場の物の上（地形が水でも歩ける）
+var season := ""   # 地図の季節（物の見た目に使う。戦略の戦闘は戦闘の設定の season が先）
 var child_objects: Array = []   # 物に付けた子の物（object_children.gd。見た目だけ。保存しない）
 var child_effects: Array = []   # 物に付けた粒のエフェクト（煙・火）
 var obj_cost := PackedInt32Array()   # マス番号 → 物で決めた進む重さ（0 なら地形のまま。茂み・瓦礫など、定義の move_cost）
@@ -115,6 +116,7 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 		_terrain_asset_model[TerrainAssets.ORIGIN] = m.get(TerrainAssets.ORIGIN, "")
 	base_terrain_defs = TerrainAssets.definitions(_terrain_asset_model, common_terrain_defs, terrain_library_root, terrain_aliases)
 	weather = String(m.get("weather", ""))
+	season = String(m.get("season", ""))
 	bgm = String(m.get("bgm", ""))
 	backdrop_image = Backdrop.image_ref(m)
 	backdrop_source = String(m.get(Backdrop.SOURCE, "")) if not backdrop_image.is_empty() else ""
@@ -1347,7 +1349,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 		indices.sort()
 		result.auto_exclusions = indices
 	result.merge({"objects": objs, "points": pts, "areas": ars, "zones": zs, "deploy": ds, "gimmicks": gimmicks})
-	for k in ["world", "weather", "bgm"]:
+	for k in ["world", "weather", "season", "bgm"]:
 		if String(get(k)) != "":
 			result[k] = String(get(k))
 	if not backdrop_image.is_empty():
@@ -1377,7 +1379,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", Backdrop.FIELD, "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts", ObjectLoops.FIELD, TerrainAssets.FIELD]
+	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "season", "bgm", Backdrop.FIELD, "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts", ObjectLoops.FIELD, TerrainAssets.FIELD]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

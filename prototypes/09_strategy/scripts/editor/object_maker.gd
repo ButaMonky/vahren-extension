@@ -908,6 +908,12 @@ func state_view(state: String) -> Dictionary:
 			view.texture = turned[0]
 			view.foot = turned[1]
 			return view
+	if view.state == "normal" and sprite_tools != null and sprite_tools.look != "":
+		var seen: Array = sprite_tools.look_texture()   # 下見の見た目（季節・時間・天気）
+		if not seen.is_empty():
+			view.texture = seen[0]
+			view.foot = seen[1]
+			return view
 	var tex := preview_texture()
 	if tex == null: return view
 	var foot := _draft_foot(tex)
@@ -1062,6 +1068,7 @@ func _show_record() -> void:
 	_form.add_child(trim)
 	_foot_section()
 	sprite_tools.build_dirs(_form)
+	sprite_tools.build_looks(_form)
 	_form.add_child(_heading("足元の形（占めるマス）と足場"))
 	_form.add_child(editor.make_note("押して切り替えます。左上のマスが置いた位置です。「押したマスを」で、マスごとに足場の高さ・通れない・通れるを決められます（城壁の上だけ歩ける、段々の階段など）。"))
 	var tool_row := HBoxContainer.new()

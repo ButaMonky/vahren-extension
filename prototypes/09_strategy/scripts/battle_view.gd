@@ -2222,6 +2222,8 @@ func _object_render_anchor(ob: Dictionary) -> Vector2:
 
 
 func _add_statics() -> void:
+	_has_looks = -1
+	_look_sig = _current_look_sig()   # この絵の選び方で描いた
 	batcher.clear_statics()
 	for d in renderer.decos:
 		var info: Dictionary = ts.decos[d["id"]]
@@ -2313,6 +2315,33 @@ func _add_child_statics() -> void:
 			depth = minf(depth + 30.0, 254.0)
 			margin = 0.05
 		batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
+
+
+# 物の季節・時間・天気の見た目（定義の looks）。今の天気・暗さ・季節で選ぶ
+func look_for(def: Dictionary) -> String:
+	var kind := String(sim.weather.kind) if sim.get("weather") != null else ""
+	var season := String(sim.season) if sim.get("season") != null else ""
+	return ObjectStates.look_of(def, kind, darkness >= ObjectChildren.NIGHT, season)
+
+
+var _look_sig := ""
+var _has_looks := -1   # 見た目を持つ物があるか（-1 はまだ調べていない）
+
+
+# 天気・暗さ・季節が変わって、見た目を持つ物の絵を選び直すときだけ true
+func _looks_changed() -> bool:
+	if _has_looks < 0:
+		_has_looks = 0
+		for ob in sim.map.objects:
+			if ob.def.has("looks"):
+				_has_looks = 1
+				break
+	if _has_looks == 0: return false
+	return _current_look_sig() != _look_sig
+
+
+func _current_look_sig() -> String:
+	return "%s|%s|%s" % [sim.weather.kind if sim.get("weather") != null else "", darkness >= ObjectChildren.NIGHT, sim.season if sim.get("season") != null else ""]
 
 
 # 子の粒（煙・火）を、出す条件に合わせて出し入れする
@@ -2587,6 +2616,9 @@ func ob_key(ob: Dictionary) -> String:
 				if is_same(play.ob,ob): return _break_key(clip_id,play.frame)
 			return _break_key(clip_id,_break_clips[clip_id].frames.size()-1)
 	var k := obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), "" if not ob.has("state") else ObjectStates.art_state(ob), int(ob.get("link", -1)))
+	if ob.def.has("looks"):
+		var look := look_for(ob.def)
+		if look != "": k += "|K" + look   # 季節・時間・天気の見た目
 	return k + "|F" if flipped(ob) else k
 
 
@@ -2616,6 +2648,8 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 		base = BlockArt.make(def, maxi(1, sim.map.object_height(ob)), int(ob["dir"]), int(ob.get("link", -1)) if def.has("connect") else -1)
 	elif not ObjectStates.dir_art(def, int(ob.get("dir", 0))).is_empty():
 		base = ObjectStates.dir_art(def, int(ob.get("dir", 0)))
+	elif def.has("looks") and not ObjectStates.look_art(def, look_for(def)).is_empty():
+		base = ObjectStates.look_art(def, look_for(def))
 	elif def.has("_link_img") and def["_link_img"].has(int(ob.get("link", -1))):
 		base = [def["_link_img"][int(ob["link"])], Vector2(def["foot"][0], def["foot"][1])]
 	elif def.has("_img"):
@@ -3175,6 +3209,7 @@ func _advance_loops() -> bool:
 
 func advance(delta: float) -> void:
 	var children_changed: bool = not sim.map.child_objects.is_empty() and (darkness >= ObjectChildren.NIGHT) != _children_night
+	children_changed = _looks_changed() or children_changed
 	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()

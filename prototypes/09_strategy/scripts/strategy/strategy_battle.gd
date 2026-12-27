@@ -86,7 +86,7 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	sides[str(1 - att_team)] = {"role": "defend"}
 	var stage := {
 		"id": "strategy_battle", "name": "%s の戦い（%s・%s）" % [to["name"], core.season()["name"], core.weather_name(w)],
-		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
+		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w, "season": String(core.season()["id"]),
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 		"_growth_rules": core.growth_rules(),
 	}

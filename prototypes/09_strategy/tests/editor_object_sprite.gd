@@ -60,6 +60,24 @@ func _initialize() -> void:
 	pick.item_selected.emit(1)
 	var v: Dictionary = maker.state_view("normal")
 	check("下見は向き 1 の絵とマス", v.texture != null and v.texture.get_width() == 20 and (v.def.cells as Array)[2] == [0, 2])
+	# 季節・時間・天気の絵
+	var snow := Image.create_empty(18, 40, false, Image.FORMAT_RGBA8)
+	snow.fill(Color.WHITE)
+	var snow_png := temp_dir.path_join("snow.png")
+	snow.save_png(snow_png)
+	check("冬の絵を取り込む", maker.sprite_tools.import_look_image("winter", snow_png) and maker.draft.looks.winter.image == "objects/street_lamp_winter.png")
+	pick.select(0)
+	pick.item_selected.emit(0)
+	var lk: OptionButton = maker.find_child("ObjectMakerViewLook", true, false)
+	for i in lk.item_count:
+		if lk.get_item_metadata(i) == "winter":
+			lk.select(i)
+			lk.item_selected.emit(i)
+	var lv: Dictionary = maker.state_view("normal")
+	check("見え方を冬にすると冬の絵", lv.texture != null and lv.texture.get_width() == 18)
+	maker.sprite_tools.look = "night"
+	check("夜の絵が無ければふだんの絵", maker.state_view("normal").texture.get_width() != 18)
+	maker.sprite_tools.look = ""
 	check("保存できる", maker.save_current())
 	# 戦闘の地図：向きの占めるマスと絵
 	var def: Dictionary = maker.draft.duplicate(true)
