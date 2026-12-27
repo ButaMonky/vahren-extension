@@ -626,6 +626,72 @@ static func clean_person_passives(value: Variant, skills: Variant, dropped: Arra
 	return out
 
 
+# 人材のほかの攻撃の技 battle_extra_skills（#1112）：1つ目の技 battle_skill の後に使う順で並べた技IDの配列。
+#   原作と同じく、戦闘では 1つ目 → この順に見て、届いて使える最初の技を使う。重なり・1つ目と同じ技・常に効く技・
+#   回復と補助の技（別の決まりで選ぶため）は入れない。PERSON_EXTRA_LIMIT 件まで。
+#   原作式の技と新方式の技は混ぜて使えない（1つ目と同じ方式の技だけを戦闘で使う。違う方式の技は戦闘で飛ばして警告）。
+const PERSON_EXTRA_LIMIT := 7
+const EXTRA_SKIP_KINDS := ["passive", "ally_heal", "ally_buff"]
+
+
+# 作者の検査：誤りを1つ返す。空なら正しい。main は人材の battle_skill（無ければ ""）。
+static func person_extra_skills_problem(value: Variant, skills: Variant, main := "") -> String:
+	if not value is Array or (value as Array).size() > PERSON_EXTRA_LIMIT:
+		return "ほかの攻撃の技は %d 件までの技IDの配列で書いてください" % PERSON_EXTRA_LIMIT
+	var seen := {}
+	for id: Variant in value:
+		if not id is String or String(id).is_empty() or seen.has(id) or id == main:
+			return "ほかの攻撃の技の技IDが空か、重なっているか、1つ目の技と同じです"
+		seen[id] = true
+		var skill: Variant = skills.get(id) if skills is Dictionary else null
+		if not skill is Dictionary:
+			return "ほかの攻撃の技「%s」が作品の技にありません" % str(id)
+		if String(skill.get("kind", "")) in EXTRA_SKIP_KINDS:
+			return "「%s」は常に効く技・回復・補助の技なので、ほかの攻撃の技には入れられません" % str(id)
+	return ""
+
+
+# 読み込み用：battle_extra_skills から入れられる技だけを、重ならず上限まで残す。捨てた ID は dropped に足す。
+static func clean_person_extra_skills(value: Variant, skills: Variant, main := "", dropped: Array = []) -> Array:
+	var out: Array = []
+	if not value is Array:
+		return out
+	for id: Variant in value:
+		var skill: Variant = skills.get(id) if skills is Dictionary and id is String else null
+		if skill is Dictionary and not String(skill.get("kind", "")) in EXTRA_SKIP_KINDS and id != main \
+				and not out.has(id) and out.size() < PERSON_EXTRA_LIMIT:
+			out.append(id)
+		else:
+			dropped.append(str(id))
+	return out
+
+
+# 1人分の「ほかの技」を足す・外す（章の Lua・技エディターから）。足したら / 外したら true。
+static func person_learn_skill(person: Dictionary, id: String, skills: Variant) -> bool:
+	var list: Array = clean_person_extra_skills(person.get("battle_extra_skills", []), skills, String(person.get("battle_skill", "")))
+	if list.has(id) or id == String(person.get("battle_skill", "")) or list.size() >= PERSON_EXTRA_LIMIT:
+		return false
+	var skill: Variant = skills.get(id) if skills is Dictionary else null
+	if not skill is Dictionary or String(skill.get("kind", "")) in EXTRA_SKIP_KINDS:
+		return false
+	list.append(id)
+	person["battle_extra_skills"] = list
+	return true
+
+
+static func person_forget_skill(person: Dictionary, id: String) -> bool:
+	var list: Variant = person.get("battle_extra_skills")
+	if not list is Array or not (list as Array).has(id):
+		return false
+	var rest: Array = (list as Array).duplicate()
+	rest.erase(id)
+	if rest.is_empty():
+		person.erase("battle_extra_skills")
+	else:
+		person["battle_extra_skills"] = rest
+	return true
+
+
 static func _valid_passive(value: Dictionary, effect_defs: Variant = null) -> bool:
 	for key: Variant in value:
 		if not key is String or not PASSIVE_KEYS.has(key):

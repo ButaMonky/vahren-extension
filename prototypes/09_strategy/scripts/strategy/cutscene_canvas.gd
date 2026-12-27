@@ -7,6 +7,7 @@ const ScriptSound := preload("cutscene_script_sound.gd")
 const ScriptAssets := preload("cutscene_script_assets.gd")
 const Pixels := preload("cutscene_script_pixels.gd")
 const ScriptShader := preload("cutscene_script_shader.gd")
+const ScriptAudio := preload("cutscene_script_audio.gd")
 const ScriptInput := preload("cutscene_script_input.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
@@ -187,6 +188,10 @@ var _frame_buffer_id := ""
 var _frame_buffer_shift := Vector2.ZERO
 var _frame_buffer_draw_pose := {}
 var _inside_composition := false
+# 子画面の Canvas を作った親の Canvas。描画の範囲（_area）を親と揃えるのに使う。
+var _area_host: Control = null
+# 親が決めた子画面の範囲（子シーンが親より大きいとき、子シーンの枠まで広げた範囲）。空なら親の範囲。
+var _given_area := Rect2()
 # 子画面がシーン（演出の参照）を描くとき true。シーンの背景色を塗り、枠の外を切り取る。
 # フィルタオブジェクトや画像合成のまとめた絵では、親と同じ舞台を描くので塗らない。
 var scene_frame := false
@@ -402,6 +407,11 @@ func pixels_settled() -> bool:
 
 # シェーダーの翻訳を次のコマに回した時（#2673 段階6d）：止めたままでも、次のコマで同じ時刻を採時し直す。
 # 翻訳は1コマに2個・起動中 64 個までなので、繰り返しは必ず終わる。
+# 止めている下見で、getaudio が次のコマに回した分を採り直す回数の上限（続けて）。
+const AUDIO_RETRIES := 60
+var _audio_retries := 0
+
+
 func _resample_shaders() -> void:
 	if not _last_playing and not shot.is_empty():
 		seek(seconds, false, _last_clock)
@@ -503,6 +513,9 @@ func seek(time: float, playing := false, clock := {}, seek_audio := false) -> vo
 	_sample_count = 0
 	ScriptShader.forget(get_instance_id())
 	var deferred := ScriptShader.deferred_count()
+	# getaudio が上限で次のコマに回した分も、止めている下見で採り直す（#2673 段階6の仕上げ）。
+	var audio_deferred := ScriptAudio.deferred_count()
+	var audio_progress := ScriptAudio.progress_count()
 	for entry: Dictionary in follow_store.values():
 		entry["used"] = false
 	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock, -1.0, true, [], follow_store)
@@ -517,7 +530,16 @@ func seek(time: float, playing := false, clock := {}, seek_audio := false) -> vo
 	_sync_audio(sounds if is_equal_approx(preview_speed, 1.0) else [], at, rewind, seek_audio)
 	# クリック待ち・選択画面の待ちは playing が偽だが、下見の再生は続いている。
 	_sync_script_sounds(at, playing or bool(clock.get("play_loops", false)))
-	if not playing and not _inside_composition and ScriptShader.deferred_count() != deferred and is_inside_tree() \
+	# 音は覚えに入らないほど多い呼び出しだと毎回回すので、何も進まない採り直しは続けて AUDIO_RETRIES 回まで。
+	# 長い曲を少しずつ読んでいる間（読んだ量が増えている間）は数えない。再生中は数えない。
+	var audio_retry := false
+	if playing or ScriptAudio.deferred_count() == audio_deferred or ScriptAudio.progress_count() != audio_progress:
+		_audio_retries = 0
+	if not playing and ScriptAudio.deferred_count() != audio_deferred:
+		_audio_retries += 1
+		audio_retry = _audio_retries <= AUDIO_RETRIES
+	if not playing and not _inside_composition and is_inside_tree() \
+			and (ScriptShader.deferred_count() != deferred or audio_retry) \
 			and not get_tree().process_frame.is_connected(_resample_shaders):
 		get_tree().process_frame.connect(_resample_shaders, CONNECT_ONE_SHOT)
 
@@ -738,7 +760,8 @@ func _preview_audio_enabled(id: String) -> bool:
 
 # 一画面あたりの解像度をそろえ、同時に使う描画面の合計を1080p四枚分に抑える。
 func _composition_resolution(count: int) -> Vector2i:
-	var usable := (FRAME * _stage_view().x.x).min(FRAME).max(Vector2.ONE * 2.0)
+	var span := _area().size
+	var usable := (span * _stage_view().x.x).min(span).max(Vector2.ONE * 2.0)
 	var pixels := usable.x * usable.y * maxi(1, count)
 	var factor := sqrt(minf(1.0, 4.0 * FRAME.x * FRAME.y / pixels))
 	return Vector2i((usable * factor).floor()).max(Vector2i(2, 2))
@@ -953,10 +976,11 @@ func _layout_frame_buffer() -> void:
 	if _frame_buffer_surface == null:
 		return
 	var view := _stage_view()
-	var extent := FRAME * view.x.x
-	var moved := view.origin + _frame_buffer_shift * view.x.x
-	if _frame_buffer_original.position != view.origin:
-		_frame_buffer_original.position = view.origin
+	var placed := _area_on(view)
+	var extent := placed.size
+	var moved := placed.position + _frame_buffer_shift * view.x.x
+	if _frame_buffer_original.position != placed.position:
+		_frame_buffer_original.position = placed.position
 	if _frame_buffer_copy.position != moved:
 		_frame_buffer_copy.position = moved
 	for output: TextureRect in [_frame_buffer_original, _frame_buffer_copy]:
@@ -1567,7 +1591,7 @@ func _draw_object(kind: String, frame: Dictionary, view: Transform2D, painter: C
 		"background":
 			_draw_background(frame, view, _camera_for(frame), painter)
 		"effect":
-			_draw_color_effect(frame, Rect2(view.origin, FRAME * view.x.x), painter)
+			_draw_color_effect(frame, _area_on(view), painter)
 		"message_window":
 			_draw_window_frames([frame], painter, view)
 		"text":
@@ -1575,7 +1599,7 @@ func _draw_object(kind: String, frame: Dictionary, view: Transform2D, painter: C
 		"choice":
 			_draw_choice_frames([frame], painter, view)
 		"particle":
-			_draw_spaced_particles(painter, frame, view * _camera_pose(), view, Rect2(view.origin, FRAME * view.x.x))
+			_draw_spaced_particles(painter, frame, view * _camera_pose(), view, _area_on(view))
 		_:
 			_draw_portrait(frame, view, _camera_for(frame), painter)
 
@@ -1909,7 +1933,8 @@ func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 		return full
 	var art := Rect2(-image.get_size() * 0.5, image.get_size())
 	var projected := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) * art
-	var padding := 2.0 + ceilf(float(stroke.get("width", 0.0)) * maxf(resolution.x / FRAME.x, resolution.y / FRAME.y))
+	var span := _area().size
+	var padding := 2.0 + ceilf(float(stroke.get("width", 0.0)) * maxf(resolution.x / span.x, resolution.y / span.y))
 	var covered := projected.grow(padding).intersection(Rect2(full))
 	if not covered.has_area():
 		return Rect2i(0, 0, 2, 2)
@@ -1922,9 +1947,10 @@ func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 func _portrait_pixels_align(resolution: Vector2i) -> bool:
 	var view := _stage_view()
 	var canvas := get_global_transform_with_canvas()
-	var origin := canvas * view.origin
-	return not _inside_composition and _camera_overview == null and view.origin == Vector2.ZERO \
-		and FRAME * view.x.x == Vector2(resolution) \
+	var placed := _area_on(view)
+	var origin := canvas * placed.position
+	return not _inside_composition and _camera_overview == null \
+		and placed == Rect2(Vector2.ZERO, Vector2(resolution)) \
 		and canvas.x == Vector2.RIGHT and canvas.y == Vector2.DOWN and origin == origin.round()
 
 
@@ -1934,9 +1960,10 @@ func _portrait_mask_edge_is_stable(mask: Dictionary, resolution: Vector2i) -> bo
 		return true
 	if mask.kind == "ellipse":
 		return false
-	var pixels := Vector2(resolution) / FRAME
-	var first := Vector2(mask.x, mask.y) * pixels
-	var last := Vector2(mask.x + mask.width, mask.y + mask.height) * pixels
+	var area := _area()
+	var pixels := Vector2(resolution) / area.size
+	var first := (Vector2(mask.x, mask.y) - area.position) * pixels
+	var last := (Vector2(mask.x + mask.width, mask.y + mask.height) - area.position) * pixels
 	for edge: float in [first.x, first.y, last.x, last.y]:
 		if absf(edge - floorf(edge) - 0.5) < 0.001:
 			return false
@@ -1955,10 +1982,11 @@ func _sync_portrait_surface(entry: Dictionary, frame: Dictionary, resolution: Ve
 		_set_portrait_layout(entry)
 	if (changed or appearance_changed) and frame.blend == "normal" and not frame.get("mask", {}).is_empty():
 		var material := entry.layer.material as ShaderMaterial
-		var base := FRAME / Vector2(resolution)
+		var area := _area()
+		var base := area.size / Vector2(resolution)
 		var mask: Dictionary = frame.mask
-		var origin := Vector2(mask.x, mask.y) - Vector2(rect.position) * base
-		material.set_shader_parameter("stage_size", FRAME if rect.size == resolution else Vector2(rect.size) * base)
+		var origin := Vector2(mask.x, mask.y) - area.position - Vector2(rect.position) * base
+		material.set_shader_parameter("stage_size", area.size if rect.size == resolution else Vector2(rect.size) * base)
 		material.set_shader_parameter("mask_rect", Vector4(origin.x, origin.y, mask.width, mask.height))
 	return changed
 
@@ -1986,16 +2014,15 @@ func _set_portrait_layout(entry: Dictionary) -> void:
 	if rect.size == entry.resolution:
 		_set_output_layout(entry.layer)
 		return
-	var view := _stage_view()
-	var pixel_size := FRAME * view.x.x / Vector2(entry.resolution)
-	entry.layer.position = view.origin + Vector2(rect.position) * pixel_size
+	var placed := _area_on(_stage_view())
+	var pixel_size := placed.size / Vector2(entry.resolution)
+	entry.layer.position = placed.position + Vector2(rect.position) * pixel_size
 	entry.layer.size = Vector2(rect.size) * pixel_size
 
 
 # 切り出す前の描画面の倍率を保つ。
 func _portrait_surface_view(resolution: Vector2i) -> Transform2D:
-	var scale_xy := Vector2(resolution) / FRAME
-	return Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+	return _area_pixels(Vector2(resolution))
 
 
 func _new_portrait_output(id: Variant, isolated: bool, resolution: Vector2i) -> Dictionary:
@@ -2041,7 +2068,7 @@ func _draw_portrait_output(id: Variant, painter: Control) -> void:
 	var surface: SubViewport = entry.surface
 	if surface != null:
 		view = _portrait_surface_view(entry.resolution)
-		view.origin = -Vector2(entry.rect.position)
+		view.origin -= Vector2(entry.rect.position)
 	_draw_object(entry.get("kind", "portrait"), entry.frame, view, painter)
 
 
@@ -2152,7 +2179,7 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	var outline := {}
 	if horizontal != null:
 		var stroke := Cuts.figure_outline(frame.pose)
-		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
+		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / _area().size
 		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
 			"color": stroke.get("color", Color.TRANSPARENT)}
 	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, rect.size * 0.5,
@@ -2418,7 +2445,7 @@ func _object_geometry(kind: String, frame: Dictionary) -> Dictionary:
 			return {"place": _group_matrix(frame),
 				"rect": Rect2(float(p.x), float(p.y), float(p.width), float(p.height))}
 		"effect", "choice", "particle":
-			return {"place": Transform2D.IDENTITY, "rect": Rect2(Vector2.ZERO, FRAME)}
+			return {"place": Transform2D.IDENTITY, "rect": _area()}
 		_:
 			return {"place": _portrait_pose_transform(p, _camera_for(frame)), "rect": _object_rect(frame)}
 
@@ -2524,7 +2551,7 @@ func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2
 		source.reparent(horizontal)
 		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var plate := horizontal.get_child(0) as TextureRect
-	var radius: Vector2 = float(stroke.width) * Vector2(resolution) / FRAME
+	var radius: Vector2 = float(stroke.width) * Vector2(resolution) / _output_area(output).size
 	if horizontal.size != source.size:
 		horizontal.size = source.size
 		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -2566,17 +2593,19 @@ func _remove_output(node: Node) -> void:
 
 
 func _set_output_layout(output: TextureRect) -> void:
-	var view := _stage_view()
-	output.position = view.origin
-	output.size = FRAME * view.x.x
+	var placed := _area_on(_stage_view())
+	output.position = placed.position
+	output.size = placed.size
 
 
 # 子を描いた面とUVは保ち、親に重ねる絵だけを舞台内で移動・拡大・回転する。
 # シーンの解像度が舞台と違う子は、そのシーンの枠だけを切り出して重ねる（meta の crop、舞台の座標）。
 func _set_composition_layout(output: TextureRect, placement: Transform2D) -> bool:
 	var stage_scale := _stage_view().x.x
-	var crop: Rect2 = output.get_meta(&"crop", Rect2(Vector2.ZERO, FRAME))
-	var top_left := (placement * crop.position) * stage_scale
+	var area := _area()
+	var crop: Rect2 = output.get_meta(&"crop", area)
+	# 出力は子画面の層（親の範囲の左上が原点）に置く。
+	var top_left := (placement * crop.position - area.position) * stage_scale
 	var size := crop.size * stage_scale
 	var factor := placement.get_scale()
 	var angle := placement.get_rotation()
@@ -2590,9 +2619,10 @@ func _set_composition_layout(output: TextureRect, placement: Transform2D) -> boo
 	return true
 
 
-# 枠で切り出す子は、面の絵の一部を使う。舞台全体を使う子は面の絵をそのまま使う。
+# 枠で切り出す子は、面の絵の一部を使う。面の範囲全体を使う子は面の絵をそのまま使う。
 func _crop_composition_texture(output: TextureRect, crop: Rect2) -> void:
-	var whole := crop == Rect2(Vector2.ZERO, FRAME)
+	var area := _output_area(output)
+	var whole := crop == area
 	var atlas := output.texture as AtlasTexture
 	if whole:
 		if atlas != null:
@@ -2602,8 +2632,8 @@ func _crop_composition_texture(output: TextureRect, crop: Rect2) -> void:
 		atlas = AtlasTexture.new()
 		atlas.atlas = output.texture
 		output.texture = atlas
-	var pixels := Vector2(atlas.atlas.get_size()) / FRAME
-	var region := Rect2(crop.position * pixels, crop.size * pixels)
+	var pixels := Vector2(atlas.atlas.get_size()) / area.size
+	var region := Rect2((crop.position - area.position) * pixels, crop.size * pixels)
 	if atlas.region != region:
 		atlas.region = region
 
@@ -2649,14 +2679,19 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		dirty = _apply_output(output, item.mask, item.opacity, item.blend, not stroke.is_empty()) or dirty
 		output.set_meta(&"placement", item.placement)
 		var real_scene := not item.has("filter_object") and not item.has("image_composite")
-		output.set_meta(&"crop", Cuts.scene_rect(item.shot).intersection(Rect2(Vector2.ZERO, FRAME)) if real_scene \
-			else Rect2(Vector2.ZERO, FRAME))
+		# 子シーンの面は、親の範囲と子シーンの枠を合わせた範囲を描く（子シーンが親より大きくても切れない）。
+		# どちらも中心は舞台の中心なので、面の中心は変わらない。
+		var span := _area().merge(Cuts.scene_rect(item.shot)) if real_scene else _area()
+		var span_changed: bool = output.get_meta(&"area", span) != span
+		output.set_meta(&"area", span)
+		output.set_meta(&"crop", Cuts.scene_rect(item.shot) if real_scene else span)
 		dirty = _set_composition_layout(output, item.placement) or dirty
 		var resized_now := surface.size != resolution
 		if resized_now:
 			_resize_surface(surface, resolution)
 			_crop_composition_texture(output, output.get_meta(&"crop"))
 		var canvas = surface.get_child(0)
+		canvas._given_area = span
 		_sync_child_particle_map(canvas, output, surface)
 		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
 		var source_changed := not is_same(canvas.shot, item.shot)
@@ -2664,7 +2699,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		canvas.dialogue_hidden = dialogue_hidden
 		canvas.scene_frame = real_scene
 		canvas.shot = item.shot
-		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now or hide_changed):
+		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now or hide_changed or span_changed):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
 		_sync_outline(output, surface, resolution, stroke)
@@ -2692,7 +2727,7 @@ func _with_scene_before(items: Array) -> Array:
 
 
 # フィルタオブジェクトの効果を、上の段をまとめた子画面の絵全体に掛ける（物に付けた効果と同じ仕組み）。
-# 子画面の絵は舞台と同じ大きさで、中心が舞台の中央。効果の時刻はフィルタオブジェクトの帯のもの。
+# 子画面の絵は描画の範囲（_area。普通は舞台）と同じ大きさで、中心が舞台の中央。効果の時刻はフィルタオブジェクトの帯のもの。
 func _sync_composition_filters(output: TextureRect, surface: SubViewport, items: Array, resolution: Vector2i) -> bool:
 	var chain = output.get_meta(&"filter_chain") if output.has_meta(&"filter_chain") else null
 	output.set_meta(&"filter_items", items)
@@ -2706,7 +2741,8 @@ func _sync_composition_filters(output: TextureRect, surface: SubViewport, items:
 	if chain == null:
 		chain = ObjectFilterChain.new()
 		output.set_meta(&"filter_chain", chain)
-	var basis := Transform2D(0.0, Vector2(resolution) / FRAME, 0.0, Vector2(resolution) * 0.5)
+	# 範囲の中心はいつも舞台の中心（MID）なので、中心はそのまま、倍率だけ面の範囲に合わせる。
+	var basis := Transform2D(0.0, Vector2(resolution) / _output_area(output).size, 0.0, Vector2(resolution) * 0.5)
 	var rebuilt: bool = chain.sync(output, surface, self, items, basis, {}, _texture, FRAME * 0.5)
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
@@ -2738,6 +2774,7 @@ func _new_composition(resolution: Vector2i, preview := false) -> SubViewport:
 	var surface := _new_surface(resolution)
 	var canvas = get_script().new()
 	canvas._inside_composition = true
+	canvas._area_host = self
 	canvas.editor_backdrop = preview
 	canvas._smooth_subtitles = _smooth_subtitles
 	canvas._textures = _textures
@@ -2805,10 +2842,11 @@ func _refresh_frame() -> void:
 			if entry.is_empty():
 				continue
 			var view := _stage_view()
-			entry.clip.position = view.origin
-			entry.clip.size = FRAME * view.x.x
+			var placed := _area_on(view)
+			entry.clip.position = placed.position
+			entry.clip.size = placed.size
 			var local := view * _camera_for(frame)
-			local.origin -= view.origin
+			local.origin -= placed.position
 			var pose: Dictionary = frame.pose
 			var linked: Dictionary = entry.get("linked", {})
 			if linked.is_empty():
@@ -2829,9 +2867,9 @@ func _refresh_frame() -> void:
 					shift = Cuts.Gpu.path_at(linked.own_keys, float(frame.offset))[0]
 				entry.wipe.position = entry.node.emitter_offset(float(frame.offset)) - shift
 	if _composition_layer != null:
-		var view := _stage_view()
-		_composition_layer.position = view.origin
-		_composition_layer.size = FRAME * view.x.x
+		var placed := _area_on(_stage_view())
+		_composition_layer.position = placed.position
+		_composition_layer.size = placed.size
 		if _glow_scene_output != null:
 			_set_output_layout(_glow_scene_output)
 			_sync_child_particle_map(_glow_scene.get_child(0), _glow_scene_output, _glow_scene)
@@ -2870,11 +2908,47 @@ func _stage_view() -> Transform2D:
 	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - area.size * fitted) * 0.5 - area.position * fitted)
 
 
-# 画面に合わせる範囲（舞台の座標）。子画面と戦場の上では、今までどおり舞台全体。
+# 画面に合わせる範囲（舞台の座標）。子画面では親の描画面の範囲（_area）、戦場の上では今までどおり舞台全体。
 func _view_area() -> Rect2:
+	if _inside_composition:
+		return _area()
 	if not _fits_scene():
 		return Rect2(Vector2.ZERO, FRAME)
 	return Cuts.scene_rect(shot)
+
+
+# 描画面（子画面・物の描画面・画面を読む効果）が受け持つ舞台の範囲。普通は舞台全体（1920×1080）。
+# 舞台より大きいシーンでは、シーンの枠まで広げる（子画面で描く物が中央の 1920×1080 で切れないように）。
+# 枠と舞台はどちらも中心が舞台の中心なので、範囲の中心はいつも舞台の中心。子画面の中の Canvas は親の範囲を使う。
+func _area() -> Rect2:
+	if _inside_composition:
+		if _given_area.has_area():
+			return _given_area
+		# 子画面は効果や縁取りの子画面へ入れ子にされることがあるので、親の木ではなく作った Canvas を覚えて引く。
+		if _area_host != null and is_instance_valid(_area_host):
+			return _area_host._area()
+		return Rect2(Vector2.ZERO, FRAME)
+	if not _fits_scene():
+		return Rect2(Vector2.ZERO, FRAME)
+	return Rect2(Vector2.ZERO, FRAME).merge(Cuts.scene_rect(shot))
+
+
+# 子画面の出力が持つ面の範囲（子シーンは親より広いことがある）。
+func _output_area(output: Control) -> Rect2:
+	return output.get_meta(&"area", _area())
+
+
+# 描画面の範囲を view で写した四角（画面または描画面の画素）。
+func _area_on(view: Transform2D) -> Rect2:
+	var area := _area()
+	return Rect2(view * area.position, area.size * view.x.x)
+
+
+# 舞台の座標を、範囲全体を resolution の画素に収めた描画面の画素へ写す変換。
+func _area_pixels(resolution: Vector2) -> Transform2D:
+	var area := _area()
+	var scale_xy := resolution / area.size
+	return Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, -area.position * scale_xy)
 
 
 func _fits_scene() -> bool:
@@ -2950,9 +3024,9 @@ func _sync_ripples() -> void:
 	var used := 0
 	var view := _stage_view()
 	if view.x.x > 0.0 and not frames.is_empty():
-		var stage := Rect2(Vector2.ZERO, FRAME)
+		var stage := _area()
 		var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
-		var stage_pixels := to_pixels * Rect2(view.origin, FRAME * view.x.x)
+		var stage_pixels := to_pixels * _area_on(view)
 		if stage_pixels.has_area():
 			for frame: Dictionary in frames:
 				var pose: Dictionary = frame.pose
@@ -3014,7 +3088,7 @@ func _sync_glows() -> void:
 	var used := 0
 	var view := _stage_view()
 	if _glow_scene != null and view.x.x > 0.0:
-		var stage := Rect2(Vector2.ZERO, FRAME)
+		var stage := _area()
 		var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
 		for frame: Dictionary in frames:
 			var pose: Dictionary = frame.pose
@@ -3101,7 +3175,8 @@ func _update_glow(item: Dictionary, pose: Dictionary, authored: Rect2, inside: R
 func _filter_glow(item: Dictionary, pose: Dictionary, inside: Rect2) -> void:
 	var radius := float(pose.radius)
 	var reduction := 1 if radius <= 4.0 else (2 if radius <= 24.0 else 4)
-	var source_uv := Rect2(inside.position / FRAME, inside.size / FRAME)
+	var area := _area()
+	var source_uv := Rect2((inside.position - area.position) / area.size, inside.size / area.size)
 	var full_size := source_uv.size * Vector2(_glow_scene.size)
 	var filtered_size := Vector2i((full_size / float(reduction)).ceil()).max(Vector2i(2, 2))
 	var surface: SubViewport = item.filter
@@ -3133,7 +3208,7 @@ func _sync_grayscale() -> void:
 	_grayscale_buffer.z_index = _depth_for(frame.id)
 	_grayscale_rect.z_index = _depth_for(frame.id)
 	var region: Dictionary = frame.track.region
-	var stage_box := Rect2(Vector2.ZERO, FRAME)
+	var stage_box := _area()
 	var inside := stage_box.intersection(Rect2(region.x, region.y, region.width, region.height))
 	var view := _stage_view()
 	var rect := Rect2(view * inside.position, inside.size * view.x.x)
@@ -3292,7 +3367,7 @@ func _draw_foreground() -> void:
 	if _pose.is_empty() or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
-	var stage := Rect2(view.origin, FRAME * view.x.x)
+	var stage := _area_on(view)
 	if _particle_layer == null and not _pose.particles.is_empty():
 		var world := view * _camera_pose()
 		for frame: Dictionary in _pose.particles:
@@ -3406,15 +3481,14 @@ func _draw_particle_output(id: String, painter: Control) -> void:
 	if not entry.has("frames"):
 		return
 	var view := _stage_view()
-	var stage := Rect2(view.origin, FRAME * view.x.x)
+	var stage := _area_on(view)
 	var surface: SubViewport = entry.surface
 	var canvas_to_painter := Transform2D.IDENTITY
 	if surface != null:
 		if entry.battle:
 			canvas_to_painter = Transform2D(0.0, Vector2(surface.size) / size, 0.0, Vector2.ZERO)
 		else:
-			var scale_xy := Vector2(surface.size) / FRAME
-			view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+			view = _area_pixels(Vector2(surface.size))
 			stage = Rect2(Vector2.ZERO, Vector2(surface.size))
 	var world := view * _camera_pose()
 	for frame: Dictionary in entry.frames:
@@ -3824,6 +3898,15 @@ func _draw_rich_text(frame: Dictionary, painter: CanvasItem, matrix: Transform2D
 			paint.a *= float(item.fade)
 			var rim: Color = glyph.edge
 			rim.a *= float(item.fade)
+			if glyph.has("emoji"):
+				# 絵文字は影・縁を付けず、文字の大きさを高さにして文字の中心に描く。色の印は掛けない。
+				if not outline:
+					var picture := _texture(String(glyph.emoji))
+					if picture != null:
+						var tall := float(glyph.size)
+						painter.draw_texture_rect(picture, Rect2(-width * 0.5, -tall * 0.5, width, tall), false,
+							Color(1.0, 1.0, 1.0, float(item.fade)))
+				continue
 			if outline:
 				var shadow := TextStyle.shadow(look)
 				if shadow or int(glyph.decoration) == 6:
@@ -3850,7 +3933,7 @@ func _draw_rich_text(frame: Dictionary, painter: CanvasItem, matrix: Transform2D
 	painter.draw_set_transform_matrix(matrix)
 	for ruby: Dictionary in placed.rubies:
 		var owners: Array = placed.glyphs.filter(func(glyph: Dictionary) -> bool:
-			return int(glyph.at) >= int(ruby.from) and int(glyph.at) < int(ruby.to))
+			return not glyph.has("emoji") and int(glyph.at) >= int(ruby.from) and int(glyph.at) < int(ruby.to))
 		if owners.is_empty() or not owners.all(func(glyph: Dictionary) -> bool: return shown.has(int(glyph.at))):
 			continue
 		var first: Dictionary = owners[0]
@@ -4278,7 +4361,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	var settings: Dictionary = frame.get("portrait_frame", {})
 	var has_frame: bool = settings.get("mode", "none") != "none"
 	var is_trail := frame.has("trail_key")
-	var limits := Rect2(Vector2.ZERO, FRAME)
+	var limits := _area()
 	if has_frame:
 		limits = _draw_portrait_frame(settings, view, ink.a, painter, not is_trail)
 	elif is_trail:
@@ -4436,7 +4519,7 @@ func _frame_clip_art(frame: Dictionary) -> Dictionary:
 # 枠を絵より先に描くので、上にはみ出す絵は枠の上辺にも重なる。
 func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: float, painter: CanvasItem,
 		show_outline := true) -> Rect2:
-	var stage := Rect2(Vector2.ZERO, FRAME)
+	var stage := _area()
 	var box := stage.intersection(Rect2(settings.x, settings.y, settings.width, settings.height))
 	painter.draw_set_transform_matrix(view)
 	if show_outline:

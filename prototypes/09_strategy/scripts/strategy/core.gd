@@ -134,6 +134,7 @@ func new_game(p_seed: int, person_id := "") -> void:
 		person_order.append(np["id"])
 		sync_troop_ranks(np)
 		_clean_person_passives(np)
+		_clean_person_extra_skills(np)
 	if not persons.has(player_person_id):
 		player_person_id = ""
 	_opened_roads.clear()
@@ -560,6 +561,13 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		problem = _person_form_problem(forms, roster, units, document.get("battle_skills", {}))
 		if not problem.is_empty():
 			return problem
+	var skill_changes: Variant = requested.get("person_skill_changes", [])
+	if not skill_changes is Array:
+		return "人材の技を覚える・忘れる変更は一覧で指定してください。"
+	if not skill_changes.is_empty():
+		problem = _person_skill_change_problem(skill_changes, roster, document.get("battle_skills", {}), forms if forms is Array else [])
+		if not problem.is_empty():
+			return problem
 	problem = _fortress_change_problem(document, fortress_changes, current_bases, roster, groups, transfers)
 	if not problem.is_empty():
 		return problem
@@ -579,6 +587,38 @@ static func _person_form_problem(forms: Array, roster: Array, units: Dictionary,
 			return "昇格後の技IDを確認してください。"
 		if row[2] and not row[3].is_empty() and not battle_skills.has(row[3]):
 			return "昇格後の戦闘の技「%s」が見つかりません。" % row[3]
+	return ""
+
+
+# 章の Lua の learn_person_skill・forget_person_skill（#1112）：[人材ID, 技ID, 覚えるなら true]。
+#   同じ章で先に行う昇格（forms）の技も考えて、順に当てたときに上限を超えないかまで確かめる。
+static func _person_skill_change_problem(rows: Array, roster: Array, battle_skills: Dictionary, forms: Array) -> String:
+	var people := {}
+	for person: Dictionary in roster:
+		people[person.id] = {"battle_skill": String(person.get("battle_skill", "")),
+			"battle_extra_skills": CombatSkill.clean_person_extra_skills(person.get("battle_extra_skills", []), battle_skills,
+				String(person.get("battle_skill", "")))}
+	for row: Variant in forms:
+		if row is Array and row.size() == 4 and people.has(row[0]) and row[2]:
+			people[row[0]].battle_skill = row[3]
+			CombatSkill.person_forget_skill(people[row[0]], row[3])
+	for row: Variant in rows:
+		if not row is Array or row.size() != 3 or not row[0] is String or not people.has(row[0]) \
+				or not row[1] is String or not row[2] is bool:
+			return "技を覚える・忘れる人材IDと技IDを確認してください。"
+		var skill: Variant = battle_skills.get(row[1])
+		if not skill is Dictionary:
+			return "覚える・忘れる技「%s」が見つかりません。" % row[1]
+		if row[2] and String(skill.get("kind", "")) in CombatSkill.EXTRA_SKIP_KINDS:
+			return "「%s」は常に効く技・回復・補助の技なので、learn_person_skill では覚えられません。" % row[1]
+		var shape: Dictionary = people[row[0]]
+		if row[2] and row[1] != shape.battle_skill and not row[1] in shape.get("battle_extra_skills", []) \
+				and shape.get("battle_extra_skills", []).size() >= CombatSkill.PERSON_EXTRA_LIMIT:
+			return "人材「%s」が覚えられるほかの攻撃の技は %d 件までです。" % [row[0], CombatSkill.PERSON_EXTRA_LIMIT]
+		if row[2]:
+			CombatSkill.person_learn_skill(shape, row[1], battle_skills)
+		else:
+			CombatSkill.person_forget_skill(shape, row[1])
 	return ""
 
 
@@ -1182,6 +1222,14 @@ func apply_world_changes(requested: Dictionary) -> String:
 		var person: Dictionary = persons[row[0]]
 		var skill: String = row[3] if row[2] else person.get("battle_skill", "")
 		_set_person_combat_form(person, row[1], skill)
+	var battle_skills: Dictionary = scenario.get("battle_skills", {})
+	for row: Array in requested.get("person_skill_changes", []):
+		var person: Dictionary = persons[row[0]]
+		var skill_name := String(battle_skills.get(row[1], {}).get("name", row[1]))
+		if row[2] and CombatSkill.person_learn_skill(person, row[1], battle_skills):
+			add_log("%s は %s を覚えた" % [person.name, skill_name])
+		elif not row[2] and CombatSkill.person_forget_skill(person, row[1]):
+			add_log("%s は %s を忘れた" % [person.name, skill_name])
 	for row: Array in requested.get("person_economy", []):
 		var person: Dictionary = persons[row[1]]
 		var field: String = row[3] if row.size() == 4 else "money"
@@ -1623,6 +1671,7 @@ func from_dict(d: Dictionary) -> String:
 		# 古い保存（troop_ranks が無い・長さが違う）は兵の人数にそろえて読む。
 		sync_troop_ranks(p)
 		_clean_person_passives(p)
+		_clean_person_extra_skills(p)
 		_clean_summon_forever(p, "person")
 	for f in factions:
 		f["money"] = int(f.get("money", 0))
@@ -2738,6 +2787,7 @@ func _apply_skill_change(person: Dictionary, change: Variant) -> void:
 			person.erase("battle_skill")
 		else:
 			person.battle_skill = skill
+			CombatSkill.person_forget_skill(person, skill)   # 1つ目にした技は、ほかの技（#1112）から外す
 	if change.get("battle_passives") is Array:
 		var passives := CombatSkill.clean_person_passives(change.battle_passives, skills)
 		if passives.is_empty():
@@ -2791,6 +2841,21 @@ func _clean_person_passives(person: Dictionary) -> void:
 		person.battle_passives = passives
 
 
+# 人材のほかの攻撃の技 battle_extra_skills（#1112）も同じように、作品にある入れられる技だけにそろえる。捨てた技は警告。
+func _clean_person_extra_skills(person: Dictionary) -> void:
+	if not person.has("battle_extra_skills"):
+		return
+	var dropped: Array = []
+	var extras := CombatSkill.clean_person_extra_skills(person.battle_extra_skills, scenario.get("battle_skills", {}),
+		String(person.get("battle_skill", "")), dropped)
+	if not dropped.is_empty():
+		push_warning("人材「%s」のほかの攻撃の技のうち、使えない技を外しました：%s" % [person.get("name", person.get("id", "")), ", ".join(dropped)])
+	if extras.is_empty():
+		person.erase("battle_extra_skills")
+	else:
+		person.battle_extra_skills = extras
+
+
 # 戦果に残った本人の兵種と戦闘技を更新する。
 func _apply_lasting_awakening(person: Dictionary, survival: Dictionary, form: Variant) -> void:
 	if not survival.get("leader", false) or not form is Dictionary:
@@ -2810,6 +2875,7 @@ static func _set_person_combat_form(person: Dictionary, unit: String, skill: Str
 		person.erase("battle_skill")
 	else:
 		person.battle_skill = skill
+		CombatSkill.person_forget_skill(person, skill)   # 1つ目にした技は、ほかの技（#1112）から外す
 
 
 # 手動退却と、敗北時の移動で同じ行き先を使う。

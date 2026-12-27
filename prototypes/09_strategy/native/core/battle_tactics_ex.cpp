@@ -55,6 +55,9 @@ struct SquadTacticsEx final : SquadTactics {
 		for (int alt : t.classic_alternates) {
 			if (b.types[alt].ranged) r = std::max(r, b.rules.engage_radius + b.types[alt].reach);
 		}
+		for (int alt : t.skill_alternates) {   // 新方式のほかの技（#1112）も同じ
+			if (b.types[alt].ranged) r = std::max(r, b.rules.engage_radius + b.types[alt].reach);
+		}
 		if (t.instant_beam.width > 0) {
 			const InstantBeamDef &beam = t.instant_beam;
 			r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
