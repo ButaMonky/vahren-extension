@@ -8,6 +8,8 @@
 # 地図のマスには描き込まない。保存すると地図の物の定義を読み直す。
 extends VBoxContainer
 
+const CombatSection := preload("res://scripts/editor/object_maker_combat.gd")
+const Signs := preload("res://scripts/object_signs.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
 const SpriteTools := preload("res://scripts/editor/object_maker_sprite.gd")
 const Manage := preload("res://scripts/editor/object_maker_library.gd")
@@ -74,6 +76,7 @@ var _usage: Variant = null      # 物の ID → 使っている地図（開く�
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
 var children_section            # 子の物とエフェクト（object_maker_children.gd）
 var sprite_tools                # 絵の道具（object_maker_sprite.gd）
+var combat_section              # 戦いの欄と看板の文字（object_maker_combat.gd）
 var visible_ids: Array = []     # 一覧に今出ている物（検索に当たった物）。まとめて変えるときの対象
 var _bulk_edit := ConfirmationDialog.new()
 var _recovery := ConfirmationDialog.new()
@@ -142,6 +145,16 @@ class ObjectPreview extends Control:
 		if tex != null:
 			var foot: Vector2 = view.foot
 			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
+		# 看板の文字
+		var sign_def: Dictionary = maker.Signs.sign_of(def)
+		if not sign_def.is_empty() and not view.state in ["broken", "burnt"]:
+			var sat: Vector2 = anchor + (sign_def.offset as Vector2) * Z
+			var ssize := int(sign_def.size * Z)
+			for line in String(sign_def.text).split("\n"):
+				var sw := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, ssize).x
+				if sign_def.outline: draw_string_outline(font, sat - Vector2(sw * 0.5, 0), line, HORIZONTAL_ALIGNMENT_LEFT, -1, ssize, 3, Color(0, 0, 0, 0.85))
+				draw_string(font, sat - Vector2(sw * 0.5, 0), line, HORIZONTAL_ALIGNMENT_LEFT, -1, ssize, sign_def.color)
+				sat.y += ssize * 1.2
 		# 兵の大きさの目安（隣のマスに、兵の背丈くらいの人の形）
 		if sp.show_soldier:
 			var sp_at := anchor + Vector2(CELL.x * 1.0, CELL.y * 1.0) * Z
@@ -436,6 +449,7 @@ func setup(ed) -> void:
 	add_child(_link_dialog)
 	states_section = StatesSection.new(self)
 	children_section = ChildrenSection.new(self)
+	combat_section = CombatSection.new(self)
 
 
 # モードのタブから開く。前に開いていた世界と物を保つ。
@@ -1160,6 +1174,7 @@ func _show_record() -> void:
 	gate_row.add_child(gate)
 	_form.add_child(gate_row)
 	_break_fields()
+	combat_section.build(_form)
 	_form.add_child(_heading("壊れた後"))
 	var broken: Dictionary = draft.get("broken", {})
 	_check("ObjectMakerBrokenPassable", "通れる", bool(broken.get("passable", true)), func(b): _set_broken("passable", b))

@@ -12,6 +12,7 @@
 #  - ユニットや飾りは、斜面の高さに沿って上下する
 extends Node2D
 
+const SignLayer := preload("res://scripts/object_signs.gd")
 const ObjectChildren := preload("res://scripts/object_children.gd")
 const CollisionLayer := preload("res://scripts/object_collision_layer.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
@@ -53,6 +54,7 @@ var selected := {}                              # 選んでいる部隊の id �
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
 var collision_layer   # 当たりの見える化（object_collision_layer.gd。B キー）
+var sign_layer        # 看板の文字（object_signs.gd）
 var show_collision := false
 var _hp_layer: HpLayer
 var darkness := 0.0                         # 画面の暗さ（マップギミックの screen。物の明かりの強さに使う）
@@ -1550,6 +1552,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	collision_layer.z_index = 2
 	collision_layer.visible = show_collision
 	add_child(collision_layer)
+	sign_layer = SignLayer.new()
+	sign_layer.name = "ObjectSignLayer"
+	sign_layer.view = self
+	sign_layer.z_index = 2
+	add_child(sign_layer)
 	_hp_layer = HpLayer.new()
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
@@ -2329,6 +2336,21 @@ func _sync_child_effects() -> void:
 			_child_fx.erase(child)
 
 
+# 物の爆発（定義の break_blast）：一瞬の火と煙。0.6 秒で火を止め、煙が消えたら片づける
+func blast(center: Vector2, radius: float) -> void:
+	var probe := {"def": {"cells": [[0, 0]]}, "x": center.x - 0.5, "y": center.y - 0.5, "dx": 0.0, "dy": 0.0, "base": 0}
+	for _k in clampi(roundi(radius), 1, 4):
+		var made := _make_fire(probe)
+		for n in made:
+			var pt := n as GPUParticles2D
+			pt.amount = int(pt.amount * 2)
+			pt.one_shot = true
+			pt.explosiveness = 0.85
+		get_tree().create_timer(3.5).timeout.connect(func() -> void:
+			for n in made:
+				if is_instance_valid(n): n.queue_free())
+
+
 func _make_child_fx(child: Dictionary) -> Array:
 	var parent: Dictionary = child._parent
 	var p := Vector2(float(child.x) + 0.5 + float(child.dx), float(child.y) + 0.5 + float(child.dy))   # 親の置き位置＋ずれ
@@ -2658,6 +2680,7 @@ func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) 
 		_add_statics()
 	if not ob["def"].get("scenery", false): terrain_changed(sim.map.object_cells(ob))
 	if collision_layer != null: collision_layer.object_changed()
+	if sign_layer != null: sign_layer.queue_redraw()
 	var id := "%s:%d:%d" % [ob.get("_initial_id", ob.id), int(ob.x), int(ob.y)]
 	if st == "burning" and not _fires.has(id):
 		_fires[id] = _make_fire(ob)
@@ -3037,6 +3060,7 @@ func _apply_terrain_changes() -> void:
 		minimap.update_cells(r2)
 	if show_grid:
 		_grid_layer.queue_redraw()
+	if sign_layer != null: sign_layer.queue_redraw()
 	# 背景と深度の絵の、変わった四角だけを描き直す
 	var visible_patch := _patch_rect.intersection(_terrain_window) if _terrain_windowed else _patch_rect
 	if visible_patch.has_area():

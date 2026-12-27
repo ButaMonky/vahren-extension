@@ -513,10 +513,17 @@ func _process(delta: float) -> void:
 				match String(ev["state"]):
 					"broken":
 						var broken_def: Dictionary = ob.def if previous_def.is_empty() else previous_def
-						Audio.se("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break")
+						# 物の定義の壊れる音（break_sound）があればそれ、無ければ大きさで決めた音
+						var own := String(broken_def.get("break_sound", ""))
+						Audio.se(own if own != "" else ("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break"))
 					"burning": Audio.se("fire")
 			"sound":
 				Audio.se_classic(String(ev["name"]))
+			"object_sound":
+				Audio.se(String(ev["name"]))   # 物に当たった音（定義の hit_sound）
+			"object_blast":
+				view.blast(ev["center"], float(ev["radius"]))   # 物の爆発（定義の break_blast）
+				Audio.se(String(ev["sound"]) if String(ev.get("sound", "")) != "" else "collapse")
 			"cutin":
 				# カットイン（#1923）：使った人と反対の側に一枚絵を出す。
 				var unit := int(ev.get("unit", -1))
