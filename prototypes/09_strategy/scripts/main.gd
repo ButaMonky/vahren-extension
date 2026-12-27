@@ -279,6 +279,8 @@ func _setup_battle_view() -> void:
 	view.effect_defs = data["effects"]
 	_sync_tiles_for(m)
 	view.setup(sim, tileset)
+	# 物を作るの試しの戦場は、当たりと描く順の点を最初から出す（B キーで消せる）
+	if bool(data.map.get("_object_trial", false)): view.set_collision(true)
 	backdrop.sync(m, true)
 	view.selected = {}
 	minimap.setup(view, camera, m.terrain_defs)
@@ -832,6 +834,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R: _restart(seed_value)
 			KEY_N: _restart(randi() % 100000)
 			KEY_G: view.set_grid(not view.show_grid)
+			KEY_B:
+				if not event.ctrl_pressed: view.set_collision(not view.show_collision)
 			KEY_Z: view.set_zones(not view.show_zones)
 			KEY_C:
 				if not _personal_defense:

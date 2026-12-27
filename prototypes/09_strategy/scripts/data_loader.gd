@@ -166,6 +166,27 @@ static func resolve_backdrop(map_data: Dictionary, map_path: String) -> void:
 		push_warning(problem)
 
 
+# 物を作るの試しの戦場（scripts/editor/object_trial.gd）が地図に入れた保存前の物の定義を取り出し、戦闘で使える形にする。
+# 地図からは消す（戦闘の地図の形には入れない）。エディターの下見の地図だけが持つ。
+const PREVIEW_OBJECTS_KEY := "_preview_objects"
+
+
+static func take_preview_objects(map_data: Dictionary) -> Dictionary:
+	var raw: Variant = map_data.get(PREVIEW_OBJECTS_KEY)
+	var w := String(map_data.get("_preview_world", "共通"))
+	var root := String(map_data.get("_preview_root", Library.ROOT))
+	for key in [PREVIEW_OBJECTS_KEY, "_preview_world", "_preview_root"]: map_data.erase(key)
+	var out := {}
+	if not raw is Dictionary: return out
+	if not (root.begins_with("res://") or root.begins_with("user://") or root.is_absolute_path()): root = Library.ROOT
+	for id in raw:
+		if not id is String or not raw[id] is Dictionary: continue
+		var def: Dictionary = (raw[id] as Dictionary).duplicate(true)
+		Library.prepare_loose(def, id, w, root)
+		out[id] = def
+	return out
+
+
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
@@ -173,6 +194,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var motion_preview := {}
 	var has_test_setup := false
 	var trial_work := {}
+	var preview_objects := {}
 	var test_setup: Variant
 	if stage_override.is_empty():
 		for arg in OS.get_cmdline_user_args():
@@ -196,6 +218,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		if has_test_setup and map_data.get(TEST_BATTLE_WORK_KEY) is Dictionary:
 			trial_work = test_battle_work(map_data[TEST_BATTLE_WORK_KEY])
 		map_data.erase(TEST_BATTLE_WORK_KEY)
+		preview_objects = take_preview_objects(map_data)
 		stage = {"map": "編集地図", "sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
 			"squads": [{"team": 0, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]},
 				{"team": 1, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]}]}
@@ -248,12 +271,14 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		spearman["_motion_preview"] = preview_rig
 		units["workshop_spearman"] = spearman
 		stage["squads"][0]["leader"] = "workshop_spearman"
+	var objects := Library.load_objects()   # 物は素材ライブラリから読む
+	objects.merge(preview_objects, true)    # 物を作るの試しの戦場：保存前の定義で上書きする
 	return {
 		"gimmicks": gimmicks,
 		"rules": load_json("res://data/rules.json"),
 		"terrains": EffectData.terrains_v2(load_json("res://data/terrains.json")),
 		"units": units,
-		"objects": Library.load_objects(),   # 物は素材ライブラリから読む
+		"objects": objects,
 		"effects": effects,
 		"move_types": EffectData.move_types(load_json("res://data/move_types.json")),
 		"stage": stage,

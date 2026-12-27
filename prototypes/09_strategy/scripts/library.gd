@@ -61,18 +61,33 @@ static func load_objects() -> Dictionary:
 			atlas = TilesetRes.load_png("%s/%s/%s" % [ROOT, w, lib["atlas"]])
 		for id in lib.get("objects", {}):
 			var def: Dictionary = lib["objects"][id].duplicate(true)
-			def["world"] = w
-			if def.has("atlas") and atlas != null:
-				var r: Array = def["atlas"]
-				def["_img"] = atlas.get_region(Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3])))
-				def["image"] = "lib:%s/%s" % [w, id]
-			# 世界のフォルダからの相対パスの絵（地面に描く物など）
-			if def.has("image") and not String(def.image).begins_with("res://") and not String(def.image).begins_with("lib:") and not String(def.image).is_absolute_path():
-				def["image"] = "%s/%s/%s" % [ROOT, w, def.image]
-			_load_link_images(def, atlas, "%s/%s" % [ROOT, w])
-			ObjectStates.load_images(def, "%s/%s" % [ROOT, w], TilesetRes.load_png)
+			prepare_def(def, id, w, atlas)
 			out[id] = def
 	return out
+
+
+# 台帳の定義 1 つを戦闘で使える形にする（世界・アトラスの絵・相対パスの絵・つながりの絵・状態の絵）
+static func prepare_def(def: Dictionary, id: String, w: String, atlas: Image, root := ROOT) -> void:
+	def["world"] = w
+	if def.has("atlas") and atlas != null:
+		var r: Array = def["atlas"]
+		def["_img"] = atlas.get_region(Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3])))
+		def["image"] = "lib:%s/%s" % [w, id]
+	# 世界のフォルダからの相対パスの絵（地面に描く物など）
+	if def.has("image") and not String(def.image).begins_with("res://") and not String(def.image).begins_with("lib:") and not String(def.image).is_absolute_path():
+		def["image"] = "%s/%s/%s" % [root, w, def.image]
+	_load_link_images(def, atlas, "%s/%s" % [root, w])
+	ObjectStates.load_images(def, "%s/%s" % [root, w], TilesetRes.load_png)
+
+
+# 保存前の定義（物を作るの試しの戦場）を、その世界のアトラスを使って戦闘で使える形にする
+static func prepare_loose(def: Dictionary, id: String, w: String, root := ROOT) -> void:
+	var atlas: Image = null
+	if def.has("atlas"):
+		var lib := load_world(w, root)
+		if lib.has("atlas") and FileAccess.file_exists("%s/%s/%s" % [root, w, lib["atlas"]]):
+			atlas = TilesetRes.load_png("%s/%s/%s" % [root, w, lib["atlas"]])
+	prepare_def(def, id, w, atlas, root)
 
 
 # つながる物の絵：links の キー＝つながり（1 東・2 南・4 西・8 北の足し算、"0"〜"15"）、

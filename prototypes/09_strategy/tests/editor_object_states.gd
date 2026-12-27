@@ -72,6 +72,18 @@ func _initialize() -> void:
 	check("保存できる", maker.save_current())
 	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
 	check("states が台帳に残る", saved.objects.town_house_red.states.damaged.height == 3)
+	# 試しの戦場（起動はしない。地図と選びだけ）
+	check("試しの戦場のボタン", maker.find_child("ObjectMakerTrial", true, false) != null)
+	var ground: OptionButton = maker.find_child("ObjectMakerTrial_ground", true, false)
+	ground.select(1)
+	ground.item_selected.emit(1)
+	check("選びを覚える", maker.trial_options.ground == "steps")
+	maker.draft.height = 11
+	var tm: Dictionary = maker.trial_map(maker.trial_options)
+	check("試しの地図に保存前の定義が入る", int(tm._preview_objects.town_house_red.height) == 11 and tm._object_trial)
+	maker.draft.cells = []
+	check("検査のエラーがあれば開かない", not maker.start_trial(maker.trial_options))
+	maker.undo()
 	# 体力の無い物は図に通常だけ
 	maker.select_object("street_lamp")
 	await settle()

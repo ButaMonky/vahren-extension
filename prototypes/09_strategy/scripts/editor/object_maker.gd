@@ -8,6 +8,7 @@
 # 地図のマスには描き込まない。保存すると地図の物の定義を読み直す。
 extends VBoxContainer
 
+const ObjectTrial := preload("res://scripts/editor/object_trial.gd")
 const StatesSection := preload("res://scripts/editor/object_maker_states.gd")
 const Library := preload("res://scripts/library.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
@@ -67,6 +68,8 @@ var _report_dialog := FileDialog.new()
 var _last_audit := {}
 var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
+var _trial_dialog := ConfirmationDialog.new()
+var trial_options := ObjectTrial.defaults()   # 試しの戦場の選び（開いている間は覚えておく）
 
 
 # 足元のマスと高さ、物の絵を斜めから見た形で描く。state の姿（差し替え先・壊れた絵・通れるか）で描く。
@@ -195,6 +198,13 @@ func setup(ed) -> void:
 	audit.tooltip_text = "全部の世界の物を調べます（絵の不足・見切れ・足元の点・ID の重なり・参照切れ・使っていない物）"
 	audit.pressed.connect(run_audit)
 	bar.add_child(audit)
+	var trial := Button.new()
+	trial.name = "ObjectMakerTrial"
+	trial.text = "試しの戦場で見る…"
+	trial.tooltip_text = "編集中の物（保存前でも）を小さな戦場に置き、本物の戦闘画面で兵を歩かせ、壊し方・燃え方・夜の明かり・描く順を確かめます"
+	trial.pressed.connect(func(): _trial_dialog.popup_centered(Vector2i(460, 260)))
+	bar.add_child(trial)
+	_build_trial_dialog()
 	_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	_folder_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_folder_dialog.title = "取り込むフォルダを選ぶ"
@@ -1111,6 +1121,60 @@ func apply_bulk_import() -> Dictionary:
 
 
 # 全部の世界の物を調べ、結果の窓を出す（行を2回押すとその物を開く）。
+func _build_trial_dialog() -> void:
+	_trial_dialog.name = "ObjectMakerTrialDialog"
+	_trial_dialog.title = "試しの戦場"
+	_trial_dialog.ok_button_text = "戦闘画面で開く"
+	var grid := GridContainer.new()
+	grid.columns = 2
+	for key: String in ["ground", "time", "weather", "layout", "damage"]:
+		grid.add_child(editor.make_label({"ground": "地面", "time": "時間", "weather": "天気", "layout": "置き方", "damage": "壊す"}[key]))
+		var pick := OptionButton.new()
+		pick.name = "ObjectMakerTrial_" + key
+		for item in ObjectTrial.OPTIONS[key]:
+			pick.add_item(item[0])
+			pick.set_item_metadata(pick.item_count - 1, item[1])
+			if item[1] == trial_options[key]: pick.select(pick.item_count - 1)
+		pick.item_selected.connect(func(i: int): trial_options[key] = String(pick.get_item_metadata(i)))
+		grid.add_child(pick)
+	var box := VBoxContainer.new()
+	box.add_child(grid)
+	box.add_child(editor.make_note("兵が両側から物のまわりを通ります。戦闘画面では B キーで当たり（赤：通れない、青：足場、黄：進む重さ）と描く順の点を出し入れできます。"))
+	_trial_dialog.add_child(box)
+	_trial_dialog.confirmed.connect(func(): start_trial(trial_options))
+	add_child(_trial_dialog)
+
+
+# 試しの戦場の地図（保存前の定義も入れる）
+func trial_map(options: Dictionary) -> Dictionary:
+	return ObjectTrial.build(selected_id, draft, options, all_defs(), root, world)
+
+
+# 試しの戦場を別の窓の戦闘画面で開く（地図エディターの試験戦闘と同じ起動の仕方）
+func start_trial(options: Dictionary) -> bool:
+	if draft.is_empty() or selected_id == "":
+		_message.text = "試す物を選んでください"
+		return false
+	if Check.has_error(current_problems()):
+		_message.text = "検査のエラーを直してから試してください"
+		return false
+	var token := Crypto.new().generate_random_bytes(16).hex_encode()
+	var path := "user://editor_preview_%s.json" % token
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_message.text = "試しの戦場の地図を作れませんでした"
+		return false
+	f.store_string(JSON.stringify(trial_map(options)))
+	f.close()
+	var args := PackedStringArray(["--path", ProjectSettings.globalize_path("res://"), "res://scenes/main.tscn", "--", "editor_preview=" + token])
+	if editor._launch_test_battle(args) < 0:
+		DirAccess.remove_absolute(path)
+		_message.text = "戦闘画面を起動できませんでした"
+		return false
+	_message.text = "「%s」を試しの戦場で開きました（B キーで当たりを出し入れ）" % String(draft.get("name", selected_id))
+	return true
+
+
 func run_audit() -> Dictionary:
 	_last_audit = Audit.run(root)
 	_audit_tree.clear()
