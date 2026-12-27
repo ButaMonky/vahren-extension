@@ -496,6 +496,10 @@ struct UnitType {
 	// 1人に複数の技（#1797）：ほかの原作式の技を持つ型（技の型）の番号を、原作の技の一覧の順に並べる（8 個まで）。
 	// 攻撃するときは自分の技 → この順に見て、使える最初の技を使う（原作 0x57C180）。途中保存には入れない（準備で作り直す）。
 	std::vector<int> classic_alternates;
+	// 1人に複数の技（#1112、新方式の技）：ほかの技の型の番号を使う順に並べる（31 個まで）。原作式の技は classic_alternates で、
+	// 両方を同じ型に持たせない。攻撃するときは自分の技 → この順に見て、届いて使える最初の技を使う（原作 §5.1 と同じ選び方）。
+	// 途中保存には入れない（準備で作り直す）。
+	std::vector<int> skill_alternates;
 	// gun_delay（#1824、原作 §5.1）：使った後、同じ名前（番号）の技を「回数＋1」回の行動のあいだ使わない。−1＝無し。
 	int classic_gun_key = -1;
 	int classic_gun_delay = 0;
@@ -965,6 +969,7 @@ public:
 	bool set_classic_part_next(int part, int list, const std::vector<int> &next);
 	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
 	bool set_unit_type_classic_alternates(int type, const std::vector<int> &profiles);
+	bool set_unit_type_skill_alternates(int type, const std::vector<int> &profiles);
 	bool set_unit_type_classic_charge(int type, int profile, const std::vector<int> &consti);
 	// gun_delay（#1824）：key＝名前の番号（0〜CLASSIC_GUN_KEYS−1、#1980 で 4096 種類に）、delay＝回数（1〜10000）。key −1 で外す。
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
@@ -1289,6 +1294,7 @@ private:
 	// 待ちが明ければ o へ使える技が1つでもあるか（#1866）。無ければ立ち止まらずに歩く。
 	bool classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const;
 	int pick_classic_profile(const Unit &u, const Unit &o, float lunge) const;   // −1=自分の技 −2=使える技が無い
+	int pick_skill_profile(const Unit &u, const Unit &o, float lunge, const SkillCastGate &casts) const;   // 新方式の複数の技（#1112）。同上
 	void resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 			const SkillCastGate &casts);
 	void start_classic_light(Unit &unit);

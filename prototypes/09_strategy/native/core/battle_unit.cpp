@@ -108,6 +108,35 @@ const Battle::ScriptedCast *Battle::scripted_cast(int caster) const {
 	return nullptr;
 }
 
+// 召喚だけの技（ほかの働きを持たない summon_wave）で、場にいる数が上限に届いている。start_attack は何もせずに戻る。
+static bool summon_capped(const Unit &u, const UnitType &t) {
+	const bool summon_only = !(t.fixed_strike.duration > 0 && !t.ranged) &&
+			!(t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) &&
+			!(t.instant_beam.width > 0) && !(t.area_burst.windup > 0) && !(t.ground_field.duration > 0) &&
+			t.summon_wave.unit_type >= 0 && u.summon_source < 0;
+	return summon_only && u.summon_alive >= t.summon_wave.alive_cap;
+}
+
+// 技の型 profile で踏み込める距離（台本の照準と同じ決め方）。
+static float profile_lunge(const Unit &u, const UnitType &t) {
+	return u.fly || t.ranged ? 0.0f : t.fixed_strike.lunge_distance;
+}
+
+// 新方式の複数の技（#1112）：自分の技 → ほかの技の順に見て、届いて今使える最初の技の型を返す（原作 §5.1 の選び方。
+//   −1＝自分の技、−2＝使える技が無い）。安い検査（待ち・魔力・距離・召喚の上限）を先に見て、作者の条件（Lua）は最後に聞く。
+int Battle::pick_skill_profile(const Unit &u, const Unit &o, float lunge, const SkillCastGate &casts) const {
+	const auto usable = [&](int profile, float step) {
+		const UnitType &t = types[profile < 0 ? u.type : profile];
+		return skill_ready(u, profile) && can_attack(u, o, step, false, profile) && !summon_capped(u, t) &&
+				casts.permits(u, &o, tick, profile);
+	};
+	if (usable(-1, lunge)) return -1;
+	for (int alt : types[u.type].skill_alternates) {
+		if (usable(alt, profile_lunge(u, types[alt]))) return alt;
+	}
+	return -2;
+}
+
 // 通常の照準と台本の照準で、溜めから命中へ進む処理を共有する。
 // 各弾や溜めに今回使う技を残す。術者の兵種は変更しない。
 void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int profile) {
@@ -124,11 +153,7 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 		return;
 	}
 	// 技を使った（EV_CAST、合図 HA）は技を始める前に出す。召喚の数の上限で止まるときは出さない。
-	const bool summon_only = !(t.fixed_strike.duration > 0 && !t.ranged) &&
-			!(t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) &&
-			!(t.instant_beam.width > 0) && !(t.area_burst.windup > 0) && !(t.ground_field.duration > 0) &&
-			t.summon_wave.unit_type >= 0 && u.summon_source < 0;
-	if (!(summon_only && u.summon_alive >= t.summon_wave.alive_cap)) note_cast(u, cast_target, cast_type);
+	if (!summon_capped(u, t)) note_cast(u, cast_target, cast_type);
 	if (t.fixed_strike.duration > 0 && !t.ranged) {
 		u.strike = {};
 		u.strike.start_tick = tick;
@@ -390,6 +415,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 		for (size_t i = 0; !reachable && i < t.classic_alternates.size(); i++) {
 			reachable = can_attack(u, o, lunge, false, t.classic_alternates[i]);
 		}
+		for (size_t i = 0; !reachable && i < t.skill_alternates.size(); i++) {
+			const int alt = t.skill_alternates[i];
+			reachable = can_attack(u, o, profile_lunge(u, types[alt]), false, alt);
+		}
 		// 原作式の技（#1866）：届く技があっても、待ちが明けても使えない技ばかり（体力が半分を切るまでの必殺技、
 		// 魔力が足りない技、range_min より近いなど）なら、届かないのと同じに歩く。原作は一覧の先頭から使える技を探し、
 		// 無ければ技を使わずに動く（解析資料 §2・§5.1）。今までは、届くとみなして立ち止まり続けていた。
@@ -397,7 +426,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 		if (reachable) {
 			// 旧方式は、技を使える（待ちが明けた）回ごとに gun_delay の残りを減らす（#1824、仮。新方式は行動の回で減らす）。
 			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty() || u.classic_wait > 0 || u.classic_slow_time > 0)) classic_gun_tick(u);
-			if (skill_ready(u) && !casts.permits(u, &o, tick)) {
+			// 新方式のほかの技（#1112）を持つ人は、作者の条件を技ごとに聞く（pick_skill_profile）。
+			if (t.skill_alternates.empty() && skill_ready(u) && !casts.permits(u, &o, tick)) {
 				return;
 			}
 			// 動き方 classic（#1813）：技を使わなかった刻みに歩くかを見るため、使う前の値を覚えておく。
@@ -423,6 +453,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 				} else {
 					start_attack(u, &o, o.pos, lunge, chosen);
 				}
+			} else if (!t.skill_alternates.empty()) {
+				// 1人に複数の技（#1112、新方式の技）：届いて使える最初の技を使う。無ければこの刻みは撃たない。
+				const int chosen = pick_skill_profile(u, o, lunge, casts);
+				if (chosen != -2) start_attack(u, &o, o.pos, chosen < 0 ? lunge : profile_lunge(u, types[chosen]), chosen);
 			} else if (skill_ready(u)) {
 				start_attack(u, &o, o.pos, lunge);
 			}

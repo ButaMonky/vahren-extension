@@ -278,6 +278,13 @@ bool BattleNative::set_unit_type_classic_alternates(int type, PackedInt32Array p
 	return battle.set_unit_type_classic_alternates(type, list);
 }
 
+// 1人に複数の技（#1112、新方式の技）：ほかの技の型の番号を、使う順に並べて渡す。
+bool BattleNative::set_unit_type_skill_alternates(int type, PackedInt32Array profiles) {
+	std::vector<int> list;
+	for (int64_t i = 0; i < profiles.size(); i++) list.push_back(profiles[i]);
+	return battle.set_unit_type_skill_alternates(type, list);
+}
+
 // 突撃（#1929）：突撃の技の型の番号と、地形の番号ごとの地形の値（原作 movetype の consti）。
 bool BattleNative::set_unit_type_classic_charge(int type, int profile, PackedInt32Array consti) {
 	std::vector<int> list;
