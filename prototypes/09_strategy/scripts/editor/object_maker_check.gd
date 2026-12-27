@@ -1,0 +1,138 @@
+# 「物を作る」の下書きを保存の前に確かめる。画面を持たない計算だけの係（試験から直接呼べる）。
+#   problems()：直すべき所の一覧。level が "error" のものがあると保存しない。"warn" は保存できるが効かない設定の案内
+#   state_props()：状態（通常・壊れかけ・燃える・壊れた）ごとに、戦闘での通れるか・足場・高さ・使う定義を返す
+#     戦闘の決まり（battle_map.gd の obj_props・object_transitions.gd・structures.gd）と同じ順で選ぶ
+extends RefCounted
+
+const STATES := ["normal", "damaged", "burning", "broken"]
+const STATE_NAMES := {"normal": "通常", "damaged": "壊れかけ", "burning": "燃える", "broken": "壊れた"}
+
+
+# draft：編集中の定義。id：その ID。defs：ID → 定義（編集中の世界と地図の定義を合わせたもの）。
+# clips：コマ送り素材の ID の集まり（Dictionary のキー）。image_size：絵の大きさ（分からなければ ZERO）。
+static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dictionary, image_size := Vector2i.ZERO) -> Array:
+	var out: Array = []
+	if draft.is_empty():
+		return out
+	if String(draft.get("name", "")).strip_edges().is_empty():
+		out.append(_p("error", "名前を入れてください"))
+	var cells: Array = draft.get("cells", [])
+	if cells.is_empty():
+		out.append(_p("error", "足元のマスを1つ以上選んでください"))
+	elif not _has_cell(cells, 0, 0):
+		out.append(_p("warn", "左上のマス（置いた位置）が足元に入っていません。置いた所から離れた所を占めます"))
+	var has_art := draft.has("image") or draft.has("atlas") or draft.has("block") or draft.has("paint") or draft.has("anim")
+	if not has_art:
+		out.append(_p("warn", "絵がありません。「画像を取り込む…」で絵を選ぶまで、地図では見えない物になります"))
+	if draft.has("foot") and image_size != Vector2i.ZERO and not draft.has("block"):
+		var foot: Array = draft.foot
+		if float(foot[0]) < 0 or float(foot[1]) < 0 or float(foot[0]) > image_size.x or float(foot[1]) > image_size.y:
+			out.append(_p("warn", "足元の点が絵の外にあります（絵は %d×%d）" % [image_size.x, image_size.y]))
+	var hp := int(draft.get("hp", 0))
+	if hp <= 0:
+		var unused: Array = []
+		for spec in [["siege_target", "攻める目標"], ["burnable", "燃える"], ["break_anim", "壊れる動き"], ["scenery", "景観物"],
+				["break_signal", "壊れたときの合図"], ["damaged_at", "壊れかけの割合"], ["consti", "耐性"]]:
+			if draft.get(spec[0], false): unused.append(spec[1])
+		if draft.has("gate"): unused.append("戦闘での門")
+		if draft.get("transitions", {}) is Dictionary and not (draft.get("transitions", {}) as Dictionary).is_empty():
+			unused.append("別の物へ変える")
+		if not unused.is_empty():
+			out.append(_p("warn", "体力が0（壊れない）なので、%s は戦闘で効きません" % "・".join(unused)))
+	if draft.get("scenery", false):
+		if draft.get("siege_target", false):
+			out.append(_p("warn", "景観物は部隊から狙われないので、「攻める目標」は効きません"))
+		if draft.has("gate"):
+			out.append(_p("warn", "景観物は門として扱われません。門にするなら景観物を外してください"))
+	if hp > 0 and draft.get("burnable", false) and float(draft.get("burning_at", 35)) >= float(draft.get("damaged_at", 60)):
+		out.append(_p("info", "燃え始める体力が壊れかけ以上なので、壊れかけを通らずに燃え始めます"))
+	if draft.has("burn_rate") and not draft.get("scenery", false):
+		out.append(_p("warn", "燃える速さは景観物だけに効きます（ほかの物は攻撃でだけ体力が減ります）"))
+	if draft.get("walkable", false) and int(draft.get("height", 0)) <= 0 and int(draft.get("lift", 0)) <= 0:
+		out.append(_p("warn", "高さ0の足場は地面と同じです。上に乗せるなら高さを上げてください"))
+	if String(draft.get("gate", "")) == "own":
+		out.append(_p("info", "「味方だけ通れる」門は、地図に置いたときの持ち主（青・赤）で決まります。持ち主がいなければ誰も通れません"))
+	for key in ["anim", "break_anim"]:
+		var clip := String(draft.get(key, ""))
+		if not clip.is_empty() and not clips.has(clip):
+			out.append(_p("warn", "コマ送り素材「%s」が見つかりません" % clip))
+	var transitions: Variant = draft.get("transitions", {})
+	if transitions is Dictionary:
+		for state: String in transitions:
+			var target := String(transitions[state])
+			var label := String(STATE_NAMES.get(state, state))
+			if target == id:
+				out.append(_p("error", "%s の差し替え先が自分自身です" % label))
+			elif not defs.has(target):
+				out.append(_p("warn", "%s の差し替え先「%s」が見つかりません（戦闘では差し替えません）" % [label, target]))
+			elif state == "burning" and not draft.get("burnable", false):
+				out.append(_p("warn", "燃えない物なので、燃え始めの差し替えは起きません"))
+		var loop := _loop(draft, id, defs)
+		if not loop.is_empty():
+			out.append(_p("warn", "差し替えが輪になっています（%s）。体力が戻らないまま入れ替わり続けます" % " → ".join(loop)))
+	return out
+
+
+static func has_error(list: Array) -> bool:
+	for p in list:
+		if p.level == "error": return true
+	return false
+
+
+# 状態ごとの戦闘での性質。
+#   戻り値 {"id": 使う定義のID, "def": その定義, "state": 絵に使う状態, "passable", "walkable", "height", "hidden"}
+#   差し替えがあれば差し替え先の通常の姿（object_transitions.gd は状態を消して入れ替える）。
+#   燃える物でなければ「燃える」は起きないので、壊れかけと同じ姿を返す。景観物が壊れると見えなくなる。
+static func state_props(draft: Dictionary, id: String, state: String, defs: Dictionary) -> Dictionary:
+	var use_state := state
+	if state == "burning" and not draft.get("burnable", false):
+		use_state = "damaged"
+	var transitions: Variant = draft.get("transitions", {})
+	if use_state != "normal" and int(draft.get("hp", 0)) > 0 and transitions is Dictionary:
+		var target := String(transitions.get(use_state, ""))
+		if not target.is_empty() and target != id and defs.has(target):
+			var t: Dictionary = defs[target]
+			return {"id": target, "def": t, "state": "normal", "passable": bool(t.get("passable", true)),
+				"walkable": bool(t.get("walkable", false)), "height": int(t.get("height", 0)), "hidden": false}
+	if use_state == "normal" or int(draft.get("hp", 0)) <= 0:
+		return {"id": id, "def": draft, "state": "normal", "passable": bool(draft.get("passable", true)),
+			"walkable": bool(draft.get("walkable", false)), "height": int(draft.get("height", 0)), "hidden": false}
+	if use_state == "broken":
+		var b: Dictionary = draft.get("broken", {"passable": true, "walkable": false, "height": 0})
+		return {"id": id, "def": draft, "state": "broken", "passable": bool(b.get("passable", true)),
+			"walkable": bool(b.get("walkable", false)), "height": int(b.get("height", 0)),
+			"hidden": bool(draft.get("scenery", false))}
+	return {"id": id, "def": draft, "state": use_state, "passable": bool(draft.get("passable", true)),
+		"walkable": bool(draft.get("walkable", false)), "height": int(draft.get("height", 0)), "hidden": false}
+
+
+static func _p(level: String, text: String) -> Dictionary:
+	return {"level": level, "text": text}
+
+
+static func _has_cell(cells: Array, x: int, y: int) -> bool:
+	for c in cells:
+		if c is Array and c.size() >= 2 and int(c[0]) == x and int(c[1]) == y: return true
+	return false
+
+
+# 自分から差し替えをたどって自分に戻る輪を探す（見つけた順の名前。無ければ空）。
+static func _loop(draft: Dictionary, id: String, defs: Dictionary) -> Array:
+	var start: Variant = draft.get("transitions", {})
+	if not start is Dictionary: return []
+	for state: String in start:
+		var path: Array = [String(draft.get("name", id))]
+		var seen := {id: true}
+		var at := String(start[state])
+		for _i in 32:
+			if at == id:
+				path.append(String(draft.get("name", id)))
+				return path
+			if at.is_empty() or seen.has(at) or not defs.has(at): break
+			seen[at] = true
+			var def: Dictionary = defs[at]
+			path.append(String(def.get("name", at)))
+			var next: Variant = def.get("transitions", {})
+			if not next is Dictionary or not (next as Dictionary).has(state): break
+			at = String(next[state])
+	return []

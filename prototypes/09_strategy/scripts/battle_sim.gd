@@ -2725,6 +2725,8 @@ func _step_battle() -> void:
 		if _read_area_impacts and not scenery.list.is_empty():
 			scenery.add_area_impacts(native.get_area_impacts())
 		scenery.step(tick, dt, view_events, broken_cells)
+		for signal_id in scenery.signals: record_battle_signal(signal_id)
+		scenery.signals.clear()
 		if not broken_cells.is_empty():
 			rewind_cut("景観が壊れた")
 	structures.step(broken_cells)
