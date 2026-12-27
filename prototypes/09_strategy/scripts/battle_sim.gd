@@ -4760,14 +4760,21 @@ func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary
 		if not _supported_personal_skill(skill, type_index, catalog) or skill.kind != CombatSkill.Classic.KIND:
 			continue
 		out.append({"skill": skill, "classic": entry.classic})
-	out.append_array(_extra_rows(squad, true, type_index, catalog, ClassicShare.MAX_SKILLS - 1 - out.size()))
+	# 1つ目の技と leader_classic_more の技と同じ ID の人材のほかの技は重ねない（#2834 D）。
+	var have: Array = [String(squad.get("leader_skill_id", ""))]
+	for entry: Dictionary in out:
+		have.append(ClassicShare._id_of(entry, _classic_skills))
+	out.append_array(_extra_rows(squad, true, type_index, catalog, ClassicShare.MAX_SKILLS - 1 - out.size(), have))
 	return out
 
 
 # 人材のほかの攻撃の技（#1112、部隊の欄 leader_extra_skills。SquadAuthoring.apply_person が作る）のうち、
 #   classic が真なら原作式の技、偽なら新方式の攻撃の技だけを、並び順のまま limit 件まで返す。
-#   原作式は {"skill", "classic"}、新方式は {"skill", "followup"}。方式の違う技は使えないので1回だけ警告して飛ばす。
-func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catalog: Dictionary, limit: int) -> Array:
+#   原作式は {"skill", "classic", "id"}、新方式は {"skill", "followup"}。方式の違う技は使えないので1回だけ警告して飛ばす。
+#   have：型に既に付けた技の ID。同じ ID の技は足さない（#2834 D。兵種の技と人材のほかの技が重なると、同じ技が
+#   枠（主1＋ほか31）を食って後ろの技が落ちていた）。名前が違う技・別の変種（#2295）は ID が違うのでまとめない。
+func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catalog: Dictionary, limit: int,
+		have: Array = []) -> Array:
 	var out := []
 	var list: Variant = squad.get("leader_extra_skills", [])
 	if not list is Array:
@@ -4777,6 +4784,9 @@ func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catal
 			break
 		if not entry is Dictionary or not _supported_personal_skill(entry.get("skill"), type_index, catalog):
 			continue
+		var skill_id := String(entry.get("id", ""))
+		if not skill_id.is_empty() and skill_id in have:
+			continue
 		var skill: Dictionary = entry.skill
 		if String(skill.kind) in CombatSkill.EXTRA_SKIP_KINDS:
 			continue
@@ -4785,7 +4795,11 @@ func _extra_rows(squad: Dictionary, classic: bool, type_index: Dictionary, catal
 			continue
 		if classic:
 			if entry.get("classic") is Dictionary and not (entry.classic as Dictionary).is_empty():
-				out.append({"skill": skill, "classic": entry.classic})
+				# 技 ID も残す（覚える技の鎖 #2834 A が、技の中身から ID を探し直さずに済むように）。
+				var row := {"skill": skill, "classic": entry.classic}
+				if not skill_id.is_empty():
+					row["id"] = skill_id
+				out.append(row)
 		else:
 			out.append({"skill": skill, "followup": _deployed_followup(skill, entry.get("followup"), catalog)})
 	return out
@@ -4929,8 +4943,9 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 						more = []
 						for entry: Dictionary in own.slice(1):
 							more.append(entry)
-						# 人材の原作式のほかの技（#1112）は兵種の技の後ろに足す。
-						more.append_array(_extra_rows(squad, true, type_index, catalog, ClassicShare.MAX_SKILLS - 1 - more.size()))
+						# 人材の原作式のほかの技（#1112）は兵種の技の後ろに足す。兵種と同じ技は重ねない（#2834 D）。
+						more.append_array(_extra_rows(squad, true, type_index, catalog, ClassicShare.MAX_SKILLS - 1 - more.size(),
+							own.map(func(entry: Dictionary) -> String: return entry.id)))
 					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else (own[0].skill if not own.is_empty() else {}), type_index, followup)
 					# 型の姿（段階 S5）：技の付け替え・unit_skills が今の兵種と攻撃の技を型から読む。
 					unit_skills.forms[overrides[key]] = [id, String(squad.get("leader_skill_id", "")) if custom else ""]
