@@ -189,6 +189,8 @@ var _frame_buffer_draw_pose := {}
 var _inside_composition := false
 # 子画面の Canvas を作った親の Canvas。描画の範囲（_area）を親と揃えるのに使う。
 var _area_host: Control = null
+# 親が決めた子画面の範囲（子シーンが親より大きいとき、子シーンの枠まで広げた範囲）。空なら親の範囲。
+var _given_area := Rect2()
 # 子画面がシーン（演出の参照）を描くとき true。シーンの背景色を塗り、枠の外を切り取る。
 # フィルタオブジェクトや画像合成のまとめた絵では、親と同じ舞台を描くので塗らない。
 var scene_frame := false
@@ -2531,7 +2533,7 @@ func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2
 		source.reparent(horizontal)
 		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var plate := horizontal.get_child(0) as TextureRect
-	var radius: Vector2 = float(stroke.width) * Vector2(resolution) / _area().size
+	var radius: Vector2 = float(stroke.width) * Vector2(resolution) / _output_area(output).size
 	if horizontal.size != source.size:
 		horizontal.size = source.size
 		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -2584,7 +2586,7 @@ func _set_composition_layout(output: TextureRect, placement: Transform2D) -> boo
 	var stage_scale := _stage_view().x.x
 	var area := _area()
 	var crop: Rect2 = output.get_meta(&"crop", area)
-	# 出力は子画面の層（範囲の左上が原点）に置く。
+	# 出力は子画面の層（親の範囲の左上が原点）に置く。
 	var top_left := (placement * crop.position - area.position) * stage_scale
 	var size := crop.size * stage_scale
 	var factor := placement.get_scale()
@@ -2599,9 +2601,9 @@ func _set_composition_layout(output: TextureRect, placement: Transform2D) -> boo
 	return true
 
 
-# 枠で切り出す子は、面の絵の一部を使う。舞台全体を使う子は面の絵をそのまま使う。
+# 枠で切り出す子は、面の絵の一部を使う。面の範囲全体を使う子は面の絵をそのまま使う。
 func _crop_composition_texture(output: TextureRect, crop: Rect2) -> void:
-	var area := _area()
+	var area := _output_area(output)
 	var whole := crop == area
 	var atlas := output.texture as AtlasTexture
 	if whole:
@@ -2659,13 +2661,19 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		dirty = _apply_output(output, item.mask, item.opacity, item.blend, not stroke.is_empty()) or dirty
 		output.set_meta(&"placement", item.placement)
 		var real_scene := not item.has("filter_object") and not item.has("image_composite")
-		output.set_meta(&"crop", Cuts.scene_rect(item.shot).intersection(_area()) if real_scene else _area())
+		# 子シーンの面は、親の範囲と子シーンの枠を合わせた範囲を描く（子シーンが親より大きくても切れない）。
+		# どちらも中心は舞台の中心なので、面の中心は変わらない。
+		var span := _area().merge(Cuts.scene_rect(item.shot)) if real_scene else _area()
+		var span_changed: bool = output.get_meta(&"area", span) != span
+		output.set_meta(&"area", span)
+		output.set_meta(&"crop", Cuts.scene_rect(item.shot) if real_scene else span)
 		dirty = _set_composition_layout(output, item.placement) or dirty
 		var resized_now := surface.size != resolution
 		if resized_now:
 			_resize_surface(surface, resolution)
 			_crop_composition_texture(output, output.get_meta(&"crop"))
 		var canvas = surface.get_child(0)
+		canvas._given_area = span
 		_sync_child_particle_map(canvas, output, surface)
 		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
 		var source_changed := not is_same(canvas.shot, item.shot)
@@ -2673,7 +2681,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		canvas.dialogue_hidden = dialogue_hidden
 		canvas.scene_frame = real_scene
 		canvas.shot = item.shot
-		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now or hide_changed):
+		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now or hide_changed or span_changed):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
 		_sync_outline(output, surface, resolution, stroke)
@@ -2715,8 +2723,8 @@ func _sync_composition_filters(output: TextureRect, surface: SubViewport, items:
 	if chain == null:
 		chain = ObjectFilterChain.new()
 		output.set_meta(&"filter_chain", chain)
-	# 範囲の中心はいつも舞台の中心（MID）なので、中心はそのまま、倍率だけ範囲に合わせる。
-	var basis := Transform2D(0.0, Vector2(resolution) / _area().size, 0.0, Vector2(resolution) * 0.5)
+	# 範囲の中心はいつも舞台の中心（MID）なので、中心はそのまま、倍率だけ面の範囲に合わせる。
+	var basis := Transform2D(0.0, Vector2(resolution) / _output_area(output).size, 0.0, Vector2(resolution) * 0.5)
 	var rebuilt: bool = chain.sync(output, surface, self, items, basis, {}, _texture, FRAME * 0.5)
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
@@ -2896,6 +2904,8 @@ func _view_area() -> Rect2:
 # 枠と舞台はどちらも中心が舞台の中心なので、範囲の中心はいつも舞台の中心。子画面の中の Canvas は親の範囲を使う。
 func _area() -> Rect2:
 	if _inside_composition:
+		if _given_area.has_area():
+			return _given_area
 		# 子画面は効果や縁取りの子画面へ入れ子にされることがあるので、親の木ではなく作った Canvas を覚えて引く。
 		if _area_host != null and is_instance_valid(_area_host):
 			return _area_host._area()
@@ -2903,6 +2913,11 @@ func _area() -> Rect2:
 	if not _fits_scene():
 		return Rect2(Vector2.ZERO, FRAME)
 	return Rect2(Vector2.ZERO, FRAME).merge(Cuts.scene_rect(shot))
+
+
+# 子画面の出力が持つ面の範囲（子シーンは親より広いことがある）。
+func _output_area(output: Control) -> Rect2:
+	return output.get_meta(&"area", _area())
 
 
 # 描画面の範囲を view で写した四角（画面または描画面の画素）。

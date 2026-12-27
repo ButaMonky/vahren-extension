@@ -94,6 +94,17 @@ func _pixels(label: String) -> void:
 	var view: Transform2D = canvas._stage_view()
 	_check(canvas._area() == Rect2(Vector2.ZERO, Vector2(1920, 1080)), "%s：普通のシーンの描画の範囲は舞台 %s" % [label, canvas._area()])
 	_check(view.x.x == 1.0 and view.origin == Vector2.ZERO, "%s：普通のシーンの写し方は変わらない %s" % [label, view])
+	# 子シーン（2560×1440）を普通の親に半分の大きさで置く：子の舞台の外（枠の中）の絵も切れずに出る。
+	# 子の点 p は親の 960 + (p - 960) * 0.5 に写る。子の枠（x -320〜2240）の外の絵は描かない。
+	var child := _shot([_picture("inner", 960.0, 590.0, 1), _picture("edge", 2150.0, 590.0, 2),
+		_picture("outside", 2420.0, 590.0, 3)], BIG)
+	var scene := {"id": "child", "kind": "composition", "layer": 1, "start": 0.0, "end": 2.0, "shot": child,
+		"properties": {"x": 960.0, "y": 540.0, "scale": 0.5}}
+	_show(_shot([scene]))
+	got = await _read([Vector2(960, 565), Vector2(1555, 565), Vector2(1690, 565), Vector2(1500, 300)])
+	_check(_near(got[0], RED), "%s：子シーンの中央の絵 %s" % [label, got[0]])
+	_check(_near(got[1], RED), "%s：子シーンの舞台の外（枠の中）の絵も出る %s" % [label, got[1]])
+	_check(_near(got[2], got[3]), "%s：子シーンの枠の外は描かない %s" % [label, got[2]])
 	# 子画面の大きさ（画素）は画面の大きさを超えない（重くしない）。
 	_show(_shot([middle, right, _blue(3)], BIG))
 	await _read([])
