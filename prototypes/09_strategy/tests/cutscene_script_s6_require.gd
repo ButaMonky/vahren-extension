@@ -8,6 +8,7 @@ const ScriptRoot := preload("res://scripts/strategy/cutscene_script_root.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 const Moves := preload("res://scripts/strategy/cutscene_object_motion_effects.gd")
 const ScenarioAssets := preload("res://scripts/strategy/scenario_assets.gd")
+const ScriptRequire := preload("res://scripts/strategy/cutscene_script_require.gd")
 
 const BUNDLED := "res://data/strategy"
 const LIMIT := "命令数が多すぎます"
@@ -33,6 +34,7 @@ func _run() -> void:
 	_sandbox()
 	_limits()
 	_reload_and_module()
+	await _cached()
 	await _switching()
 	_export()
 	Assets.root = BUNDLED
@@ -172,6 +174,32 @@ func _reload_and_module() -> void:
 
 
 # 6：作品のフォルダの切り替え。
+# 段階6の仕上げ：読んだ部品は覚え、毎回ファイルを読み直さない。Lua には翻訳を覚えていない時だけ文字を渡す。
+func _cached() -> void:
+	_module("kept", "return 7")
+	# 書いたばかり（FRESH_SECONDS 秒以内）は毎回読み直すので、時間を置く。
+	OS.delay_msec(int(ScriptRequire.FRESH_SECONDS * 1000.0) + 1200)
+	await process_frame
+	var first := ScriptRequire.read("kept")
+	var again := ScriptRequire.read("kept")
+	_check(first.has("source") and is_same(first, again), "同じコマは読み直さない")
+	await process_frame
+	_check(is_same(ScriptRequire.read("kept"), first), "書き換えていなければ次のコマも読み直さない")
+	var short := ScriptRequire.read("kept", false)
+	_check(not short.has("source") and short.get("key") == first.key and short.get("size") == first.size, "文字を省いた形 %s" % short)
+	_check(ScriptRequire.read("missing-one", false).has("problem"), "無い部品は省いた形でも理由を返す")
+	for i in 3:
+		_ox("obj.ox = require('kept')", 7.0, "覚えた部品を使う %d" % i)
+	_module("kept", "return 8")
+	await process_frame
+	_ox("obj.ox = require('kept')", 8.0, "書き換えた次のコマは新しい中身")
+	# 計る（記録だけ。合否にはしない）。
+	var start := Time.get_ticks_usec()
+	for i in 200:
+		ScriptRequire.read("kept", false)
+	print("require の読み（覚えあり）1回: %.3f ms" % ((Time.get_ticks_usec() - start) / 200000.0))
+
+
 func _switching() -> void:
 	var bridge: Node = root.get_node("Bridge")
 	var scenario := work.path_join("シナリオ.json")

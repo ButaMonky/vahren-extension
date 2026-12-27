@@ -37,6 +37,8 @@ func _run() -> void:
 	await _cache_room()
 	await _split()
 	await _pan_matches_preview()
+	await _streamed()
+	await _shared_mix()
 	_timing()
 	# 止めた再生は音のスレッドが手放すまで少し残るので待つ。
 	for i in 20:
@@ -423,6 +425,124 @@ func _pan_matches_preview() -> void:
 
 
 # FFT と混ぜる計算の時間（報告用）。
+# 段階6の仕上げ：ogg などは要る所まで少しずつ読む。値は全部を一度に読んだ時と同じ。
+func _streamed() -> void:
+	await _next()
+	var bytes := FileAccess.get_file_as_bytes("res://data/games/four_lands_title.ogg")
+	var song := work.path_join("song.ogg")
+	var file := FileAccess.open(song, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+	# 比べる元：全部を一度に読んだ音。
+	var whole: Dictionary = ScriptAudio._decode(song)
+	_check(whole.has("playback"), "ogg は少しずつ読む形")
+	var total: int = whole.frames
+	var start := Time.get_ticks_usec()
+	ScriptAudio._read_more(whole, total + ScriptAudio.DECODE_BLOCK)
+	var full_ms := (Time.get_ticks_usec() - start) / 1000.0
+	var reference := _joined(whole)
+	_check(not whole.has("playback") and whole.frames == reference.size() and whole.count == reference.size() and reference.size() > 400000,
+		"読み終えると再生を外し、数を実際の数にする %d" % reference.size())
+	var sizes_ok := true
+	for i in whole.chunks.size() - 1:
+		sizes_ok = sizes_ok and (whole.chunks[i] as PackedVector2Array).size() == ScriptAudio.CHUNK
+	_check(sizes_ok, "最後以外の切れは同じ長さ")
+	# 切れの境い目をまたぐ窓も、つないだ並びと同じ値。
+	var edge := PackedFloat64Array()
+	edge.resize(64)
+	var edge_r := PackedFloat64Array()
+	edge_r.resize(64)
+	var band := {"coef": [1.0, 0.0, 0.0, 1.0], "first": floori((ScriptAudio.CHUNK - 20) / float(whole.rate) * ScriptAudio.RATE),
+		"loop_start": 0.0, "loop_length": 0.0}
+	ScriptAudio._add(edge, edge_r, whole, band)
+	var flat := _straight(reference, int(whole.rate), int(band.first), 64)
+	_check(edge == flat[0] and edge_r == flat[1], "切れの境い目")
+	# 文から使う：初めの窓だけ読み、曲全部は読まない。
+	await _next()
+	start = Time.get_ticks_usec()
+	_ox("local n = obj.getaudio(nil, 'song.ogg', 'spectrum', 16) obj.ox = n", 16.0, "ogg の spectrum")
+	var first_ms := (Time.get_ticks_usec() - start) / 1000.0
+	var kept: Dictionary = {}
+	for key: Array in ScriptAudio._sources:
+		if str(key[0]).ends_with("song.ogg"):
+			kept = ScriptAudio._sources[key]
+	_check(not kept.is_empty() and kept.has("playback") and int(kept.count) < reference.size() / 4,
+		"初めは窓の分だけ読む %s" % [kept.get("count")])
+	# 後ろの時刻：読み進め、値は全部を読んだ時と同じ。
+	# 1コマで読める量（FRAME_DECODE_FRAMES）を超える所は、何コマかに分けて読む。
+	var waited := 0
+	var late := 0.0
+	while waited < 10:
+		await _next()
+		waited += 1
+		late = float(_lua("obj.ox = obj.getaudio(nil, 'song.ogg', 'pcm', 64)", 8.0).get("ox", 0.0))
+		if late > 0.0:
+			break
+	_check(late == 64.0 and waited >= 2, "後ろの時刻は何コマかで読める %s" % [[late, waited]])
+	var have := _joined(kept)
+	_check(have.size() >= int(8.0 * float(kept.rate)) and have == reference.slice(0, have.size()), "少しずつ読んだ中身は全部読んだ時と同じ")
+	var direct := ScriptAudio.read("song.ogg", "pcm", 64.0, 8.0, "t")
+	var pair := _straight(reference, int(kept.rate), floori(8.0 * ScriptAudio.RATE + 0.001), 64)
+	var expect: PackedFloat64Array = pair[0]
+	var right: PackedFloat64Array = pair[1]
+	var same: bool = direct.n == 64
+	for i in 64:
+		same = same and is_equal_approx(float(direct.data[i]), roundf(clampf((expect[i] + right[i]) * 0.5, -32768.0, 32767.0)))
+	_check(same, "pcm の値も同じ")
+	# 1コマで読める量を使い切ったら次のコマに回し、印の数を増やす。
+	await _next()
+	ScriptAudio._sources.clear()
+	ScriptAudio._used.clear()
+	ScriptAudio._source_bytes = 0
+	var before := ScriptAudio.deferred_count()
+	ScriptAudio._tick()
+	ScriptAudio._decoded = ScriptAudio.FRAME_DECODE_FRAMES
+	_ox("local n = obj.getaudio(nil, 'song.ogg', 'pcm', 64) obj.ox = n", 0.0, "読める量を使い切ったコマは 0", 0.0, 9.0)
+	_check(ScriptAudio.deferred_count() > before, "次のコマに回した印")
+	for i in 3:
+		await _next()
+		_lua("obj.getaudio(nil, 'song.ogg', 'pcm', 64)", 9.0)
+	_ox("local n = obj.getaudio(nil, 'song.ogg', 'pcm', 64) obj.ox = n", 64.0, "次のコマからまた読み進める", 0.0, 9.0)
+	print("ogg 10 秒：全部を読む %.1f ms、初めの窓だけ %.1f ms" % [full_ms, first_ms])
+
+
+# つないだ並びから、48000 の番号 first から count 個を直線補間で読む（_add と同じ式を、切れなしで）。
+func _straight(all: PackedVector2Array, rate: int, first: int, count: int) -> Array:
+	var left := PackedFloat64Array()
+	var right := PackedFloat64Array()
+	left.resize(count)
+	right.resize(count)
+	var step := float(rate) / ScriptAudio.RATE
+	for k in count:
+		var place := float(first + k) * step
+		var i := int(place)
+		if i >= all.size():
+			continue
+		var j := mini(i + 1, all.size() - 1)
+		var f := place - i
+		left[k] = (all[i].x * 32768.0) + (all[j].x * 32768.0 - all[i].x * 32768.0) * f
+		right[k] = (all[i].y * 32768.0) + (all[j].y * 32768.0 - all[i].y * 32768.0) * f
+	return [left, right]
+
+
+func _joined(source: Dictionary) -> PackedVector2Array:
+	var all := PackedVector2Array()
+	for part: PackedVector2Array in source.chunks:
+		all.append_array(part)
+	return all
+
+
+# 同じコマの同じ窓は、pcm・spectrum・左右で混ぜ直さない（値はそのまま）。
+func _shared_mix() -> void:
+	await _next()
+	var calls := "local a = obj.getaudio(nil, 'tone.wav', 'spectrum', 16) local b = obj.getaudio(nil, 'tone.wav', 'spectrum.l', 16)"
+	calls += " local c = obj.getaudio(nil, 'tone.wav', 'fourier.r') obj.ox = a + b + c"
+	_ox(calls, 16.0 + 16.0 + 1024.0, "3 種類を読む", 0.0)
+	_check(ScriptAudio._mixes.size() == 1, "混ぜたのは1回 %d" % ScriptAudio._mixes.size())
+	await _next()
+	_ox("local n, r, b = obj.getaudio(nil, 'tone.wav', 'fourier.l') obj.ox = b[101]", 16000.0, "使い回しても fourier.l の値は同じ", 200.0)
+
+
 func _timing() -> void:
 	var data := PackedFloat64Array()
 	data.resize(2048)

@@ -1538,6 +1538,8 @@ class BufferPass extends SubViewport:
 	var _spec: Dictionary = {}
 	var _used := {}
 	var _input: Texture2D
+	# 作品のシェーダーだけの回の、描いている四角の材質（定数だけ変わった時に作り直さず値を入れ直す）。
+	var _shader_material: ShaderMaterial = null
 
 	func _init() -> void:
 		transparent_bg = true
@@ -1549,6 +1551,9 @@ class BufferPass extends SubViewport:
 	func show_spec(built: Dictionary, textures: Dictionary, input: Texture2D) -> bool:
 		if built == _spec and textures == _used and is_same(input, _input):
 			return false
+		if textures == _used and is_same(input, _input) and _retune(built):
+			_spec = built
+			return true
 		_spec = built
 		_used = textures.duplicate()
 		_input = input
@@ -1556,8 +1561,26 @@ class BufferPass extends SubViewport:
 		_rebuild(built)
 		return true
 
+	# シェーダーだけの回で、変わったのが定数だけなら、今の材質に値を入れ直す（段階6の仕上げ。時間で動く定数で毎コマ作り直さない）。
+	func _retune(built: Dictionary) -> bool:
+		if _shader_material == null or _spec.is_empty() or built.size != _spec.size or built.color != _spec.color:
+			return false
+		var pieces: Array = built.pieces
+		var before: Array = _spec.pieces
+		if pieces.size() != 1 or before.size() != 1 or str(pieces[0].source) != "shader" or str(before[0].source) != "shader":
+			return false
+		var run: Dictionary = pieces[0].run
+		var old: Dictionary = before[0].run
+		if not is_same(run.shader, old.shader) or run.sources != old.sources or run.params.keys() != old.params.keys():
+			return false
+		for key: String in run.params:
+			if run.params[key] != old.params[key]:
+				_shader_material.set_shader_parameter(key, run.params[key])
+		return true
+
 	func _rebuild(built: Dictionary) -> void:
 		_clear_layers()
+		_shader_material = null
 		var fill: Color = built.color
 		if fill.a > 0.0:
 			var back := ColorRect.new()
@@ -1615,6 +1638,8 @@ class BufferPass extends SubViewport:
 		sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sheet.size = Vector2(size)
 		sheet.material = drawing
+		if (_spec.pieces as Array).size() == 1:
+			_shader_material = drawing
 		add_child(sheet)
 
 	func _texture_of(piece: Dictionary) -> Texture2D:
@@ -1665,6 +1690,7 @@ class BufferPass extends SubViewport:
 	# 参照を全部手放す（子画面の中身も捨てる）。
 	func release() -> void:
 		_clear_layers()
+		_shader_material = null
 		_spec = {}
 		_used = {}
 		_input = null

@@ -8,6 +8,8 @@ const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 const Shaders := preload("res://scripts/strategy/cutscene_script_shader.gd")
+const ScriptAudio := preload("res://scripts/strategy/cutscene_script_audio.gd")
+const Assets := preload("res://scripts/strategy/cutscene_script_assets.gd")
 
 const TOLERANCE := 4
 const STATE := "user://test_s6_shader_render.cfg"
@@ -85,6 +87,8 @@ func _run() -> void:
 		var label := "再生" if script == Canvas else "下見"
 		await _half_alpha(label)
 		await _paused(label)
+		await _retuned(label)
+		await _audio_paused(label)
 		await _reseek(label)
 		canvas.queue_free()
 		await process_frame
@@ -288,6 +292,70 @@ func _paused(label: String) -> void:
 	var got := root.get_texture().get_image().get_pixelv(Vector2i((transform * Vector2(800, 400)).round()))
 	_check(_near(got, Color.BLACK) and Shaders.counts().compiles == 3 and canvas.pixels_settled(),
 		"%s 止めたまま3つ目が掛かる %s %s" % [label, got.to_html(false), Shaders.counts()])
+
+
+# 段階6の仕上げ：時刻で変わる定数だけが変わる時は、描く四角と材質を作り直さず値だけ入れ直す。
+func _retuned(label: String) -> void:
+	_show([_track("obj.pixelshader('konst', 'object', nil, {obj.time, 1, 0, 0, 0, 0})")])
+	var first: Color = (await _read([Vector2(800, 400)]))[0]
+	var materials := _shader_materials(canvas)
+	canvas.seek(1.0)
+	for i in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var transform: Transform2D = canvas.get_global_transform_with_canvas() * canvas._stage_view()
+	var later := root.get_texture().get_image().get_pixelv(Vector2i((transform * Vector2(800, 400)).round()))
+	var again := _shader_materials(canvas)
+	_check(_near(first, Color8(128, 0, 0)) and _near(later, Color8(255, 0, 0)),
+		"%s 時刻で変わる定数 %s → %s" % [label, first.to_html(false), later.to_html(false)])
+	var kept := materials.size() == 1 and again.size() == 1 and is_same(materials[0], again[0])
+	_check(kept, "%s 定数だけ変わった時は材質を使い回す %d %d" % [label, materials.size(), again.size()])
+
+
+# 段階6の仕上げ：止めている下見で getaudio が上限のために次のコマに回した時も、次のコマで採り直して値が出る。
+func _audio_paused(label: String) -> void:
+	var home := ProjectSettings.globalize_path("user://script-audio-paused-%s" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(home)
+	var file := FileAccess.open(home.path_join("song.ogg"), FileAccess.WRITE)
+	file.store_buffer(FileAccess.get_file_as_bytes("res://data/games/four_lands_title.ogg"))
+	file.close()
+	var before := Assets.root
+	Assets.root = home
+	Assets.clear()
+	ScriptAudio._sources.clear()
+	ScriptAudio._used.clear()
+	ScriptAudio._source_bytes = 0
+	ScriptAudio._results.clear()
+	await process_frame
+	# このコマで読める量を使い切った状態で採る（1回目は 0 になり、次のコマに回る）。
+	ScriptAudio._tick()
+	ScriptAudio._decoded = ScriptAudio.FRAME_DECODE_FRAMES
+	var deferred := ScriptAudio.deferred_count()
+	_show([_track("if obj.getaudio(nil, 'song.ogg', 'pcm', 64) > 0 then obj.pixelshader('konst', 'object', nil, {1, 1, 0, 0, 0, 0}) end")])
+	_check(ScriptAudio.deferred_count() > deferred, "%s 1回目は次のコマに回る" % label)
+	var got := Color.BLACK
+	for i in 8:
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var transform: Transform2D = canvas.get_global_transform_with_canvas() * canvas._stage_view()
+		got = root.get_texture().get_image().get_pixelv(Vector2i((transform * Vector2(800, 400)).round()))
+		if _near(got, Color.RED):
+			break
+	_check(_near(got, Color.RED), "%s 止めたまま採り直して getaudio の値が出る %s" % [label, got.to_html(false)])
+	Assets.root = before
+	Assets.clear()
+	DirAccess.remove_absolute(home.path_join("song.ogg"))
+	DirAccess.remove_absolute(home)
+
+
+# 描いている、作品のシェーダーだけの回の材質。
+func _shader_materials(node: Node) -> Array:
+	var found := []
+	for child: Node in node.get_children():
+		if child is SubViewport and "_shader_material" in child and child.get("_shader_material") != null:
+			found.append(child.get("_shader_material"))
+		found.append_array(_shader_materials(child))
+	return found
 
 
 # 合格6：上限いっぱいの shader を 1920×1080 に掛けた時の1コマの時間。
