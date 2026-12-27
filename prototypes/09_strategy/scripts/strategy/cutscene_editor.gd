@@ -13384,6 +13384,8 @@ func _populate_history_menu() -> void:
 
 # タイムライン自身がフォーカスを持つときだけ、専用の編集キーを受け取る。
 func _timeline_shortcut(event: InputEventKey) -> bool:
+	if _menu_shortcut(event):  # #1563 メニューの操作に付けたキー（AviUtl2 の既定キーを含む）
+		return true
 	event = Shortcuts.translate(event)  # #1563 設定で変えたキーを既定のキーへ読み替える
 	if event == null:
 		return true  # 割り当てを外した既定のキーは、ここで止めて何もしない
@@ -13467,6 +13469,12 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 	return true
 
 
+# 上のメニューの操作を、ショートカットキーの設定で付けたキーから行う（cutscene_main_menu.gd の run_shortcut）。
+func _menu_shortcut(event: InputEventKey) -> bool:
+	var menu := get_node_or_null(^"StoryMainMenu")
+	return menu != null and menu.run_shortcut(event)
+
+
 # 入力欄自身の取り消しを優先し、演出パネル内で残ったキーだけ扱う。
 func _unhandled_key_input(event: InputEvent) -> void:
 	_panel_key_input(event, get_viewport())
@@ -13478,6 +13486,9 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 		return
 	var focus := viewport.gui_get_focus_owner()
 	if focus == null or not is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit:
+		return
+	if _menu_shortcut(event):  # #1563
+		viewport.set_input_as_handled()
 		return
 	event = Shortcuts.translate(event)  # #1563
 	if event == null:
