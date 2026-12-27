@@ -19,7 +19,7 @@ const UnitStats := preload("res://scripts/unit_stats.gd")
 const Lights := preload("res://scripts/object_lights.gd")
 const BulkImport := preload("object_bulk_import.gd")
 const Audit := preload("object_library_audit.gd")
-const GRID := 6
+const GRID := 8
 
 var editor
 var root := Library.ROOT
@@ -933,13 +933,33 @@ func _show_record() -> void:
 			if x == 0 and y == 0: b.tooltip_text = "置いた位置のマス"
 			b.text = _cell_caption(Vector2i(x, y))
 			b.toggled.connect(func(pressed: bool): _press_cell(b, Vector2i(x, y), pressed))
+			b.button_down.connect(func(): _start_stroke(b))
+			b.gui_input.connect(func(event: InputEvent): _drag_cells(b, event))
 			grid.add_child(b)
 	_form.add_child(grid)
+	_cell_grid = grid
 	_form.add_child(_heading("高さと通り方"))
 	_number("ObjectMakerHeight", "高さ", float(draft.get("height", 0)), 0, 120, func(v): _put("height", int(v)))
 	_check("ObjectMakerAdjustable", "置くときに高さを変えられる", bool(draft.get("adjustable", false)), func(b): _put("adjustable", b))
 	_check("ObjectMakerWalkable", "上に乗れる（足場）", bool(draft.get("walkable", false)), func(b): _put("walkable", b))
 	_check("ObjectMakerPassable", "通れる", bool(draft.get("passable", true)), func(b): _put("passable", b))
+	_number("ObjectMakerMoveCost", "進む重さ（平地 10。0 で地形のまま）", float(draft.get("move_cost", 0)), 0, 200, func(v):
+		if int(v) <= 0: _drop("move_cost")
+		else: _put("move_cost", int(v))).tooltip_text = "茂み・瓦礫・浅い柵など、通れるけれど歩きにくい物。地形の重さと比べて重い方を使います（飛ぶユニットには効きません）"
+	_choice("ObjectMakerPlaceOn", "置ける場所", [["どこでも", "any"], ["陸だけ（水の上には置けない）", "land"], ["水の上だけ（舟・桟橋など）", "water"]],
+		String(draft.get("place_on", "any")), func(v: String):
+			if v == "any": _drop("place_on")
+			else: _put("place_on", v))
+	_number("ObjectMakerMaxSlope", "置ける傾き（占めるマスの高さの差。99 で調べない）", float(draft.get("max_slope", 99)), 0, 99, func(v):
+		if int(v) >= 99: _drop("max_slope")
+		else: _put("max_slope", int(v)))
+	_choice("ObjectMakerReveal", "後ろのユニットの見せ方", [["自動（木や飾りは網点で透かす）", "auto"], ["網点で透かす", "on"], ["透かさない", "off"]],
+		"auto" if not draft.has("reveal") else ("on" if bool(draft.reveal) else "off"), func(v: String):
+			if v == "auto": _drop("reveal")
+			else: _put("reveal", v == "on"))
+	_check("ObjectMakerBlocksShots", "弓や鉄砲の射線をさえぎる（記録だけ。まだゲームでは効きません）", bool(draft.get("blocks_shots", false)), func(b):
+		if b: _put("blocks_shots", true)
+		else: _drop("blocks_shots"))
 	_check("ObjectMakerDirectional", "向きがある", bool(draft.get("directional", false)), func(b): _put("directional", b))
 	_check("ObjectMakerOverlap", "ほかの物と同じマスに重ねて置ける", bool(draft.get("overlap", false)), func(b):
 		if b: _put("overlap", true)
@@ -1475,6 +1495,38 @@ func _building_fields() -> void:
 
 
 var _cell_tool := "cells"   # 足元の形のマスを押したときにすること
+var _cell_grid: GridContainer
+var _stroke_on := true      # なぞって塗るとき：占める（true）か外す（false）か。最初に押したマスで決まる
+var _stroke := {}           # なぞっている間に塗ったマス
+
+
+# 押したマスから、なぞる一筆を始める
+func _start_stroke(b: Button) -> void:
+	_stroke = {b: true}
+	_stroke_on = not b.button_pressed
+
+
+# 押したままなぞると、通ったマスにも同じことをする（押したボタンが動きを受け取るので、位置から下のマスを探す）
+func _drag_cells(from: Button, event: InputEvent) -> void:
+	var motion := event as InputEventMouseMotion
+	if motion == null or not (motion.button_mask & MOUSE_BUTTON_MASK_LEFT): return
+	paint_at(from.get_global_transform() * motion.position)
+
+
+# 画面の位置 at にあるマスを、今の一筆で塗る（試験からも呼ぶ）
+func paint_at(at: Vector2) -> void:
+	if _cell_grid == null or not is_instance_valid(_cell_grid): return
+	for b: Button in _cell_grid.get_children():
+		if _stroke.has(b) or not b.get_global_rect().has_point(at): continue
+		_stroke[b] = true
+		var parts := String(b.name).split("_")
+		var c := Vector2i(int(parts[1]), int(parts[2]))
+		if _cell_tool == "cells":
+			if b.button_pressed != _stroke_on: b.button_pressed = _stroke_on
+		else:
+			b.set_pressed_no_signal(true)
+			_press_cell(b, c, true)
+		return
 var _cell_height := 6
 
 
@@ -1577,6 +1629,20 @@ func _foot_section() -> void:
 	_form.add_child(editor.make_note("置き位置（マス単位。0.5 なら左上のマスの真ん中。大きい物は占めるマスの真ん中に）"))
 	_number("ObjectMakerAnchorX", "置き位置の右下がり", float(an[0]), -1, GRID, func(v): _set_anchor_axis(0, v), 0.25)
 	_number("ObjectMakerAnchorY", "置き位置の左下がり", float(an[1]), -1, GRID, func(v): _set_anchor_axis(1, v), 0.25)
+
+
+func _choice(node_name: String, caption: String, items: Array, current: String, on_change: Callable) -> void:
+	var row := HBoxContainer.new()
+	row.add_child(editor.make_label(caption))
+	var pick := OptionButton.new()
+	pick.name = node_name
+	for item in items:
+		pick.add_item(item[0])
+		pick.set_item_metadata(pick.item_count - 1, item[1])
+		if item[1] == current: pick.select(pick.item_count - 1)
+	pick.item_selected.connect(func(i: int): on_change.call(String(pick.get_item_metadata(i))))
+	row.add_child(pick)
+	_form.add_child(row)
 
 
 func _check(node_name: String, caption: String, on: bool, on_change: Callable) -> void:

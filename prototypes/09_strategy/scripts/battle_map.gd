@@ -47,11 +47,13 @@ var _auto_hit_offsets := {}           # 足元以外の占有マス → その�
 var _manual_blocked := PackedByteArray()
 var _manual_walk := PackedByteArray()
 var _manual_add := PackedInt32Array()
+var _manual_cost := PackedInt32Array()
 var _shared_manual_physics := false
 var _auto_physical := {}             # 足場・障害物の自動配置が占めているマス
 var objects: Array = []              # 置かれたオブジェクト {"id","x","y","dx","dy","dir","h"（高さ。-1 で定義のまま）,"def","base"}
 var obj_add := PackedInt32Array()    # マスごとの「物の上の面」の高さ（地面からの上乗せ）。歩ける面 = 地面の高さ + これ
 var obj_walk := PackedByteArray()    # 1 = 足場の物の上（地形が水でも歩ける）
+var obj_cost := PackedInt32Array()   # マス番号 → 物で決めた進む重さ（0 なら地形のまま。茂み・瓦礫など、定義の move_cost）
 var points := {}                     # 名前 → Vector2（マス単位）
 var areas := {}                      # 名前 → Rect2i（両端のマスを含む）
 var zones: Array = []                # 効果範囲 {"name","effect","shape","center","radius","rect"(Rect2i),"cells"}
@@ -422,6 +424,8 @@ func rebuild_objects() -> void:
 	obj_add.fill(0)
 	obj_walk.resize(n)
 	obj_walk.fill(0)
+	obj_cost.resize(n)
+	obj_cost.fill(0)
 	blocked.resize(n)
 	blocked.fill(0)
 	var previous_cells := _manual_cells
@@ -456,11 +460,13 @@ func rebuild_objects() -> void:
 		ob["base"] = base
 		if ghost:
 			continue
+		var weight := object_move_cost(def)
 		for e: Array in object_footprint(ob):
 			var cc: Vector2i = e[0]
 			if not in_bounds(cc):
 				continue
 			var i := idx(cc)
+			if weight > 0 and e[1] != "block": obj_cost[i] = maxi(obj_cost[i], weight)
 			if e[1] == "walk":
 				obj_add[i] = base + int(e[2])
 				obj_walk[i] = 1
@@ -472,6 +478,7 @@ func rebuild_objects() -> void:
 	_manual_blocked = blocked
 	_manual_walk = obj_walk
 	_manual_add = obj_add
+	_manual_cost = obj_cost
 	_shared_manual_physics = true
 	if auto_placement == null: return
 	# 手置きの占有が変わった範囲だけ、自動の物との重なりを調べ直す。
@@ -567,12 +574,14 @@ func _refresh_auto_physics(region: Rect2i) -> void:
 					blocked[c] = _manual_blocked[c]
 					obj_add[c] = _manual_add[c]
 					obj_walk[c] = _manual_walk[c]
+					obj_cost[c] = _manual_cost[c]
 				_auto_physical.erase(i)
 			if types[i] == 0: continue
 			var def: Dictionary = object_defs[ids[types[i]]]
 			if def.get("ghost", false): continue
 			var walk: bool = def.get("walkable", false)
-			if not walk and def.get("passable", true) and not def.has("footing"): continue
+			var weight := object_move_cost(def)
+			if not walk and def.get("passable", true) and not def.has("footing") and weight == 0: continue
 			var cells := PackedInt32Array()
 			var kinds := PackedInt32Array()   # マスごと：0 通れる・1 通れない・2 足場（footing のある物だけ）
 			var heights := PackedInt32Array()
@@ -588,7 +597,8 @@ func _refresh_auto_physics(region: Rect2i) -> void:
 						top = int(v)
 					kinds.append(kind)
 					heights.append(top)
-			next[i] = {"cells":cells, "walk":walk, "height":int(def.get("height", 0))}
+			next[i] = {"cells":cells, "walk":walk, "height":int(def.get("height", 0)), "cost":weight,
+				"block":not walk and not def.get("passable", true)}
 			if def.has("footing"):
 				next[i].kinds = kinds
 				next[i].heights = heights
@@ -604,10 +614,13 @@ func _apply_physical(entry: Dictionary) -> void:
 		blocked = blocked.duplicate()
 		obj_walk = obj_walk.duplicate()
 		obj_add = obj_add.duplicate()
+		obj_cost = obj_cost.duplicate()
 		_shared_manual_physics = false
+	var weight: int = entry.get("cost", 0)
 	if entry.has("kinds"):
 		for k in entry.cells.size():
 			var c: int = entry.cells[k]
+			if weight > 0 and entry.kinds[k] != 1: obj_cost[c] = maxi(obj_cost[c], weight)
 			if entry.kinds[k] == 2:
 				obj_walk[c] = 1
 				obj_add[c] = entry.heights[k]
@@ -619,7 +632,8 @@ func _apply_physical(entry: Dictionary) -> void:
 			obj_walk[c] = 1
 			obj_add[c] = entry.height
 			blocked[c] = 0
-		else: blocked[c] = 1
+		elif entry.get("block", true): blocked[c] = 1
+		if weight > 0 and not (entry.get("block", true) and not entry.walk): obj_cost[c] = maxi(obj_cost[c], weight)
 
 
 # 消した場所に印を残し、塗り直しても同じ位置からは生えないようにする。
@@ -974,9 +988,19 @@ func incoming_edges(move: String) -> Dictionary:
 	return _edges[move]
 
 
+# 物の定義の進む重さ（move_cost。平地が 10。0 か無ければ地形のまま）。通れる物・足場のマスにだけ効く
+static func object_move_cost(def: Dictionary) -> int:
+	return clampi(int(def.get("move_cost", 0)), 0, 200)
+
+
+func object_cost_at(c: Vector2i) -> int:
+	var i := idx(c)
+	return obj_cost[i] if i < obj_cost.size() else 0
+
+
 # a から b へ進むときの重さ（整数）。斜めは 1.4 倍、上り坂は重くなる。
 func step_cost(a: Vector2i, b: Vector2i, move: String, diagonal: bool) -> int:
-	var base := 10 if move == "fly" else int(terrain_def(b)["move_cost"])
+	var base := 10 if move == "fly" else maxi(int(terrain_def(b)["move_cost"]), object_cost_at(b))
 	var c := base * (14 if diagonal else 10) / 10
 	if move != "fly":
 		var up := h_at(b) - h_at(a)
