@@ -2,7 +2,7 @@
 
 - 作業した人：Claude Code
 - 日付：2026-12-27
-- ブランチ：`claude/2834-d-dedup-skills`（元：`prototypes-02-09`、#2847 系統A を取り込んだ後の `7c2b782e`）
+- ブランチ：`claude/2834-d-dedup-skills-2`（元：`prototypes-02-09`、#2847 系統A を取り込んだ後の `7c2b782e`）
 - 仕様書：なし（Issue #2834 の振り分けで担当。正式仕様書の scope が無いので `tools/check_scope.py` は回していない）
 - 作業した場所：独立した worktree
 
