@@ -3,9 +3,12 @@
 #            "off_when_stopped": true なら、地図で「止めている」にした物の明かりは消える（消した街灯・閉めた店）}
 #   壊れた物の明かりは消える。差し替えで明かりの無い物に変わった時も消える。昼（暗さ 0）は何も描かない。
 # 光は暗さの掛からない層（CanvasLayer 1）に、地図と同じ座標で描く。物ごとに1枚の丸い絵を足すだけなので数百個でも軽い。
+# 見た目の場面（object_look.gd）の光の絵（加算のレイヤー）も同じ層に足し算で描く（look.glow_when：いつも／暗いときだけ）。
 extends Node2D
 
 const ObjectChildren := preload("res://scripts/object_children.gd")
+const ObjectLook := preload("res://scripts/object_look.gd")
+const ObjectStates := preload("res://scripts/object_states.gd")
 const TEX_SIZE := 128
 const CELL_PX := 32.0
 
@@ -14,6 +17,7 @@ static var _texture: Texture2D
 var view
 var _layer: CanvasLayer
 var _rows: Array = []   # [置いた物, 絵, 揺れの位相, 重なりで弱める割合]
+var _glows: Array = []  # [置いた物, 光の絵の Sprite2D]（見た目の場面の加算のレイヤー）
 
 
 # 定義の light を読み、欠けた欄を既定で埋める。明かりの無い物は空。
@@ -24,6 +28,30 @@ static func light_of(def: Dictionary) -> Dictionary:
 	return {"radius": radius, "color": Color.from_string(str(raw.get("color", "#ffc870")), Color("#ffc870")),
 		"strength": _num(raw.get("strength"), 0.8, 0.0, 1.0), "flicker": _num(raw.get("flicker"), 0.0, 0.0, 1.0),
 		"height": _num(raw.get("height"), 16.0, -256.0, 1024.0), "off_when_stopped": bool(raw.get("off_when_stopped", false))}
+
+
+# 見た目の場面の光の絵：物の絵と同じ所に、足元の点を合わせて描く。壊れた・燃え尽きた・隠した物では消す
+func _update_glows(darkness: float) -> void:
+	for row: Array in _glows:
+		var ob: Dictionary = row[0]
+		var g: Sprite2D = row[1]
+		var def: Dictionary = ob.def
+		var look := ObjectLook.look_of(def)
+		var st := ObjectStates.art_state(ob)
+		var a := 1.0 if String(look.get("glow_when", "always")) == "always" else clampf(darkness / 0.6, 0.0, 1.0)
+		var hide: bool = look.is_empty() or not def.get("_glow_img") is Image or st in ["broken", "burnt"] or view.sim.map.hidden_in_editor(ob) \
+				or (stoppable(def) and bool(ob.get("stopped", false))) or (int(ob.get("dir", 0)) != 0 and not ObjectStates.dir_art(def, int(ob.dir)).is_empty())
+		g.visible = not hide and a > 0.005
+		if not g.visible: continue
+		var p: Vector2 = view._object_render_anchor(ob)
+		var lift := float(view.sim.map.object_lift(ob))
+		var foot: Array = def.get("foot", [0, 0])
+		var k := float(ob.get("scale", 1.0))
+		g.position = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y) + float(ob.get("base", 0)) + lift)
+		g.offset = -Vector2(float(foot[0]), float(foot[1]))
+		g.scale = Vector2(k, k)
+		g.rotation = deg_to_rad(float(ob.get("angle", 0.0)))
+		g.modulate = Color(a, a, a, 1.0)
 
 
 # 地図で「止めている」を選べる明かりか
@@ -78,8 +106,22 @@ func setup(p_view) -> void:
 func rebuild() -> void:
 	for row: Array in _rows: (row[1] as Node).queue_free()
 	_rows.clear()
+	for row: Array in _glows: (row[1] as Node).queue_free()
+	_glows.clear()
 	if view == null or view.sim == null: return
 	var defs: Dictionary = view.sim.map.object_defs
+	var glow_textures := {}
+	for ob: Dictionary in view.sim.map.objects:
+		var gimg: Variant = (ob.def as Dictionary).get("_glow_img")
+		if not gimg is Image: continue
+		if not glow_textures.has(gimg): glow_textures[gimg] = ImageTexture.create_from_image(gimg)
+		var g := Sprite2D.new()
+		g.texture = glow_textures[gimg]
+		g.centered = false
+		g.use_parent_material = true
+		g.visible = false
+		add_child(g)
+		_glows.append([ob, g])
 	for ob: Dictionary in view.sim.map.objects + view.sim.map.child_objects:
 		if not _may_light(ob.def, defs): continue
 		var s := Sprite2D.new()
@@ -137,9 +179,13 @@ static func _may_light(def: Dictionary, defs: Dictionary) -> bool:
 
 func update_lights(darkness: float, time: float) -> void:
 	var on := darkness > 0.01 and not _rows.is_empty()
-	visible = on
-	if not on: return
+	visible = on or not _glows.is_empty()
+	if not visible: return
 	transform = view.get_global_transform()
+	_update_glows(darkness)
+	if not on:
+		for row: Array in _rows: (row[1] as Sprite2D).visible = false
+		return
 	for row: Array in _rows:
 		var ob: Dictionary = row[0]
 		var s: Sprite2D = row[1]

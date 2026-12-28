@@ -8,7 +8,7 @@
 extends RefCounted
 
 const ObjectStates := preload("res://scripts/object_states.gd")
-const ImageEffects := preload("res://scripts/object_image_effects.gd")
+const ObjectLook := preload("res://scripts/object_look.gd")
 const ROOT := "res://library"
 const TilesetRes := preload("res://scripts/tileset.gd")
 # 本体資源として配布する「共通」のアニメ。別の世界による上書きは持ち出す。
@@ -79,7 +79,7 @@ static func prepare_def(def: Dictionary, id: String, w: String, atlas: Image, ro
 		def["image"] = "%s/%s/%s" % [root, w, def.image]
 	_load_link_images(def, atlas, "%s/%s" % [root, w])
 	ObjectStates.load_images(def, "%s/%s" % [root, w], TilesetRes.load_png)
-	ImageEffects.apply_def(def, TilesetRes.load_png)   # 重ねがけの絵のエフェクト（読み込むときに一度だけかける）
+	ObjectLook.load_glow(def, "%s/%s" % [root, w], TilesetRes.load_png)   # 見た目の場面の光の絵（加算のレイヤー）
 
 
 # 保存前の定義（物を作るの試しの戦場）を、その世界のアトラスを使って戦闘で使える形にする

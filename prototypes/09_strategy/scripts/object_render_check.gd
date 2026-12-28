@@ -78,7 +78,8 @@ static func problems(def: Dictionary, img: Image = null) -> Array:
 				out.append(_p("info", "絵が占めるマスより横に %d 画素はみ出しています。横に並べた物やユニットとの前後が崩れやすいので、試しの戦場で確かめてください" % int(over),
 					"占めるマスを%sへ1列広げるか、はみ出す枝や屋根を別の物（子の物・手前に描く）に分けます" % ("左" if over_l >= over_r else "右")))
 			var area := float(img.get_width() * img.get_height())
-			if area >= 64.0 * 64.0 and float(used.get_area()) < area * 0.5:
+			# 見た目の場面（look）の絵は、光や影のために枠を広げてあるので知らせない
+			if area >= 64.0 * 64.0 and float(used.get_area()) < area * 0.5 and not def.has("look"):
 				out.append(_p("info", "絵の半分以上が透明な余白です（絵の道具の「余白を詰める」で軽くなります）",
 					"「余白を切る」で透明な所を切り、足元の点も合わせます（絵のファイルを書き換えます）", {}, "trim"))
 			var light: Variant = def.get("light")

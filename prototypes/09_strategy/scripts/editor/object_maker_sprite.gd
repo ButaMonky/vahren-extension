@@ -231,6 +231,9 @@ func dir_texture() -> Array:
 
 # 今の物の絵（取り込んだ PNG）の透明な余白を切り、足元の点をずらす。切った画素の数（切れなければ 0）
 func trim_margins() -> int:
+	if maker.draft.has("look"):
+		maker._message.text = "見た目の場面で作った絵は、光の絵と位置を合わせているので切りません（場面の枠の大きさで変えてください）"
+		return 0
 	var path := String(maker.draft.get("image", ""))
 	if path == "" or path.begins_with("lib:") or not FileAccess.file_exists(path):
 		maker._message.text = "余白を切れるのは、取り込んだ絵（PNG）の物だけです"

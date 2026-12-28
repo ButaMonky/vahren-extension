@@ -1813,12 +1813,12 @@ func _build_batch() -> void:
 	_sync_object_lights()
 
 
-# 明かりのある物があれば明かりの係を作り、地図の物に合わせて作り直す。
+# 明かり（または見た目の場面の光の絵）のある物があれば明かりの係を作り、地図の物に合わせて作り直す。
 func _sync_object_lights() -> void:
 	if object_lights == null:
 		var any := false
 		for def: Variant in sim.map.object_defs.values():
-			if def is Dictionary and def.has("light"):
+			if def is Dictionary and (def.has("light") or def.has("_glow_img")):   # 明かり・見た目の場面の光の絵
 				any = true
 				break
 		if not any: return

@@ -101,5 +101,23 @@ func _battle() -> void:
 	torch.erase("stopped")
 	view.object_lights.update_lights(0.8, 0.0)
 	_check((rows[0][1] as Sprite2D).visible, "止めるのをやめると点く")
+	# 見た目の場面の光の絵（加算のレイヤー）：昼でも「いつも」なら描き、「暗いときだけ」なら昼は消す。壊れると消える
+	var glow_img := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	glow_img.fill(Color(1, 0.9, 0.6, 1))
+	torch.def["_glow_img"] = glow_img
+	torch.def["look"] = {"scene": "x_look.json", "glow": "x_glow.png", "glow_when": "always"}
+	view.object_lights.rebuild()
+	view.object_lights.update_lights(0.0, 0.0)
+	var glows: Array = view.object_lights._glows
+	_check(glows.size() == 1 and view.object_lights.visible and (glows[0][1] as Sprite2D).visible, "光の絵は昼でも描く（いつも）")
+	torch.def.look["glow_when"] = "dark"
+	view.object_lights.update_lights(0.0, 0.0)
+	_check(not (glows[0][1] as Sprite2D).visible, "「暗いときだけ」なら昼は消す")
+	view.object_lights.update_lights(0.8, 0.0)
+	_check((glows[0][1] as Sprite2D).visible, "暗いと光る")
+	torch.state = "broken"
+	view.object_lights.update_lights(0.8, 0.0)
+	_check(not (glows[0][1] as Sprite2D).visible, "壊れると光の絵も消える")
+	torch.erase("state")
 	main.queue_free()
 	await process_frame
