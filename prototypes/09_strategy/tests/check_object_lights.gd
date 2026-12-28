@@ -131,5 +131,19 @@ func _battle() -> void:
 	var first: Texture2D = (glows[0][1] as Sprite2D).texture
 	view.object_lights.update_lights(0.0, 0.6)
 	_check((glows[0][1] as Sprite2D).texture != first, "光の絵のコマが時間で替わる")
+	# 状態ごとの場面の光：壊れた姿にも光の絵があれば、壊れてもその光を描く
+	var bimg := Image.create_empty(6, 6, false, Image.FORMAT_RGBA8)
+	bimg.fill(Color(1, 0.3, 0.1, 1))
+	torch.def["look_variants"] = {"state:broken": {"scene": "b_look.json", "glow": "b_glow.png", "glow_when": "always"}}
+	torch.def["_glow_variants"] = {"state:broken": bimg}
+	view.object_lights.rebuild()
+	glows = view.object_lights._glows
+	torch.state = "broken"
+	view.object_lights.update_lights(0.0, 0.0)
+	var gs: Sprite2D = glows[0][1]
+	_check(gs.visible and gs.texture.get_size() == Vector2(6, 6), "壊れた姿の場面の光の絵に替わる")
+	torch.erase("state")
+	view.object_lights.update_lights(0.0, 0.0)
+	_check(gs.visible and gs.texture.get_size() == Vector2(8, 8), "直るとふだんの光の絵に戻る")
 	main.queue_free()
 	await process_frame

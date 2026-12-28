@@ -1818,7 +1818,7 @@ func _sync_object_lights() -> void:
 	if object_lights == null:
 		var any := false
 		for def: Variant in sim.map.object_defs.values():
-			if def is Dictionary and (def.has("light") or def.has("_glow_img")):   # 明かり・見た目の場面の光の絵
+			if def is Dictionary and (def.has("light") or def.has("_glow_img") or def.has("_glow_variants")):   # 明かり・見た目の場面の光の絵
 				any = true
 				break
 		if not any: return

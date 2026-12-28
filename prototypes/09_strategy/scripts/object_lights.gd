@@ -36,20 +36,27 @@ func _update_glows(darkness: float, time := 0.0) -> void:
 		var ob: Dictionary = row[0]
 		var g: Sprite2D = row[1]
 		var frames: Array = row[2]
-		if frames.size() >= 2:
-			var fps := float(ObjectLook.look_of(ob.def).get("fps", 6.0))
-			g.texture = frames[int(floor(time * fps)) % frames.size()]
+		var textures: Dictionary = row[3]
 		var def: Dictionary = ob.def
-		var look := ObjectLook.look_of(def)
 		var st := ObjectStates.art_state(ob)
+		var dir := int(ob.get("dir", 0))
+		var key := ObjectLook.glow_key(def, st, dir, dir != 0 and not ObjectStates.dir_art(def, dir).is_empty())
+		var look := ObjectLook.variant_of(def, key) if key != "" else {}
 		var a := 1.0 if String(look.get("glow_when", "always")) == "always" else clampf(darkness / 0.6, 0.0, 1.0)
-		var hide: bool = look.is_empty() or not def.get("_glow_img") is Image or st in ["broken", "burnt"] or view.sim.map.hidden_in_editor(ob) \
-				or (stoppable(def) and bool(ob.get("stopped", false))) or (int(ob.get("dir", 0)) != 0 and not ObjectStates.dir_art(def, int(ob.dir)).is_empty())
+		var hide: bool = key == "" or look.is_empty() or not textures.has(key) or view.sim.map.hidden_in_editor(ob) \
+				or (stoppable(def) and bool(ob.get("stopped", false)))
 		g.visible = not hide and a > 0.005
 		if not g.visible: continue
+		g.texture = textures[key]
+		if key == "normal" and frames.size() >= 2:
+			var fps := float(look.get("fps", 6.0))
+			g.texture = frames[int(floor(time * fps)) % frames.size()]
+		# 足元の点：その姿の絵の足元（状態・向きの絵は、その絵の foot）
+		var foot: Array = def.get("foot", [0, 0])
+		if key.begins_with("state:"): foot = ObjectStates.extra(def, key.substr(6)).get("foot", foot)
+		elif key.begins_with("dir:"): foot = ObjectStates.dir_extra(def, int(key.substr(4))).get("foot", foot)
 		var p: Vector2 = view._object_render_anchor(ob)
 		var lift := float(view.sim.map.object_lift(ob))
-		var foot: Array = def.get("foot", [0, 0])
 		var k := float(ob.get("scale", 1.0))
 		g.position = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y) + float(ob.get("base", 0)) + lift)
 		g.offset = -Vector2(float(foot[0]), float(foot[1]))
@@ -116,23 +123,33 @@ func rebuild() -> void:
 	var defs: Dictionary = view.sim.map.object_defs
 	var glow_textures := {}
 	for ob: Dictionary in view.sim.map.objects:
-		var gimg: Variant = (ob.def as Dictionary).get("_glow_img")
-		if not gimg is Image: continue
-		if not glow_textures.has(gimg): glow_textures[gimg] = ImageTexture.create_from_image(gimg)
+		var odef: Dictionary = ob.def
+		var gimg: Variant = odef.get("_glow_img")
+		var variants: Variant = odef.get("_glow_variants")
+		if not gimg is Image and not variants is Dictionary: continue
+		# 光の絵：ふだん（normal）と、向き・状態ごとの場面（同じ絵は物どうしで使い回す）
+		var textures := {}
+		if gimg is Image:
+			if not glow_textures.has(gimg): glow_textures[gimg] = ImageTexture.create_from_image(gimg)
+			textures["normal"] = glow_textures[gimg]
+		if variants is Dictionary:
+			for key: String in variants:
+				var vi: Image = variants[key]
+				if not glow_textures.has(vi): glow_textures[vi] = ImageTexture.create_from_image(vi)
+				textures[key] = glow_textures[vi]
 		var g := Sprite2D.new()
-		g.texture = glow_textures[gimg]
 		g.centered = false
 		g.use_parent_material = true
 		g.visible = false
 		add_child(g)
-		# 動きのある場面の光：コマの絵（同じ定義の物どうしで使い回す）
+		# 動きのある場面の光：コマの絵（ふだんの姿だけ）
 		var frames: Array = []
-		var gf: Variant = (ob.def as Dictionary).get("_glow_frames")
+		var gf: Variant = odef.get("_glow_frames")
 		if gf is Array:
 			for fi: Variant in gf:
 				if not glow_textures.has(fi): glow_textures[fi] = ImageTexture.create_from_image(fi)
 				frames.append(glow_textures[fi])
-		_glows.append([ob, g, frames])
+		_glows.append([ob, g, frames, textures])
 	for ob: Dictionary in view.sim.map.objects + view.sim.map.child_objects:
 		if not _may_light(ob.def, defs): continue
 		var s := Sprite2D.new()
