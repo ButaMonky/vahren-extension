@@ -9,12 +9,21 @@
 
 namespace vx {
 
+// 狙う相手へ飛ぶ弾の飛べる距離。発射の時に相手までの線を見て、物（blocks_shots）に止められるならそこまでにする（#3117）。
+//   追いかける弾は途中で曲がるが、線は発射の時の1本だけを見る（弾ごと・刻みごとに調べない）。
+float Battle::shot_reach(Vec2 from, int target, float distance) const {
+	if (shot_block.empty() || target < 0) return distance;
+	const Unit &aim = units[target];
+	const double blocked = shot_block_between(from, aim.pos, cidx(aim.pos));
+	return blocked < distance ? (float)blocked : distance;
+}
+
 // 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
 void Battle::launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle) {
 	Vec2 launch_facing = source.facing;
 	ProjectileLaunchKind kind;
 	if (type.homing.speed > 0) {
-		shots.push_back({source.id, target, tick, source.pos, type.homing.distance, -1, -1, -1, 1, profile});
+		shots.push_back({source.id, target, tick, source.pos, shot_reach(source.pos, target, type.homing.distance), -1, -1, -1, 1, profile});
 		kind = ProjectileLaunchKind::homing;
 	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
 		Vec2 direction = source.facing.normalized();
@@ -40,7 +49,7 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 			kind = ProjectileLaunchKind::ricochet;
 		}
 	} else {
-		chains.push_back({source.id, target, tick, 0, source.pos, type.chain.distance, {}, profile});
+		chains.push_back({source.id, target, tick, 0, source.pos, shot_reach(source.pos, target, type.chain.distance), {}, profile});
 		kind = ProjectileLaunchKind::chain;
 	}
 	if (type.projectile_muzzle || type.record_projectile_launch) {
@@ -653,6 +662,11 @@ InstantBeam Battle::make_instant_beam(const Unit &source, const UnitType &type, 
 void Battle::launch_instant_beam(const Unit &source, const UnitType &type, int profile) {
 	InstantBeam beam = make_instant_beam(source, type, source.facing);
 	beam.cast_profile = profile;
+	// 物（blocks_shots）に止められる所で光線を切る（#3117）。高さは撃った所の高さのまま。
+	if (!shot_block.empty()) {
+		const double height = hts[cidx(beam.origin)] + SHOT_EYE;
+		beam.distance = std::min(beam.distance, shot_block_distance(beam.origin, beam.direction, beam.distance, height, height, 1, -1));
+	}
 	if (beam.distance > 0) {
 		beams.push_back(beam);
 	}
@@ -689,7 +703,18 @@ void Battle::advance_piercing_shots() {
 		Unit &source = units[shot.source];
 		const PiercingDef &def = types[shot.cast_profile < 0 ? source.type : shot.cast_profile].piercing;
 		const double limit = straight_projectile_limit(shot.origin, shot.direction, def.distance);
-		const double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
+		double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
+		// この刻みに進む分だけ線を見て、物（blocks_shots）に止められるならそこで終わる（#3117）。
+		bool stopped = false;
+		if (!shot_block.empty()) {
+			const double height = hts[cidx(shot.origin)] + SHOT_EYE;
+			const double blocked = shot.traveled + shot_block_distance(shot.origin + shot.direction * (float)shot.traveled,
+					shot.direction, end - shot.traveled, height, height, 1, -1);
+			if (blocked < end) {
+				end = blocked;
+				stopped = true;
+			}
+		}
 		if (shot.hit_distances) {
 			resolve_piercing_rehits(shot, source, def, end, max_radius, contacts);
 		} else {
@@ -702,7 +727,7 @@ void Battle::advance_piercing_shots() {
 				if (shot.hit_count == def.max_hits) break;
 			}
 		}
-		if (shot.hit_count < def.max_hits && end < limit) {
+		if (!stopped && shot.hit_count < def.max_hits && end < limit) {
 			shot.traveled = end;
 			piercings[kept++] = std::move(shot);
 		}
@@ -762,8 +787,14 @@ double Battle::ricochet_obstacle(const RicochetShot &shot, double limit) const {
 	double next_x = dx == 0 ? infinity : (x + (dx > 0) - shot.x) / dx;
 	double next_y = dy == 0 ? infinity : (y + (dy > 0) - shot.y) / dy;
 	double entered_at = 0;
+	// 物（blocks_shots）も止める（#3117）。今いるマスは見ない。線の高さは今いる所の高さのまま。
+	const int shot_height = shot_block.empty() ? 0 : hts[cidx({(float)shot.x, (float)shot.y})] + SHOT_EYE;
 	while (x >= 0 && x < W && y >= 0 && y < H) {
 		if (walk[y * W + x] != 1) {
+			return entered_at;
+		}
+		if (entered_at > 0 && !shot_block.empty() && shot_block[y * W + x] > 0
+				&& shot_height < hts[y * W + x] + shot_block[y * W + x]) {
 			return entered_at;
 		}
 		entered_at = std::min(next_x, next_y);
@@ -922,7 +953,7 @@ void Battle::advance_chain_shots() {
 				shot.launched = tick;
 				shot.hop_index++;
 				shot.pos = landing;
-				shot.left = def.distance;
+				shot.left = shot_reach(landing, next, def.distance);
 			}
 		}
 		chains[kept++] = shot;
@@ -954,13 +985,25 @@ void Battle::advance_area_bursts() {
 	}
 }
 
+// 山なりの弾が、途中の高い物（高さ ARC_SHOT_CLEARANCE 以上の blocks_shots）に止められるか（#3117）。
+//   低い物は越える。真上から落とす弾（発射点＝着弾点）は止まらない。止められた弾は着弾しない。
+bool Battle::arc_shot_blocked(const ArcShot &shot) const {
+	if (shot_block.empty()) return false;
+	const Vec2 delta = shot.landing - shot.origin;
+	const double length = delta.length();
+	if (!(length > 0)) return false;
+	const double below = -1e9;   // 線の高さは見ない（物の高さだけで決める）
+	return shot_block_distance(shot.origin, delta / (float)length, length, below, below, ARC_SHOT_CLEARANCE,
+			cidx(shot.landing)) < length;
+}
+
 // 弾は発射時の地点へ飛び、途中では接触せず、穴への着弾は取り消す。
 void Battle::advance_arc_shots() {
 	size_t kept = 0;
 	for (const ArcShot shot : arcs) {
 		if (tick < shot.impact_tick) {
 			arcs[kept++] = shot;
-		} else if (walk[cidx(shot.landing)] != 2) {
+		} else if (walk[cidx(shot.landing)] != 2 && !arc_shot_blocked(shot)) {
 			resolve_area_impact(units[shot.source], shot.type, shot.landing, types[shot.type].area_burst.radius);
 		}
 	}

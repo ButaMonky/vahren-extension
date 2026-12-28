@@ -58,8 +58,8 @@ func _initialize() -> void:
 	_check(Signs.sign_of(sdef, {"dir": 2}).offset == Vector2(0, -30) and Signs.sign_of(sdef, {"dir": 2}).text == "宿屋", "ずれの無い向きは基本のずれ、文字は素材の文字")
 	_check(Signs.sign_of({"sign": {"text": ""}}, {"sign_text": "臨時"}).text == "臨時", "素材の文字が空でも置いた物の文字で描く")
 	# 検査
-	var list := Check.problems({"name": "樽", "cells": [[0, 0]], "image": "x.png", "break_blast": {"radius": 2, "damage": 9}, "cover": 40}, "b", {}, {})
-	_check(list.any(func(p): return String(p.text).contains("爆発")) and list.any(func(p): return String(p.text).contains("遮蔽")), "体力 0 の爆発と記録だけの遮蔽を知らせる")
+	var list := Check.problems({"name": "樽", "cells": [[0, 0]], "image": "x.png", "break_blast": {"radius": 2, "damage": 9}, "cover": 40, "blocks_shots": true}, "b", {}, {})
+	_check(list.any(func(p): return String(p.text).contains("爆発")) and not list.any(func(p): return String(p.text).contains("遮蔽") or String(p.text).contains("射線")), "体力 0 の爆発を知らせ、効くようになった遮蔽・射線は「記録だけ」と言わない")
 	# 画面：看板の文字が見える
 	var path := "res://data/maps/_test_object_sign.json"
 	raw.objects = [{"id": "street_lamp", "x": 7, "y": 6}]

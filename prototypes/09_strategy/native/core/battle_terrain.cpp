@@ -237,6 +237,8 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx, const std::vector<Vec2> &positions) {
 	gate_team.clear();
 	borders.clear();
+	shot_block.clear();   // 物が弾を止める・守るマス（#3117・#3118）は地図ごとに送り直す
+	shot_cover.clear();
 	W = w;
 	H = h;
 	hts = heights;

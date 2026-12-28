@@ -70,9 +70,7 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		out.append(_p("warn", "壊れる動きが無いので、コマの音・エフェクトは出ません"))
 	if int(draft.get("footprint_change_index", 0)) > 0 and String(draft.get("break_anim", "")) == "":
 		out.append(_p("warn", "壊れる動きが無いので、占めるマスが変わるコマは効きません（すぐ変わります）"))
-	for spec in [["blocks_shots", "射線をさえぎる"], ["cover", "遮蔽"]]:
-		if draft.has(spec[0]) and not (draft[spec[0]] is bool and draft[spec[0]] == false):
-			out.append(_p("info", "%s は記録だけで、まだゲームでは効きません" % spec[1]))
+	# 射線（blocks_shots、#3117）・遮蔽（cover、#3118）・火の広がり（fire_spread、#3119）は、どれも戦闘で効く
 	if draft.get("light") is Dictionary and float((draft.light as Dictionary).get("strength", 0.8)) <= 0.0:
 		out.append(_p("warn", "明かりの強さが0なので、明かりは見えません"))
 	var footing: Variant = draft.get("footing", {})

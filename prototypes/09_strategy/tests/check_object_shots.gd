@@ -1,0 +1,143 @@
+# 物が弾を止める（blocks_shots、#3117）・物の後ろの兵を守る（cover、#3118）：本物の戦闘（battle_sim）で確かめる。
+# 青と赤の弓兵（その場で止まる）を5マス離して向かい合わせ、間に物を置く。
+# ・物が無い／blocks_shots の無い壁なら矢が当たる。blocks_shots の壁なら当たらない。
+# ・壊れる壁は、壊れた後は止めない（定義の broken に書いていないので）。
+# ・遮蔽 50% の土嚢の後ろの弓兵は、矢のダメージが半分になる（撃っている側は減らない）。
+# ・マスの値を作る係（object_shots.gd）：高さ・歩ける物・壊れた物・浮かせた物。
+extends SceneTree
+
+const BattleMap := preload("res://scripts/battle_map.gd")
+const Data := preload("res://scripts/data_loader.gd")
+const Sim := preload("res://scripts/battle_sim.gd")
+const ObjectShots := preload("res://scripts/object_shots.gd")
+
+const BLUE := Vector2i(3, 6)
+const RED := Vector2i(8, 6)
+
+var passed := 0
+var failed := 0
+var data: Dictionary
+
+
+func _initialize() -> void:
+	data = Data.load_all()
+	_check_grid_values()
+	var open := _run([], 120)
+	_check(open.blue_hits > 0 and open.red_hits > 0, "物が無ければ両方の矢が当たる（青 %d・赤 %d 回）" % [open.blue_hits, open.red_hits])
+	var plain := _run(_wall("test_plain_wall"), 120)
+	_check(plain.blue_hits > 0 and plain.red_hits > 0, "blocks_shots の無い壁は矢を止めない")
+	var wall := _run(_wall("test_shot_wall"), 120)
+	_check(wall.blue_hits == 0 and wall.red_hits == 0 and wall.blue_hp == open.max_hp and wall.red_hp == open.max_hp,
+		"blocks_shots の壁は両方の矢を止める（青 %d・赤 %d 回）" % [wall.blue_hits, wall.red_hits])
+	var broken := _run(_wall("test_shot_wall_hp"), 240, 60)
+	_check(broken.hits_before_break == 0 and broken.blue_hits + broken.red_hits > 0,
+		"壊れる壁は壊れるまで止め、壊れた後は止めない（壊れる前 %d・後 %d 回）" % [broken.hits_before_break, broken.blue_hits + broken.red_hits])
+	var cover := _run([{"id": "test_sandbag", "x": RED.x - 1, "y": RED.y}], 120)
+	_check(open.red_first > 0.0 and absf(cover.red_first - open.red_first * 0.5) < 0.01,
+		"土嚢（遮蔽 50%%）の後ろの弓兵は矢のダメージが半分（%.2f → %.2f）" % [open.red_first, cover.red_first])
+	_check(cover.blue_first > 0.0 and is_equal_approx(cover.blue_first, open.blue_first),
+		"土嚢の前で撃っている側（青）は減らない（%.2f）" % cover.blue_first)
+	print("物が弾を止める・守る：成功 %d、失敗 %d" % [passed, failed])
+	quit(int(failed != 0))
+
+
+# 試験で使う物の定義
+func _defs() -> Dictionary:
+	var defs: Dictionary = data.objects.duplicate()
+	defs.test_plain_wall = {"name": "壁", "cells": [[0, 0]], "passable": false, "height": 12}
+	defs.test_shot_wall = {"name": "矢を止める壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true}
+	defs.test_shot_wall_hp = {"name": "壊れる壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true, "hp": 50}
+	defs.test_sandbag = {"name": "土嚢", "cells": [[0, 0]], "passable": true, "cover": 50}
+	return defs
+
+
+# x=5 の縦一列に壁を並べる
+func _wall(id: String) -> Array:
+	var out: Array = []
+	for y in 12:
+		out.append({"id": id, "x": 5, "y": y})
+	return out
+
+
+# 戦闘を ticks 刻み回し、矢の当たった回数・最初のダメージ・残りの体力を返す。break_at 刻みで壁をすべて壊す。
+func _run(objects: Array, ticks: int, break_at := -1) -> Dictionary:
+	var raw := BattleMap.blank_dict(16, 12)
+	raw.objects = objects
+	var map := BattleMap.new()
+	map.setup(raw, data.terrains, data.rules, _defs())
+	var stage := {"squads": [
+		{"team": 0, "leader": "archer", "x": BLUE.x, "y": BLUE.y, "facing": [1, 0], "troops": [], "hold": true},
+		{"team": 1, "leader": "archer", "x": RED.x, "y": RED.y, "facing": [-1, 0], "troops": [], "hold": true},
+	]}
+	var sim := Sim.new()
+	sim.setup(map, stage, data.units, data.rules, 7, [], data.effects, data.move_types)
+	sim.want_events = true
+	var r := {"blue_hits": 0, "red_hits": 0, "blue_first": 0.0, "red_first": 0.0, "hits_before_break": 0}
+	for t in ticks:
+		if t == break_at:
+			r.hits_before_break = r.blue_hits + r.red_hits
+			r.blue_hits = 0
+			r.red_hits = 0
+			for s: Dictionary in sim.structures.list:
+				sim.native.adjust_unit_hp(s.unit, -10000.0)
+		sim.step()
+		for e: Dictionary in sim.events:
+			if e.type != "hit": continue
+			if e.from == 0 and e.to == 1:
+				r.red_hits += 1   # 赤が撃たれた
+				if r.red_first == 0.0: r.red_first = float(e.dmg)
+			elif e.from == 1 and e.to == 0:
+				r.blue_hits += 1
+				if r.blue_first == 0.0: r.blue_first = float(e.dmg)
+	var hp: PackedFloat32Array = sim.native.get_hp()
+	r.blue_hp = hp[0]
+	r.red_hp = hp[1]
+	r.max_hp = float(data.units.archer.hp)
+	return r
+
+
+# マスの値：高さ（低い物は 3）・歩ける物は 1・壊れた物は止めない・浮かせた物は数えない・遮蔽の割合
+func _check_grid_values() -> void:
+	var defs := _defs()
+	defs.test_low_fence = {"name": "低い柵", "cells": [[0, 0]], "passable": false, "height": 1, "blocks_shots": true}
+	defs.test_walk_wall = {"name": "上を歩ける城壁", "cells": [[0, 0]], "walkable": true, "passable": false, "height": 18, "blocks_shots": true, "cover": 30}
+	defs.test_broken_keeps = {"name": "壊れても止める壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true, "hp": 10,
+		"broken": {"height": 4, "blocks_shots": true}}
+	var raw := BattleMap.blank_dict(8, 4)
+	raw.objects = [
+		{"id": "test_shot_wall", "x": 0, "y": 0},
+		{"id": "test_low_fence", "x": 1, "y": 0},
+		{"id": "test_walk_wall", "x": 2, "y": 0},
+		{"id": "test_shot_wall_hp", "x": 3, "y": 0},
+		{"id": "test_broken_keeps", "x": 4, "y": 0},
+		{"id": "test_shot_wall", "x": 5, "y": 0, "lift": 6},
+		{"id": "test_sandbag", "x": 6, "y": 0},
+	]
+	var map := BattleMap.new()
+	map.setup(raw, data.terrains, data.rules, defs)
+	for k in [3, 4]:   # 壊れた状態にする（戦闘で壊れたときと同じ印）
+		map.objects[k]["state"] = "broken"
+	map.rebuild_objects()
+	var g := ObjectShots.grids(map)
+	var block: PackedByteArray = g[0]
+	var cover: PackedByteArray = g[1]
+	_check(block.size() == 32 and block[0] == 12 and block[1] == 3 and block[2] == 1,
+		"止める高さ：物の高さ・低い物は 3・歩ける物は 1（%s）" % str(Array(block.slice(0, 8))))
+	_check(block[3] == 0 and block[4] == 4 and block[5] == 0 and block[6] == 0,
+		"壊れた物は broken に書いた時だけ止める・浮かせた物と遮蔽だけの物は止めない")
+	_check(cover[2] == 30 and cover[6] == 50 and cover[0] == 0, "遮蔽の割合（%s）" % str(Array(cover.slice(0, 8))))
+	var empty := BattleMap.new()
+	var raw_empty := BattleMap.blank_dict(8, 4)
+	raw_empty.objects = [{"id": "test_plain_wall", "x": 0, "y": 0}]
+	empty.setup(raw_empty, data.terrains, data.rules, defs)
+	var none := ObjectShots.grids(empty)
+	_check((none[0] as PackedByteArray).is_empty() and (none[1] as PackedByteArray).is_empty(), "止める・守る物が無ければ空（C++ は今までと同じ道）")
+
+
+func _check(ok: bool, label: String) -> void:
+	if ok:
+		passed += 1
+		print("OK ", label)
+	else:
+		failed += 1
+		print("NG ", label)

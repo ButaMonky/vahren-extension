@@ -167,6 +167,12 @@ public:
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }
 	void set_squad_hold(int squad, bool on) { battle.set_squad_hold(squad, on); }
 	void release_squad(int squad) { battle.release_squad(squad); }
+	// 物が弾を止める・守るマス（#3117・#3118、scripts/object_shots.gd が作る）。空の配列なら「無し」。
+	void set_shot_grid(const PackedByteArray &block, const PackedByteArray &cover) {
+		std::vector<uint8_t> b(block.ptr(), block.ptr() + block.size());
+		std::vector<uint8_t> c(cover.ptr(), cover.ptr() + cover.size());
+		battle.set_shot_grid(b, c);
+	}
 	void set_gate_cells(const PackedInt32Array &cells, const PackedInt32Array &teams) {
 		std::vector<int> c(cells.size()), t(teams.size());
 		for (int i = 0; i < cells.size(); i++) c[i] = cells[i];

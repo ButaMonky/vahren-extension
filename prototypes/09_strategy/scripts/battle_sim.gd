@@ -33,6 +33,7 @@ const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
 const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
 const Growth := preload("res://scripts/growth.gd")
 const BattleGrowth := preload("res://scripts/battle_growth.gd")
+const ObjectShots := preload("res://scripts/object_shots.gd")   # 物が弾を止める・守る（#3117・#3118）
 const HIT_IMPACT_ONLY := 4
 const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
@@ -797,6 +798,8 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 			cost.append(v[1])
 			speed.append(v[2])
 		native.set_layer_cells(k + 2, cells, walk, cost, speed)
+	# 壊れた・燃えた・置き換わった物は弾を止めない・守らないので、物の値も送り直す（#3117・#3118）
+	ObjectShots.send(self)
 
 
 # ---------- 動き方（D-01 の 3 章） ----------
@@ -1187,6 +1190,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	native.finish_setup()
 	_initial_squad_count = native.squad_count()
 	send_gates()
+	ObjectShots.send(self)
 	gimmicks = GimmickRunner.new()
 	gimmicks.setup(self, p_gimmicks)
 	# 配置開始時に全件を受け取る。途中に召喚された部隊は末尾へ足す。
@@ -6314,6 +6318,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	_register_kinds()
 	_send_layers()
 	_add_zones()
+	ObjectShots.send(self)   # 地図の切り替えで C++ 側は消えるので、新しい地図の物の値を送る
 	if register_structures:
 		structures.add_types(map, types, type_ids)
 		structures.add_units(map, true)
