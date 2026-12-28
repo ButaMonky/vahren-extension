@@ -389,6 +389,18 @@ float SpriteBatcher::unit_ground(const vx::Unit &u) const {
 	return ground_at(u.pos.x, u.pos.y);
 }
 
+// 橋の下の兵（lv 2）の見せ方（#49）。城壁・家の奥の兵と同じ「影絵」をそのまま使う：
+//  ・影絵は「物より後に描かれ、画素ごとの奥行きで物の方が手前」の所に出る（sprite_batch.gdshader の種類 0）。
+//    橋の下の兵は、そのままの順では手前の橋のマスの絵に上から塗られて消えるので、
+//    橋のマスの絵が兵に届く分（橋の上の面の高さ＋1マス）だけ、描く順を後ろへ回す（この関数）。
+//  ・比べる奥行きは「何よりも奥」（詰める値 0）にして、深度の絵のある所はどこでも影絵にする（update の中）。
+//    橋の下の兵の絵は、ほぼ全部が橋の絵の中に入るので、兵の絵全体が影絵になる。足元の影は描かない。
+//  ・lv 0・1 の兵、動かない物、深度の絵は今までと同じ（下を通れる橋の無い地図は何も変わらない）。
+float SpriteBatcher::under_reach(const vx::Unit &u, float gh) const {
+	const float top = ground_at(u.pos.x, u.pos.y);   // このマスの橋の上の面
+	return 1.0f + std::max(0.0f, top - gh) * step_px / hh;
+}
+
 // 描画側（battle_view.gd の renderer.ground_at）と同じ計算：上の角と下の角を結ぶ線で2枚の三角形に分ける
 float SpriteBatcher::ground_at(float cx, float cy) const {
 	int x = (int)std::floor(cx), y = (int)std::floor(cy);
@@ -502,7 +514,11 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		if (u.fixed) {
 			continue;   // 建物のユニットは絵を持たない（物の絵が表示される）。体力バーだけ出す
 		}
-		keys.push_back(((uint64_t)((u.pos.x + u.pos.y) * 64.0f) << 24) | (uint64_t)(ns + i));
+		float order = u.pos.x + u.pos.y;
+		if (u.lv == 2) {
+			order += under_reach(u, gh);   // 橋の下の兵は、上に重なる橋のマスの絵より後に描く（影絵で見せるため）
+		}
+		keys.push_back(((uint64_t)(order * 64.0f) << 24) | (uint64_t)(ns + i));
 	}
 	std::sort(keys.begin(), keys.end());
 
@@ -528,7 +544,8 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		}
 		size_t ui = i - ns;
 		const vx::Unit &u = b.units[ui];
-		float depth = u.pos.x + u.pos.y;
+		// 橋の下の兵は、深度の絵のどれよりも奥として比べる（詰めた値が 0 になる）→ 影絵、足元の影は消える
+		float depth = u.lv == 2 ? -bias : u.pos.x + u.pos.y;
 		int ki = unit_kind[u.type * 2 + (u.team & 1)];
 		// 石化（原作どおり、石の絵を体の大きさに伸ばして描く）：差し替えの絵があれば、動きの部品も鏡写しもやめて1枚だけ描く。
 		bool stoned = false;
