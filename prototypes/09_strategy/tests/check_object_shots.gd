@@ -6,12 +6,16 @@
 # ・マスの値を作る係（object_shots.gd）：高さ・歩ける物・壊れた物・浮かせた物。
 # ・CPU の弓の狙い：一番近い敵が壁の向こうなら、線の通る敵を撃つ。線の通る敵がいなければ、攻めて行く弓は
 #   壁の切れ目を回って進み、壁に撃ち続けない（止められた弾の数 get_shots_blocked で数える）。
+# ・複数の技を持つ兵（近接＋弓）・原作式の技の兵も同じ（狙いを決めるとき、線を見る技をまとめて見る）。
+#   原作式の弾そのものは物に止められないので、壁の向こうの敵に当たった回数で数える。
 extends SceneTree
 
 const BattleMap := preload("res://scripts/battle_map.gd")
 const Data := preload("res://scripts/data_loader.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
 const ObjectShots := preload("res://scripts/object_shots.gd")
+const SquadAuthoring := preload("res://scripts/strategy/squad_authoring.gd")
+const Skill := preload("res://scripts/combat_skill.gd")
 
 const BLUE := Vector2i(3, 6)
 const RED := Vector2i(8, 6)
@@ -40,6 +44,7 @@ func _initialize() -> void:
 	_check(cover.blue_first > 0.0 and is_equal_approx(cover.blue_first, open.blue_first),
 		"土嚢の前で撃っている側（青）は減らない（%.2f）" % cover.blue_first)
 	_check_aim()
+	_check_aim_skills()
 	print("物が弾を止める・守る：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
@@ -121,7 +126,42 @@ func _check_aim() -> void:
 		"攻めて行く弓は壁を回って進み、線が通ってから撃つ（当てた %d 回・止められた弾 %d）" % [walk.hits_on[1], walk.blocked])
 
 
-# 戦闘を ticks 刻み回し、ユニットごとの当てられた回数と、止められた弾の数を返す
+# 複数の技を持つ兵（近接＋弓）と原作式の矢の兵の狙い。x=5 の y=0〜7 に blocks_shots の壁（_check_aim と同じ）
+func _check_aim_skills() -> void:
+	var gap_wall: Array = []
+	for y in 8:
+		gap_wall.append({"id": "test_shot_wall", "x": 5, "y": y})
+	var stab := Skill.spear("短い突き")
+	stab.reach = 1.0
+	var part := {"func": "missile", "str": {"type": "attack", "pct": 50}, "check": 600, "speed": 6, "w": 8, "h": 8, "range": 600}
+	var skills := {"px_stab": stab, "px_arrow": Skill.homing_shot("遠矢"),
+		"px_classic": {"name": "原作式の矢", "kind": "classic", "entry": "p", "parts": {"p": part}}}
+	var cases := [
+		["近接＋弓の兵", {"battle_skill": "px_stab", "battle_extra_skills": ["px_arrow"]}],
+		["原作式の矢の兵", {"battle_skill": "px_classic"}],
+	]
+	for c: Array in cases:
+		var person: Dictionary = c[1]
+		var shooter := {"team": 0, "leader": "archer", "x": 3, "y": 3, "facing": [1, 0], "troops": [], "hold": true}
+		SquadAuthoring.apply_person(shooter, person, skills, {}, {})
+		var pick := _run_aim(gap_wall, [shooter,
+			{"team": 1, "leader": "archer", "x": 7, "y": 3, "facing": [-1, 0], "troops": [], "hold": true},
+			{"team": 1, "leader": "archer", "x": 3, "y": 9, "facing": [0, -1], "troops": [], "hold": true},
+		], 150)
+		_check(pick.hits_on[1] == 0 and pick.hits_on[2] > 0 and pick.blocked == 0,
+			"%s は壁の向こうの近い敵ではなく、線の通る遠い敵を撃つ（近 %d・遠 %d 回・止められた弾 %d）" % [c[0], pick.hits_on[1], pick.hits_on[2], pick.blocked])
+		var walker := shooter.duplicate(true)
+		walker.x = 2
+		walker.hold = false
+		var walk := _run_aim(gap_wall, [walker,
+			{"team": 1, "leader": "archer", "x": 8, "y": 3, "facing": [-1, 0], "troops": [], "hold": true},
+		], 900)
+		_check(walk.hits_on[1] > 0 and walk.blocked <= 2 and walk.through_wall == 0,
+			"攻めて行く%s は壁を回って進み、線が通ってから撃つ（当てた %d 回・止められた弾 %d・壁越しに当たった %d）" % [c[0], walk.hits_on[1], walk.blocked, walk.through_wall])
+
+
+# 戦闘を ticks 刻み回し、ユニットごとの当てられた回数と、止められた弾の数を返す。
+#   through_wall：撃った人と当たった相手の間の線が x=5 の壁（y=0〜7）を通る当たり（原作式の弾は物に止められないので数える）
 func _run_aim(objects: Array, squads: Array, ticks: int) -> Dictionary:
 	var raw := BattleMap.blank_dict(16, 12)
 	raw.objects = objects
@@ -131,13 +171,22 @@ func _run_aim(objects: Array, squads: Array, ticks: int) -> Dictionary:
 	sim.setup(map, {"squads": squads}, data.units, data.rules, 7, [], data.effects, data.move_types)
 	sim.want_events = true
 	var hits_on := {}
+	var through_wall := 0
 	for k in squads.size(): hits_on[k] = 0
 	for t in ticks:
 		sim.step()
 		for e: Dictionary in sim.events:
-			if e.type == "hit" and hits_on.has(e.to): hits_on[e.to] += 1
+			if e.type != "hit" or not hits_on.has(e.to): continue
+			hits_on[e.to] += 1
+			if e.from == 0 and _crosses_wall(sim.pos[0], sim.pos[e.to]): through_wall += 1
 	var counts: bool = sim.native.has_method("get_shots_blocked")
-	return {"hits_on": hits_on, "blocked": int(sim.native.get_shots_blocked()) if counts else -1}
+	return {"hits_on": hits_on, "blocked": int(sim.native.get_shots_blocked()) if counts else -1, "through_wall": through_wall}
+
+
+# a から b への線が x=5 の列（y=0〜7 の壁）を横切るか
+static func _crosses_wall(a: Vector2, b: Vector2) -> bool:
+	if (a.x < 5.5) == (b.x < 5.5): return false
+	return a.y + (b.y - a.y) * (5.5 - a.x) / (b.x - a.x) < 8.0
 
 
 # マスの値：高さ（低い物は 3）・歩ける物は 1・壊れた物は止めない・浮かせた物は数えない・遮蔽の割合

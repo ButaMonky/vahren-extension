@@ -5,6 +5,8 @@
 // 道探し（下をくぐる・上を渡る・下の面から出発）、歩き（lv の移り変わり）、近接と押し合い、橋が壊れたとき、途中保存を確かめる。
 // 続き：弾の高さ（橋の下は地面から撃つ・橋の板が上と下の間の弾を止める）、下の面の区域、
 //   近接の部隊が橋の上の敵の真下で立ち止まらない（兵が隊長の面まで歩く・行けない橋の上の敵は狙わない）。
+// 続き：跳ね返り・貫通の弾は撃った時の高さと面を持つ（橋の下から撃てば地面の高さ・橋の上の兵には当たらない、
+//   撃った人が動いても高さは変わらない、途中保存に入る）。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -268,6 +270,118 @@ static void check_shot_heights() {
 	CHECK(ground_hits > 0 && deck_hits == 0 && w.b.shots_blocked == blocked_before && archer.lv == 2, msg);
 }
 
+// 跳ね返り・貫通の弾を1発撃って 20 刻み回す。撃つ人（10.5, 7.5）は動かない兵（技は撃たない）で、弾は直に撃たせる。
+//   敵：南の岸の地面（10.5, 13.5）、橋の上（14.5, 7.5、deck_enemy のときだけ）、橋の下（16.5, 7.5）。
+//   wall なら地面の (10, 10) に低い壁（高さ 6）。move_after なら撃った後に撃つ人を北の岸へ動かす。
+//   checkpoint なら撃った後に途中保存し、弾の高さを壊してから読み戻す。
+struct LaunchSetup {
+	bool ricochet = true;
+	int lv = 2;
+	Vec2 facing = Vec2(0, 1);
+	bool wall = false, deck_enemy = true, move_after = false, checkpoint = false;
+};
+struct LaunchRun { int ground = 0, deck = 0, under = 0, blocked = 0; };
+
+static LaunchRun run_launch(const LaunchSetup &s) {
+	World w;
+	Battle &b = w.b;
+	std::vector<int> hts(W * H, 0);
+	std::vector<uint8_t> walk(W * H, 1);
+	std::vector<int> mc(W * H, 10);
+	std::vector<uint32_t> te(W * H, 0);
+	for (int x = 0; x < W; x++) hts[Y * W + x] = deck_height(x);
+	b.set_map(W, H, hts, walk, mc, te);
+	b.rules.damage_random = 0;
+	UnitType idle; idle.hp = 100; idle.atk = 0; idle.reach = 0.3f; idle.speed = 2.0f; idle.cooldown = 1000;
+	UnitType shot = idle; shot.atk = 10; shot.ranged = true; shot.reach = 8.0f;
+	if (s.ricochet) {
+		shot.ricochet.speed = 20; shot.ricochet.distance = 15; shot.ricochet.max_bounces = 0;
+	} else {
+		shot.piercing.speed = 20; shot.piercing.distance = 15;
+	}
+	const int ti = b.add_unit_type(idle), ts = b.add_unit_type(shot);
+	b.begin(1);
+	const int sa = b.add_squad(0, ti, Vec2(10.5f, Y + 0.5f), s.facing);
+	const int sg = b.add_squad(1, ti, Vec2(10.5f, 13.5f), Vec2(0, -1));
+	const int sd = s.deck_enemy ? b.add_squad(1, ti, Vec2(14.5f, Y + 0.5f), Vec2(-1, 0)) : -1;
+	const int su = b.add_squad(1, ti, Vec2(16.5f, Y + 0.5f), Vec2(-1, 0));
+	for (int q : { sa, sg, sd, su }) if (q >= 0) b.set_squad_hold(q, true);
+	b.finish_setup();
+	send_under(b);
+	Unit &shooter = b.units[b.squads[sa].leader];
+	const int ground = b.squads[sg].leader, deck = sd >= 0 ? b.squads[sd].leader : -1, under = b.squads[su].leader;
+	shooter.lv = s.lv;
+	b.units[under].lv = 2;
+	b.build_grid();
+	if (s.wall) {
+		std::vector<uint8_t> block(W * H, 0), cover(W * H, 0);
+		block[10 * W + 10] = 6;
+		b.set_shot_grid(block, cover);
+	}
+	shooter.set_facing(s.facing);
+	b.launch_projectile(shooter, -1, b.types[ts], ts);
+	if (s.move_after) {
+		shooter.pos = Vec2(10.5f, 3.5f);
+		shooter.lv = 0;
+		b.build_grid();
+	}
+	if (s.checkpoint) {
+		const std::vector<uint8_t> bytes = b.capture_checkpoint();
+#ifndef BEFORE_AIM_TEST   // 変える前のコード（-DBEFORE_AIM_TEST、前と後の比べ用）には弾の高さが無い
+		for (RicochetShot &r : b.ricochets) { r.eye = 99; r.layer = 0; }
+		for (PiercingShot &p : b.piercings) { p.eye = 99; p.layer = 0; }
+#endif
+		CHECK(b.restore_checkpoint(bytes.data(), bytes.size()), "弾が飛んでいる所で途中保存を読み戻せる");
+	}
+	LaunchRun r;
+	for (int i = 0; i < 20; i++) {
+		b.step();
+		for (const Event &e : b.events) {
+			if (e.type != EV_HIT || e.a != shooter.id) continue;
+			if (e.b == ground) r.ground++;
+			if (e.b == deck) r.deck++;
+			if (e.b == under) r.under++;
+		}
+	}
+	r.blocked = b.shots_blocked;
+	return r;
+}
+
+static void check_launch_heights() {
+	char msg[200];
+	const char *names[] = {"跳ね返りの弾", "貫通の弾"};
+	for (int k = 0; k < 2; k++) {
+		LaunchSetup east; east.ricochet = k == 0; east.facing = Vec2(1, 0);
+		const LaunchRun a = run_launch(east);
+		std::snprintf(msg, sizeof msg, "%s：橋の下から東へ撃つと、橋の上の敵には当たらず（%d）橋の下の敵に当たる（%d）", names[k], a.deck, a.under);
+		CHECK(a.deck == 0 && a.under > 0, msg);
+		LaunchSetup south; south.ricochet = k == 0;
+		const LaunchRun g = run_launch(south);
+		std::snprintf(msg, sizeof msg, "%s：橋の下から南の岸の敵へは板の下を通って当たる（%d）", names[k], g.ground);
+		CHECK(g.ground > 0 && g.blocked == 0, msg);
+		LaunchSetup low = south; low.wall = true;
+		const LaunchRun l = run_launch(low);
+		std::snprintf(msg, sizeof msg, "%s：橋の下からは地面の高さで飛ぶので、地面の低い壁に止められる（当たり %d・止められた弾 %d）", names[k], l.ground, l.blocked);
+		CHECK(l.ground == 0 && l.blocked == 1, msg);
+		LaunchSetup top = low; top.lv = 1;
+		const LaunchRun t = run_launch(top);
+		std::snprintf(msg, sizeof msg, "%s：同じ所でも橋の上から撃てば低い壁を越える（%d）", names[k], t.ground);
+		CHECK(t.ground > 0 && t.blocked == 0, msg);
+		LaunchSetup over = east; over.lv = 1; over.deck_enemy = false;
+		const LaunchRun o = run_launch(over);
+		std::snprintf(msg, sizeof msg, "%s：橋の上から撃つと、橋の下の敵には当たらない（%d）", names[k], o.under);
+		CHECK(o.under == 0, msg);
+		LaunchSetup moved = low; moved.move_after = true;
+		const LaunchRun m = run_launch(moved);
+		std::snprintf(msg, sizeof msg, "%s：撃った人が橋の下から出ても、弾は撃った時の高さのまま（当たり %d・止められた弾 %d）", names[k], m.ground, m.blocked);
+		CHECK(m.ground == 0 && m.blocked == 1, msg);
+		LaunchSetup saved = low; saved.checkpoint = true;
+		const LaunchRun c = run_launch(saved);
+		std::snprintf(msg, sizeof msg, "%s：弾の高さは途中保存に入る（読み戻しても止められる：当たり %d・止められた弾 %d）", names[k], c.ground, c.blocked);
+		CHECK(c.ground == l.ground && c.blocked == l.blocked, msg);
+	}
+}
+
 // 下の面の区域：坂の無い橋の上は橋の下から行けない。橋が壁のように南北を分けても、下をくぐれば南北は同じ区域。
 static void check_regions() {
 	{
@@ -389,6 +503,7 @@ int main() {
 	check_break();
 	check_plain();
 	check_shot_heights();
+	check_launch_heights();
 	check_regions();
 	check_troops_climb();
 	std::printf("%s\n", fails ? "失敗あり" : "すべて成功");

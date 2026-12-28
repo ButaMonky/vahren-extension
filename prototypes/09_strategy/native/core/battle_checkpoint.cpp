@@ -351,6 +351,12 @@ struct BattleCheckpoint {
 				for (auto &u : b.units) io(u.face_path, u.face_path_i, u.face_path_tick);
 			}
 		}
+		// 貫通・跳ね返りの弾の、撃った時の線の高さと面（#3117・#49）。物か下を通れる橋がある戦闘だけ書く
+		//   （無い戦闘の保存の中身は変えない）。版35の末尾に足しただけ（版は上げない）。
+		if (io.version >= 35 && (!b.shot_block.empty() || !b.under_cells.empty())) {
+			for (auto &shot : b.piercings) io(shot.eye, shot.layer);
+			for (auto &shot : b.ricochets) io(shot.eye, shot.layer);
+		}
 	}
 
 	struct Writer {
@@ -731,8 +737,11 @@ struct BattleCheckpoint {
 							? type.homing_child.speed <= 0 : type.child_option(shot.child_slot) == nullptr)) return false;
 			}
 		}
+		// 撃った時の線の高さと面（#3117・#49）
+		const auto bad_launch = [](float eye, int layer) { return !std::isfinite(eye) || layer < 0 || layer > 2; };
 		for (const PiercingShot &shot : b.piercings) {
-			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.hit_count < 0 || shot.hit_count > PIERCING_SHOT_MAX_HITS) return false;
+			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.hit_count < 0 || shot.hit_count > PIERCING_SHOT_MAX_HITS
+					|| bad_launch(shot.eye, shot.layer)) return false;
 			const PiercingDef *def = shot.cast_profile >= 0 ? &b.types[shot.cast_profile].piercing : nullptr;
 			const bool repeated = def && def->rehit_distance > 0;
 			if (repeated != bool(shot.hit_distances)) return false;
@@ -751,7 +760,8 @@ struct BattleCheckpoint {
 			}
 		}
 		for (const RicochetShot &shot : b.ricochets) {
-			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.bounces_left < 0 || shot.bounces_left > RICOCHET_SHOT_MAX_BOUNCES) return false;
+			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.bounces_left < 0 || shot.bounces_left > RICOCHET_SHOT_MAX_BOUNCES
+					|| bad_launch(shot.eye, shot.layer)) return false;
 		}
 		for (const ChainShot &shot : b.chains) {
 			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || !index(shot.target, nu)
