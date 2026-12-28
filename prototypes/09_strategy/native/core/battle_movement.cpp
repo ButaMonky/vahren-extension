@@ -54,7 +54,8 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	}
 	int nc = cidx(np);
 	if (nc != c && !u.fly) {
-		int up = has_under() ? rise_to(u, c, nc) : hts[nc] - hts[c];   // 橋の上と下（#49）は立つ面の高さの差
+		// 橋の上と下（#49）：下を通れるマスに出入りするときだけ、立つ面の高さの差を使う
+		int up = has_under() && (under_of[c] >= 0 || under_of[nc] >= 0) ? rise_to(u, c, nc) : hts[nc] - hts[c];
 		if (up > 0) {
 			np = u.pos + dir * (step_len * rules.uphill_speed);
 		} else if (up < 0) {

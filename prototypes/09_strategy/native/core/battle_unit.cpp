@@ -25,7 +25,7 @@ void Battle::build_grid() {
 		int g = cidx(u.pos);
 		next[i] = head[g];
 		head[g] = i;
-		if (layered) {
+		if (layered && (under_of[g] >= 0 || u.lv != 0)) {
 			settle_layer(u, g, u.h);
 			u.h = floor_h(u, g);
 		} else {

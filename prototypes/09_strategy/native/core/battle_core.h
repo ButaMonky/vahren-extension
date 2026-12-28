@@ -1408,7 +1408,8 @@ private:
 	int rise_to(const Unit &u, int c, int nc) const;
 	// c から nc へ1歩進めるなら、進んだ後の lv（0〜2）を返す。進めなければ -1。下を通れる橋が無ければ step_ok と同じ。
 	int try_step(const Unit &u, int c, int nc) const {
-		if (!has_under() || u.fly) return step_ok_plain(u, c, nc) ? 0 : -1;
+		// 下を通れる橋が無い・飛ぶ・どちらのマスも下を通れるマスでない：今までと同じ（lv は 0）
+		if (!has_under() || u.fly || (under_of[c] < 0 && under_of[nc] < 0)) return step_ok_plain(u, c, nc) ? 0 : -1;
 		return step_layer(u, c, nc);
 	}
 	void settle_layer(Unit &u, int g, int prev_h);
