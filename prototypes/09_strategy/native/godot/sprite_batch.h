@@ -78,6 +78,7 @@ class SpriteBatcher : public RefCounted {
 	PackedFloat32Array buf, bar_buf;
 
 	float unit_ground(const vx::Unit &u) const;   // ユニットの足元の高さ（橋の下は下の面、#49）
+	float under_reach(const vx::Unit &u, float gh) const;   // 橋の下の兵を、描く順でどれだけ後ろへ回すか（#49）
 	float ground_at(float cx, float cy) const;
 	void body_xy(const vx::Unit &u, float &x, float &y) const;
 	void put_line(float *w, float ax, float ay, float bx, float by, float width, const float col[4]) const;
