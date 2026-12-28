@@ -12,6 +12,7 @@ var zoom := 3.0
 var background := "dark"
 var show_soldier := false
 var show_strip := false
+var show_render := false         # 表示の検査を重ねる（絵の色のある範囲・占めるマスの手前の角・遮蔽の余裕・前後の基準）
 var dir := 0                     # 下見の向き
 var look := ""                   # 下見の見た目（季節・時間・天気。空ならふだん）
 var _import_look := ""
@@ -60,7 +61,7 @@ func toolbar() -> HFlowContainer:
 		background = String(bg.get_item_metadata(i))
 		maker._preview.queue_redraw())
 	bar.add_child(bg)
-	for spec in [["ObjectMakerSoldier", "兵の大きさ", "show_soldier"], ["ObjectMakerStrip", "状態を並べる", "show_strip"]]:
+	for spec in [["ObjectMakerSoldier", "兵の大きさ", "show_soldier"], ["ObjectMakerStrip", "状態を並べる", "show_strip"], ["ObjectMakerRenderCheck", "表示の検査", "show_render"]]:
 		var c := CheckBox.new()
 		c.name = spec[0]
 		c.text = spec[1]
