@@ -243,6 +243,8 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		resolve_backdrop(map_data, map_path)
 		ObjectLoops.attach_origin(map_data, map_path)
 		TerrainAssets.attach_origin(map_data, map_path)
+		# 試しの戦場の地図をファイルに書いて開いたとき（検査用の地図など）も、同梱の定義を使う
+		if bool(map_data.get("_object_trial", false)): preview_objects = take_preview_objects(map_data)
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
 	var aliases := TerrainAssets.aliases_for(map_data)
 	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {}), aliases) + load_gimmicks(stage.get("extra_gimmicks", []), {}, aliases)

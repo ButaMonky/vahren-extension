@@ -12,7 +12,7 @@ static var _texture: Texture2D
 
 var view
 var _layer: CanvasLayer
-var _rows: Array = []   # [置いた物, 絵, 揺れの位相]
+var _rows: Array = []   # [置いた物, 絵, 揺れの位相, 重なりで弱める割合]
 
 
 # 定義の light を読み、欠けた欄を既定で埋める。明かりの無い物は空。
@@ -80,7 +80,43 @@ func rebuild() -> void:
 		s.use_parent_material = true
 		s.visible = false
 		add_child(s)
-		_rows.append([ob, s, float((int(ob.x) * 31 + int(ob.y) * 17) % 97) * 0.37])
+		_rows.append([ob, s, float((int(ob.x) * 31 + int(ob.y) * 17) % 97) * 0.37, 1.0])
+	_soften_crowds(defs)
+
+
+# 明かりが密に並ぶと足し算で真っ白になるので、重なる明かりの数に合わせて一つずつを弱める。
+# 重なりの重み w = 1 − 距離 /（半径の和）の合計を n として、強さに 1/√(1+n) を掛ける（下限 0.35）。
+# 近くだけを調べるため、4 マスの升に分けて隣の升まで見る
+func _soften_crowds(defs: Dictionary) -> void:
+	var cells := {}
+	var info: Array = []
+	for i in _rows.size():
+		var ob: Dictionary = _rows[i][0]
+		var light := light_of(ob.def)
+		if light.is_empty():
+			for id: Variant in (ob.def.get("transitions", {}) as Dictionary).values():
+				if defs.has(id) and not light_of(defs[id]).is_empty():
+					light = light_of(defs[id])
+					break
+		var pos := Vector2(float(ob.x) + float(ob.get("dx", 0.0)), float(ob.y) + float(ob.get("dy", 0.0)))
+		var r := float(light.get("radius", 3.0))
+		info.append([pos, r])
+		var key := Vector2i(floori(pos.x / 4.0), floori(pos.y / 4.0))
+		if not cells.has(key): cells[key] = []
+		(cells[key] as Array).append(i)
+	for i in _rows.size():
+		var pos: Vector2 = info[i][0]
+		var r: float = info[i][1]
+		var key := Vector2i(floori(pos.x / 4.0), floori(pos.y / 4.0))
+		var n := 0.0
+		var reach := ceili(r * 2.0 / 4.0) + 1
+		for gy in range(-reach, reach + 1):
+			for gx in range(-reach, reach + 1):
+				for j: int in cells.get(key + Vector2i(gx, gy), []):
+					if j == i: continue
+					var d := pos.distance_to(info[j][0])
+					n += maxf(0.0, 1.0 - d / (r + float(info[j][1])))
+		_rows[i][3] = maxf(0.35, 1.0 / sqrt(1.0 + n))
 
 
 static func _may_light(def: Dictionary, defs: Dictionary) -> bool:
@@ -107,7 +143,7 @@ func update_lights(darkness: float, time: float) -> void:
 			continue
 		var phase: float = row[2]
 		var flick := 0.5 + 0.5 * sin(time * 11.0 + phase) * sin(time * 7.3 + phase * 2.0)
-		var a := intensity(light, darkness, flick)
+		var a := intensity(light, darkness, flick) * float(row[3])
 		s.visible = a > 0.005
 		if not s.visible: continue
 		var p: Vector2 = view._object_render_anchor(ob)

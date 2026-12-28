@@ -2135,6 +2135,15 @@ func _build_atlas() -> void:
 		_register_object_art(ob, obj_slot, images)
 	for child in sim.map.child_objects:
 		_register_object_art(child, obj_slot, images)
+	# 看板の文字（object_signs.gd）：文字と見た目ごとに一枚の絵。物と同じ並べ方で描き、手前の物に隠れる
+	for ob in sim.map.objects:
+		var s: Dictionary = SignLayer.sign_of(ob.def, ob)
+		if s.is_empty(): continue
+		var skey := SignLayer.key_of(s)
+		if obj_slot.has(skey): continue
+		var art: Array = SignLayer.image_of(s)
+		obj_slot[skey] = images.size()
+		images.append([art[0], art[1]])
 	# 棚に並べるように詰める（横幅は atlas_width で決める、高さは足りるだけ）
 	var aw := atlas_width(images.map(func(e: Array) -> Vector2i: return (e[0] as Image).get_size()))
 	var x0 := 1
@@ -2290,8 +2299,21 @@ func _add_statics() -> void:
 		var box := solid_box(ob)
 		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
 			batcher.set_last_static_order(box.x + box.y - 0.6)
+		_add_sign_static(ob, p, depth, margin)
 	_add_child_statics()
 	_send_no_reveal()
+
+
+# 看板の文字：物のすぐ後に、物と同じ奥行きで描く（奥の家の看板は手前の家に隠れる）。壊れた物には出さない
+func _add_sign_static(ob: Dictionary, p: Vector2, depth: float, margin: float) -> void:
+	if not ob.def.has("sign") or ObjectStates.art_state(ob) in ["broken", "burnt"]: return
+	var s: Dictionary = SignLayer.sign_of(ob.def, ob)
+	if s.is_empty(): return
+	var skey := SignLayer.key_of(s)
+	if not _obj_slot.has(skey): return
+	var center: Vector2 = SignLayer.image_of(s)[1]
+	var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(sim.map.object_lift(ob))) + (s.offset as Vector2) - center
+	batcher.add_static(_kind_of[_obj_slot[skey]], at, depth + 0.01, margin)
 
 
 # 物に付けた子の物（object_children.gd）：親のすぐ手前の奥行きで描く。出す条件（夜だけ・壊れた後など）に合う子だけ
@@ -2847,6 +2869,9 @@ func batch_has_all_objects() -> bool:
 		if ob["def"].get("scenery", false) and ob.get("state", "") == "broken": continue
 		if not _obj_slot.has(ob_key(ob)):
 			return false
+		if ob.def.has("sign"):
+			var s: Dictionary = SignLayer.sign_of(ob.def, ob)
+			if not s.is_empty() and not _obj_slot.has(SignLayer.key_of(s)): return false
 	return true
 
 

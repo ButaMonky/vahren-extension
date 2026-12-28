@@ -24,6 +24,13 @@ func _initialize() -> void:
 	_check(String(m.height[0]).substr(0, 2) == "04" and String(m.height[0]).substr(2 * 21, 2) != "04", "段差の地面")
 	var stack := Trial.build("town_house_red", house, {"layout": "stack"}, defs, Library.ROOT, "共通")
 	_check(stack.objects.size() == 2 and stack.objects[0].id == Trial.stand_id(defs) and Trial.stand_id(defs) != "", "重ねるときは台を先に置く（%s）" % Trial.stand_id(defs))
+	var many := Trial.build("town_house_red", house, {"layout": "many", "time": "evening", "season": "winter"}, defs, Library.ROOT, "共通")
+	_check(many.objects.size() >= 12 and many.season == "winter" and many.gimmicks.has("trial_night"), "たくさん並べる・夕方・冬（%d 個）" % many.objects.size())
+	var cells := {}
+	for o in many.objects:
+		for dy in 2:
+			for dx in 2: cells[Vector2i(int(o.x) + dx, int(o.y) + dy)] = true
+	_check(cells.size() == many.objects.size() * 4, "たくさん並べても物どうしが重ならない")
 	var water := Trial.build("town_house_red", house, {"ground": "water"}, defs, Library.ROOT, "共通")
 	_check(water.terrain_palette.has("w") and String(water.terrain[8]).contains("w"), "まわりが水")
 	# 保存前の定義の受け渡し

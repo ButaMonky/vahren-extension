@@ -12,15 +12,16 @@ const CENTER := Vector2i(10, 8)
 
 const OPTIONS := {
 	"ground": [["平らな草地", "flat"], ["段差のある地面", "steps"], ["まわりが水", "water"]],
-	"time": [["昼", "day"], ["夜（明かりを見る）", "night"]],
+	"time": [["昼", "day"], ["夕方", "evening"], ["夜（明かりを見る）", "night"]],
+	"season": [["季節なし", ""], ["春", "spring"], ["夏", "summer"], ["秋", "autumn"], ["冬", "winter"]],
 	"weather": [["晴れ", "clear"], ["雨", "rain"], ["雪", "snow"], ["嵐", "storm"]],
-	"layout": [["一つ置く", "one"], ["三つ並べる", "row"], ["台の上に重ねる", "stack"]],
+	"layout": [["一つ置く", "one"], ["三つ並べる", "row"], ["台の上に重ねる", "stack"], ["たくさん並べる（5×4）", "many"]],
 	"damage": [["被害なし（兵が歩くだけ）", "none"], ["少しずつ被害を与える", "slow"], ["すぐ壊す", "fast"]],
 }
 
 
 static func defaults() -> Dictionary:
-	return {"ground": "flat", "time": "day", "weather": "clear", "layout": "one", "damage": "none"}
+	return {"ground": "flat", "time": "day", "season": "", "weather": "clear", "layout": "one", "damage": "none"}
 
 
 # 試しの戦場の地図。defs：置ける物の定義（台に使う足場の物を探す）。root・world：保存前の定義の絵を探す場所
@@ -31,6 +32,15 @@ static func build(id: String, draft: Dictionary, options: Dictionary, defs: Dict
 	m["world"] = world
 	var places: Array[Vector2i] = [CENTER]
 	if o.layout == "row": places = [CENTER + Vector2i(-4, 0), CENTER, CENTER + Vector2i(4, 0)]
+	if o.layout == "many":
+		# 煙・明かり・看板を持つ物を大量に置いたときの重さと重なりを見る。物の大きさに合わせて間を空ける
+		var size := Vector2i(_size(draft))
+		var step := Vector2i(maxi(2, size.x + 1), maxi(2, size.y + 1))
+		places = []
+		for gy in 4:
+			for gx in 5:
+				var p := Vector2i(2, 2) + Vector2i(gx * step.x, gy * step.y)
+				if p.x + size.x < W - 1 and p.y + size.y < H - 1: places.append(p)
 	match String(o.ground):
 		"steps":
 			# 右へ 3 段上がる（段の境目で物が宙に浮かないか、高い所の物が手前に描かれるか）
@@ -56,6 +66,10 @@ static func build(id: String, draft: Dictionary, options: Dictionary, defs: Dict
 	var scripts := {}
 	if o.time == "night":
 		scripts["trial_night"] = {"name": "夜", "start": {"type": "time", "t": 0}, "tracks": [{"type": "screen", "darken": [[0.0, 0.75], [9999.0, 0.75]]}]}
+	elif o.time == "evening":
+		# 夕方：見た目の夕方（暗さ 0.15〜0.35）に入る暗さ
+		scripts["trial_night"] = {"name": "夕方", "start": {"type": "time", "t": 0}, "tracks": [{"type": "screen", "darken": [[0.0, 0.25], [9999.0, 0.25]]}]}
+	if String(o.season) != "": m["season"] = String(o.season)
 	if o.damage != "none":
 		var tracks: Array = []
 		var dps := 25.0 if o.damage == "slow" else 400.0
