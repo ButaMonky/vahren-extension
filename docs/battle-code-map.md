@@ -42,8 +42,8 @@
 | `battle_unit.cpp` | 1体の行動（近くの敵を探す・攻撃を始める・技の予約・歩き方の選び分け） | `update_unit` |
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
-| `battle_under.cpp` | 橋の上と下の足場（下を通れる橋、#49）。下を通れるマスだけに「下の面」を持たせ、ユニットの lv（0 ふつう・1 橋の上・2 橋の下）を決める。橋の上と下は直接つながず、押し合い・近接の攻撃もしない。橋が壊れたときの落ち方。決まりはファイルの頭 | `set_under_grid`・`step_layer`・`build_under`・`resolve_under_falls` |
-| `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`shot_block_distance`・`shot_cover_factor` |
+| `battle_under.cpp` | 橋の上と下の足場（下を通れる橋、#49）。下を通れるマスだけに「下の面」を持たせ、ユニットの lv（0 ふつう・1 橋の上・2 橋の下）を決める。橋の上と下は直接つながず、押し合い・近接の攻撃もしない。橋が壊れたときの落ち方。下の面の区域の番号（下の面でつながる区域は同じ番号）。立つ面が隊長と違う兵が隊長の面まで歩く道（Ex）。決まりはファイルの頭 | `set_under_grid`・`step_layer`・`build_under`・`build_under_regions`・`follow_leader_face`・`resolve_under_falls` |
+| `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。橋の下の兵は地面の高さから撃ち、橋の上と下の間は橋の板が止める（#49）。CPU の弓が狙いを決めるときに線を1本見る（止まるなら線の通る敵へ）。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`shot_block_distance`・`shot_block_units`・`aim_line_clear`・`shot_cover_factor` |
 | `battle_combat.h`・`battle_combat*.cpp` | **能力の計算の型**（ステータスとダメージの式）。`_ex`＝今の Ex 式、`_vt`＝原作式。本体は型に「ダメージは？」「行動の回か？」と聞く | `Battle::combat` |
 | `battle_damage.cpp` | 攻撃の当たり（`attack`）、原作式の能力の細かい計算（vt_*）、倒れる | `attack`・`vt_damage_of` |
 | `battle_effects.cpp` | 効果（毒・速さ上げなど時間で消える状態） | `apply_effect`・`update_effects` |
@@ -133,7 +133,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | したいこと | まず見る所 | 足し方の要点 |
 |---|---|---|
 | **CPU の思考パターンを足す** | `battle_tactics.h`（差し込み口の一覧と手順）、手本は `battle_tactics_ex.cpp` | `MOVE_STYLE_*` に番号を1つ → 新しいファイルに型（部隊の作戦・兵の狙い・歩き方）を書く → friend と `Battle::tactics()` に1行ずつ → `move_styles.gd` の表に名前。既存の型は変えない |
-| 今の Ex の狙い方を変える | `battle_tactics_ex.cpp` | 今は60刻みごとに一番近い敵の部隊。新しい型として足すと元の動きを残せる |
+| 今の Ex の狙い方を変える | `battle_tactics_ex.cpp` | 今は60刻みごとに一番近い敵の部隊。兵は近くの敵（遠くへ撃つ兵は、線が物・橋の板で止まる敵を外す）。新しい型として足すと元の動きを残せる |
 | **戦闘の AI をファイルで足す（作品ごとの戦術）** | `battle_ai_script.gd`（仕様 `BATTLE-AI-SCRIPT.md`） | 作品の Lua の台本で足す（エンジンは変えない）。台本から使える部品を増やすなら、技の Lua の部品は `SHARED` に名前を1つ、AI だけの部品は `methods` と `_reader` に1つずつ |
 | 攻城の判断を変える | `siege_ai.gd` | 選択肢と点数の重みはデータ。選択肢を足すなら `_choose`（点数付け）と `_apply`（命令にする）に足す |
 | 戦略マップの CPU を変える | `strategy/core.gd` の `cpu_next` | 行動の候補を順に調べて1つ返す形 |

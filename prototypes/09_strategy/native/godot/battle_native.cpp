@@ -119,6 +119,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_shot_grid", "block", "cover"), &BattleNative::set_shot_grid);
 	ClassDB::bind_method(D_METHOD("set_under_grid", "cells", "heights", "nm", "walk", "cost", "speed"), &BattleNative::set_under_grid);
 	ClassDB::bind_method(D_METHOD("get_under_count"), &BattleNative::get_under_count);
+	ClassDB::bind_method(D_METHOD("get_shots_blocked"), &BattleNative::get_shots_blocked);
 	ClassDB::bind_method(D_METHOD("get_unit_layers"), &BattleNative::get_unit_layers);
 	ClassDB::bind_method(D_METHOD("set_unit_flags", "id", "fixed", "auto_target"), &BattleNative::set_unit_flags);
 	ClassDB::bind_method(D_METHOD("set_cells", "cells", "heights", "walk", "move_cost", "terrain_effects"), &BattleNative::set_cells);

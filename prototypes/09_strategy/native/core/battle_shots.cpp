@@ -11,10 +11,17 @@ namespace vx {
 
 // 狙う相手へ飛ぶ弾の飛べる距離。発射の時に相手までの線を見て、物（blocks_shots）に止められるならそこまでにする（#3117）。
 //   追いかける弾は途中で曲がるが、線は発射の時の1本だけを見る（弾ごと・刻みごとに調べない）。
-float Battle::shot_reach(Vec2 from, int target, float distance) const {
-	if (shot_block.empty() || target < 0) return distance;
+//   from は撃つ兵（連鎖の弾が飛び移るときは、当たった兵）。線の高さは立つ面の高さ（橋の下 #49 なら地面）。
+//   橋の下が関わる線が板などに当たるなら、相手の体に届く少し手前で終わらせる（相手の立つマスの板も相手の手前にある）。
+float Battle::shot_reach(const Unit &from, int target, float distance) {
+	if (target < 0) return distance;
 	const Unit &aim = units[target];
-	const double blocked = shot_block_between(from, aim.pos, cidx(aim.pos));
+	double blocked = shot_block_units(from, aim);
+	if (!(blocked < std::numeric_limits<double>::infinity())) return distance;
+	if (has_under() && (from.lv == 2 || aim.lv == 2)) {
+		blocked = std::min(blocked, std::max(0.0, (double)from.pos.distance_to(aim.pos) - aim.radius - 0.05));
+	}
+	if (blocked < from.pos.distance_to(aim.pos)) shots_blocked++;
 	return blocked < distance ? (float)blocked : distance;
 }
 
@@ -23,7 +30,7 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 	Vec2 launch_facing = source.facing;
 	ProjectileLaunchKind kind;
 	if (type.homing.speed > 0) {
-		shots.push_back({source.id, target, tick, source.pos, shot_reach(source.pos, target, type.homing.distance), -1, -1, -1, 1, profile});
+		shots.push_back({source.id, target, tick, source.pos, shot_reach(source, target, type.homing.distance), -1, -1, -1, 1, profile});
 		kind = ProjectileLaunchKind::homing;
 	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
 		Vec2 direction = source.facing.normalized();
@@ -49,7 +56,7 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 			kind = ProjectileLaunchKind::ricochet;
 		}
 	} else {
-		chains.push_back({source.id, target, tick, 0, source.pos, shot_reach(source.pos, target, type.chain.distance), {}, profile});
+		chains.push_back({source.id, target, tick, 0, source.pos, shot_reach(source, target, type.chain.distance), {}, profile});
 		kind = ProjectileLaunchKind::chain;
 	}
 	if (type.projectile_muzzle || type.record_projectile_launch) {
@@ -663,9 +670,12 @@ void Battle::launch_instant_beam(const Unit &source, const UnitType &type, int p
 	InstantBeam beam = make_instant_beam(source, type, source.facing);
 	beam.cast_profile = profile;
 	// 物（blocks_shots）に止められる所で光線を切る（#3117）。高さは撃った所の高さのまま。
-	if (!shot_block.empty()) {
-		const double height = hts[cidx(beam.origin)] + SHOT_EYE;
-		beam.distance = std::min(beam.distance, shot_block_distance(beam.origin, beam.direction, beam.distance, height, height, 1, -1));
+	//   橋の下（#49）から撃つ光線は地面の高さで、板（下を通れる橋のマス）の下を通る。
+	if (shot_lines_matter()) {
+		const double height = shot_eye_at(beam.origin, source);
+		const double cut = shot_block_distance(beam.origin, beam.direction, beam.distance, height, height, 1, -1, source.lv == 2);
+		if (cut < beam.distance) shots_blocked++;
+		beam.distance = std::min(beam.distance, cut);
 	}
 	if (beam.distance > 0) {
 		beams.push_back(beam);
@@ -706,11 +716,14 @@ void Battle::advance_piercing_shots() {
 		double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
 		// この刻みに進む分だけ線を見て、物（blocks_shots）に止められるならそこで終わる（#3117）。
 		bool stopped = false;
-		if (!shot_block.empty()) {
-			const double height = hts[cidx(shot.origin)] + SHOT_EYE;
+		if (shot_lines_matter()) {
+			// 橋の下（#49）から撃った人がまだ撃った所にいれば、地面の高さで板の下を通る（shot_eye_at）
+			const bool low = has_under() && source.lv == 2 && cidx(source.pos) == cidx(shot.origin);
+			const double height = shot_eye_at(shot.origin, source);
 			const double blocked = shot.traveled + shot_block_distance(shot.origin + shot.direction * (float)shot.traveled,
-					shot.direction, end - shot.traveled, height, height, 1, -1);
+					shot.direction, end - shot.traveled, height, height, 1, -1, low);
 			if (blocked < end) {
+				shots_blocked++;
 				end = blocked;
 				stopped = true;
 			}
@@ -953,7 +966,7 @@ void Battle::advance_chain_shots() {
 				shot.launched = tick;
 				shot.hop_index++;
 				shot.pos = landing;
-				shot.left = shot_reach(landing, next, def.distance);
+				shot.left = shot_reach(target, next, def.distance);
 			}
 		}
 		chains[kept++] = shot;
@@ -1003,8 +1016,12 @@ void Battle::advance_arc_shots() {
 	for (const ArcShot shot : arcs) {
 		if (tick < shot.impact_tick) {
 			arcs[kept++] = shot;
-		} else if (walk[cidx(shot.landing)] != 2 && !arc_shot_blocked(shot)) {
-			resolve_area_impact(units[shot.source], shot.type, shot.landing, types[shot.type].area_burst.radius);
+		} else if (walk[cidx(shot.landing)] != 2) {
+			if (arc_shot_blocked(shot)) {
+				shots_blocked++;
+			} else {
+				resolve_area_impact(units[shot.source], shot.type, shot.landing, types[shot.type].area_burst.radius);
+			}
 		}
 	}
 	arcs.resize(kept);

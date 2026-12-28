@@ -346,6 +346,10 @@ struct BattleCheckpoint {
 		if (io.version >= 35) {
 			io(b.under_cells, b.under_h, b.under_nm, b.under_walk, b.under_cost, b.under_speed, b.under_fall_pending);
 			for (auto &u : b.units) io(u.lv);
+			// 隊長の面まで歩く兵の道（follow_leader_face）。下の面がある戦闘だけ書く（無い戦闘の保存の中身は変えない）。
+			if (!b.under_cells.empty()) {
+				for (auto &u : b.units) io(u.face_path, u.face_path_i, u.face_path_tick);
+			}
 		}
 	}
 
@@ -516,7 +520,9 @@ struct BattleCheckpoint {
 		}
 		if (std::any_of(b.under_cost.begin(), b.under_cost.end(), bad_cost)) return false;
 		for (float v : b.under_speed) if (!std::isfinite(v) || v < 0.0f) return false;
-		for (const Unit &u : b.units) if (u.lv > 2) return false;
+		for (const Unit &u : b.units) {
+			if (u.lv > 2 || u.face_path_i < 0 || u.face_path_i > (int)u.face_path.size()) return false;
+		}
 		for (const MoveLayer &layer : b.extra) {
 			if (!grid(layer.walk) || !grid(layer.cost) || !grid(layer.speed)
 					|| std::any_of(layer.cost.begin(), layer.cost.end(), bad_cost)) return false;

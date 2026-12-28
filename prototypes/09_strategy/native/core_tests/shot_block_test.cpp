@@ -3,6 +3,8 @@
 // 全部まとめて回すときは native で：bash core_tests/run_all.sh
 // 撃つ人（4.5, 12.5）と敵（12.5, 12.5）の間の x=8 の列に物を置き、弾の種類ごとに止まるか・山なりの弾が低い物を越えるか、
 // 遮蔽のマスで遠くからの攻撃が減るか（近接・反対側の遮蔽では減らないか）を確かめる。
+// 続き（CPU の狙い）：一番近い敵が壁の向こうなら、弓は線の通る敵を狙う。線の通る敵がいなければ壁を回って進み、
+//   壁に撃ち続けない（止められた弾を数える）。山なりの弾は低い壁を越えるので、今までどおり一番近い敵を狙う。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -75,6 +77,76 @@ static Result run(const Setup &s) {
 	return r;
 }
 
+// CPU の狙いの試験。撃つ人（4.5, 12.5）、x=8 の列の wall_from〜wall_to 行に高さ 12 の壁。
+//   near：壁の向こうの近い敵（12.5, 12.5）、far：壁を通らない遠い敵（4.5, 21.5）。
+struct AimSetup {
+	Kind kind = PLAIN;
+	bool far_enemy = true;    // 線の通る遠い敵を置く
+	bool hold = true;         // 撃つ人の部隊はその場で止まる（false なら CPU が攻めて行く）
+	int wall_from = 0, wall_to = 23;
+	int ticks = 60;
+};
+struct AimResult { float near_damage = 0, far_damage = 0; int blocked = 0; };
+
+static AimResult run_aim(const AimSetup &s) {
+	Battle b; const int W = 24, H = 24;
+	std::vector<int> hts(W * H, 0); std::vector<uint8_t> walk(W * H, 1);
+	std::vector<int> mc(W * H, 10); std::vector<uint32_t> te(W * H, 0);
+	for (int y = s.wall_from; y <= s.wall_to; y++) walk[y * W + 8] = 0;   // 壁は通れない
+	b.set_map(W, H, hts, walk, mc, te);
+	b.rules.damage_random = 0;
+	UnitType caster; caster.hp = 1000; caster.atk = 50; caster.reach = 10; caster.ranged = true; caster.cooldown = 0.5f; caster.speed = 2.0f;
+	if (s.kind == HOMING) { caster.homing.speed = 20; caster.homing.distance = 15; }
+	if (s.kind == ARC) { caster.area_burst.windup = 0.3; caster.area_burst.radius = 1.0f; caster.area_burst.arc_height = 4; }
+	UnitType dummy; dummy.hp = 1000; dummy.atk = 0; dummy.speed = 0; dummy.cooldown = 100;
+	const int tc = b.add_unit_type(caster), td = b.add_unit_type(dummy);
+	b.begin(1);
+	const int sc = b.add_squad(0, tc, Vec2(4.5f, 12.5f), Vec2(1, 0));
+	const int sn = b.add_squad(1, td, Vec2(12.5f, 12.5f), Vec2(-1, 0));
+	const int sf = s.far_enemy ? b.add_squad(1, td, Vec2(4.5f, 21.5f), Vec2(0, -1)) : -1;
+	b.set_squad_hold(sc, s.hold);
+	b.set_squad_hold(sn, true);
+	if (sf >= 0) b.set_squad_hold(sf, true);
+	b.finish_setup();
+	std::vector<uint8_t> block(W * H, 0), cover(W * H, 0);
+	for (int y = s.wall_from; y <= s.wall_to; y++) block[y * W + 8] = 12;
+	b.set_shot_grid(block, cover);
+	for (int i = 0; i < s.ticks; i++) b.step();
+	AimResult r;
+	r.near_damage = 1000 - b.units[b.squads[sn].leader].hp;
+	if (sf >= 0) r.far_damage = 1000 - b.units[b.squads[sf].leader].hp;
+	r.blocked = b.shots_blocked;
+	return r;
+}
+
+static void check_aim() {
+	char msg[200];
+	// 弓：近い敵は壁の向こう、遠い敵は線が通る → 遠い敵を撃つ。壁に撃った弾は 0
+	AimSetup bow; bow.wall_from = 8; bow.wall_to = 16;
+	const AimResult a = run_aim(bow);
+	std::snprintf(msg, sizeof msg, "弓は壁の向こうの近い敵ではなく線の通る敵を撃つ（近 %.0f・遠 %.0f・止められた弾 %d）", a.near_damage, a.far_damage, a.blocked);
+	CHECK(a.near_damage == 0 && a.far_damage > 0 && a.blocked == 0, msg);
+	AimSetup homing = bow; homing.kind = HOMING;
+	const AimResult h = run_aim(homing);
+	std::snprintf(msg, sizeof msg, "追いかける弾も線の通る敵を撃つ（近 %.0f・遠 %.0f・止められた弾 %d）", h.near_damage, h.far_damage, h.blocked);
+	CHECK(h.near_damage == 0 && h.far_damage > 0 && h.blocked == 0, msg);
+	// 線の通る敵がいない・その場で止まる部隊：撃たない（壁に撃ち続けない）
+	AimSetup alone = bow; alone.far_enemy = false;
+	const AimResult n = run_aim(alone);
+	std::snprintf(msg, sizeof msg, "線の通る敵がいなければ撃たない（止められた弾 %d）", n.blocked);
+	CHECK(n.near_damage == 0 && n.blocked == 0, msg);
+	// 攻めて行く CPU の部隊：壁の切れ目（y=18〜23）を回って進み、線が通ったら撃つ
+	AimSetup walk = alone; walk.hold = false; walk.wall_from = 0; walk.wall_to = 17; walk.ticks = 900;
+	const AimResult m = run_aim(walk);
+	std::snprintf(msg, sizeof msg, "攻めて行く弓は壁を回って進み、線が通ってから撃つ（当てた %.0f・止められた弾 %d）", m.near_damage, m.blocked);
+	CHECK(m.near_damage > 0 && m.blocked == 0, msg);
+	// 山なりの弾は低い壁（高さ 12）を越えるので、今までどおり一番近い敵を撃つ
+	AimSetup arc = bow; arc.kind = ARC;
+	const AimResult c = run_aim(arc);
+	std::snprintf(msg, sizeof msg, "山なりの弾は低い壁を越えて一番近い敵を撃つ（近 %.0f・遠 %.0f）", c.near_damage, c.far_damage);
+	CHECK(c.near_damage > 0 && c.far_damage == 0, msg);
+}
+
 int main() {
 	const char *names[] = {"ふつうの弓", "追いかける弾", "連鎖の弾", "貫通の弾", "光線", "跳ね返りの弾", "山なりの弾"};
 	for (int k = PLAIN; k <= ARC; k++) {
@@ -119,6 +191,7 @@ int main() {
 	CHECK(m.first_hit > 0 && m.first_hit == mc.first_hit, "近接の攻撃には遮蔽が効かない");
 	Setup saved = front; saved.block = 12; saved.checkpoint = true;
 	run(saved);
+	check_aim();
 	std::printf(fails ? "FAIL\n" : "ok 全部\n");
 	return fails;
 }

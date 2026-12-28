@@ -184,6 +184,8 @@ public:
 		battle.set_under_grid(c, h, nm, w, k, s);
 	}
 	int get_under_count() const { return battle.under_count(); }
+	// 物・橋の板に止められた弾の数（試験・測定用。数えるだけ）
+	int get_shots_blocked() const { return battle.shots_blocked_count(); }
 	// ユニットごとの lv（0 = ふつう、1 = 下を通れる橋の上、2 = 橋の下。#49）
 	PackedByteArray get_unit_layers() const {
 		PackedByteArray a;
