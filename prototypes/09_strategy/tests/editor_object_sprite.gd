@@ -107,6 +107,19 @@ func _initialize() -> void:
 	maker.draft["cells"] = keep_cells
 	if had_passable == null: maker.draft.erase("passable")
 	else: maker.draft["passable"] = had_passable
+	# 直し方の「直す」：足元の点を絵の下の端に合わせ、一度の元に戻すで戻る
+	var foot_before: Variant = (maker.draft.get("foot", [0, 0]) as Array).duplicate()
+	var fix := {"level": "warn", "text": "試し", "how": "足元の点を下げる", "patch": {"foot": [int(foot_before[0]), int(foot_before[1]) + 5]}}
+	maker._refresh_checks()
+	maker.apply_fix(fix)
+	check("直すと足元の点が変わる", maker.draft.foot == [int(foot_before[0]), int(foot_before[1]) + 5])
+	maker.undo()
+	check("元に戻すで戻る", maker.draft.foot == foot_before)
+	maker.draft["light"] = {"radius": 3, "height": 900}
+	maker._refresh_checks()
+	check("直せる知らせに「直す」ボタンと直し方が出る", maker._checks.find_child("ObjectMakerFix", true, false) != null)
+	maker.draft.erase("light")
+	maker._refresh_checks()
 	check("保存できる", maker.save_current())
 	# 戦闘の地図：向きの占めるマスと絵
 	var def: Dictionary = maker.draft.duplicate(true)

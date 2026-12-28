@@ -37,6 +37,17 @@ func _initialize() -> void:
 	_check(_has(RenderCheck.problems({"cells": [[0, 0]], "foot": [16, 76], "light": {"height": 200}}, img), "明かりの高さ"), "明かりが絵の上の外")
 	_check(_has(RenderCheck.problems({"cells": [[0, 0]], "children": [{"effect": "smoke", "dx": 4.0}]}), "子 1"), "子が親から離れている")
 	_check(RenderCheck.problems({"decal": true, "cells": [[0, 0], [5, 5]]}).is_empty(), "地面に描く物は調べない")
+	# 直し方：patch を入れて検査し直すと、その知らせが消える
+	for case in [[{"cells": [[0, 0]], "foot": [16, 40]}, img, "埋まって"], [{"cells": [[0, 0]], "foot": [16, 76]}, short, "浮いて"],
+			[{"cells": [[0, 0]], "foot": [16, 76], "light": {"height": 200, "radius": 3}}, img, "明かりの高さ"]]:
+		var p: Dictionary = _find(RenderCheck.problems(case[0], case[1]), case[2])
+		_check(p.has("how") and p.has("patch"), "「%s」に直し方と直す値がある" % case[2])
+		var fixed: Dictionary = (case[0] as Dictionary).duplicate(true)
+		fixed.merge(p.get("patch", {}), true)
+		var after := RenderCheck.problems(fixed, case[1])
+		_check(not _has(after, case[2]) and not _has(after, "埋まって") and not _has(after, "浮いて"), "「%s」は直すと消える %s" % [case[2], str(p.get("patch"))])
+	_check(String(_find(RenderCheck.problems({"cells": [[0, 0]], "foot": [64, 118]}, spare), "透明な余白").get("action", "")) == "trim", "透明な余白は「余白を切る」で直す")
+	_check(_find(RenderCheck.problems(big.merged({"passable": false}, true)), "遮蔽の余裕").has("how"), "遮蔽の余裕には分け方の案（自動では直さない）")
 	# 素材台帳の共通の物は、知らせがあっても少ない（既存の素材を壊していない目安）
 	var lib: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://library/共通/library.json"))
 	var warns := 0
@@ -46,6 +57,12 @@ func _initialize() -> void:
 	_check(warns <= 2, "共通の物の、絵を使わない調べの警告は少ない（%d）" % warns)
 	print("物の表示の検査 成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+func _find(list: Array, word: String) -> Dictionary:
+	for p: Dictionary in list:
+		if String(p.text).contains(word): return p
+	return {}
 
 
 func _has(list: Array, word: String) -> bool:
