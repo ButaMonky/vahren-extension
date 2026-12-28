@@ -178,7 +178,7 @@ func _pure_checks() -> void:
 	list = Check.problems({"name": "", "cells": []}, "e", {}, {})
 	check("名前と足元が空なら直す所が二つ", list.filter(func(p): return p.level == "error").size() == 2)
 	list = Check.problems({"name": "台", "cells": [[1, 1]], "walkable": true, "height": 0, "image": "x.png"}, "s", {}, {})
-	check("高さ0の足場と、置いた位置を含まない足元を注意", _has(list, "warn", "高さ0の足場") and _has(list, "warn", "左上のマス"))
+	check("高さ0の足場は橋の案内（間違いではない）、置いた位置を含まない足元は注意", _has(list, "info", "高さ0の足場") and _has(list, "warn", "左上のマス"))
 	list = Check.problems({"name": "木", "cells": [[0, 0]], "image": "x.png", "foot": [90, 10]}, "t", {}, {}, Vector2i(40, 60))
 	check("足元の点が絵の外なら注意", _has(list, "warn", "絵の外"))
 	list = Check.problems({"name": "木", "cells": [[0, 0]], "image": "x.png", "anim": "nothing"}, "t", {}, {"tree_sway": {}})
