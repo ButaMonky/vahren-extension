@@ -76,9 +76,36 @@ class SpriteBatcher : public RefCounted {
 	std::vector<uint64_t> keys;
 	std::vector<float> px_, py_;              // ユニットの足元の画面の位置（毎回使い回す）。thread_local にすると Windows（MinGW）で終了時に落ちるので、メンバーにする
 	PackedFloat32Array buf, bar_buf;
+	// 下を通れる橋（#49）の板の絵。set_last_static_under で印を付けた動かない物だけ（下を通れる橋の無い地図では空）
+	struct UnderDeck {
+		uint32_t index;                       // statics の番号
+		int x0, y0, x1, y1;                   // 占めるマスの四角（x1・y1 は含まない）
+		float value;                          // 深度の絵に書く奥行き（物の土台の x + y）
+	};
+	std::vector<UnderDeck> under_decks;
+	std::vector<int32_t> under_of_static;     // statics の番号 → under_decks の番号（-1 = 印なし）
+	struct UnderKey {                         // 毎回：画面に映った、印の付いた板の絵
+		size_t pos;                           // keys の中の場所
+		float x0, y0, x1, y1;                 // 画面の四角
+		int deck;                             // under_decks の番号
+		uint64_t q;                           // 元の描く順（keys の上の桁）
+	};
+	struct UnderUnit {                        // 毎回：画面に映った、橋の下の兵（lv 2）
+		size_t pos;
+		uint32_t unit;
+		float threshold;                      // 深度の絵がこの値より手前の所を影絵にする（板が掛からなければ無し）
+	};
+	struct UnderLift {                        // 毎回：前へ回した板の上に立つ兵（lv 1）。その板より手前として比べる
+		uint32_t unit;
+		float value;
+	};
+	std::vector<UnderKey> under_keys_;
+	std::vector<UnderUnit> under_units_;
+	std::vector<UnderLift> under_lifts_;
 
 	float unit_ground(const vx::Unit &u) const;   // ユニットの足元の高さ（橋の下は下の面、#49）
-	float under_reach(const vx::Unit &u, float gh) const;   // 橋の下の兵を、描く順でどれだけ後ろへ回すか（#49）
+	void unit_rect(size_t ui, float r[4]) const;   // ユニットの絵が画面で占める四角（x0, y0, x1, y1）
+	void sort_under(uint32_t ns, size_t first_unit);   // 橋の下の兵と、それに掛かる板の絵の描く順を決める（#49）
 	float ground_at(float cx, float cy) const;
 	void body_xy(const vx::Unit &u, float &x, float &y) const;
 	void put_line(float *w, float ax, float ay, float bx, float by, float width, const float col[4]) const;
@@ -106,7 +133,9 @@ public:
 	void set_no_reveal_kinds(const PackedInt32Array &k);
 	// 直前に足した動かない物の、描く順番の奥行きだけを変える（広い建物を先に描き、前後は画素ごとの奥行きで決めるため）
 	void set_last_static_order(float key_depth);
-	void clear_statics() { statics.clear(); }
+	void clear_statics() { statics.clear(); under_decks.clear(); under_of_static.clear(); }
+	// 直前に足した動かない物が、下を通れる橋の板だと印を付ける（#49）。cells = 占めるマスの四角、depth = 深度の絵に書く奥行き
+	void set_last_static_under(Rect2i cells, float depth);
 	void add_transformed_static(int kind, Vector2 foot, float depth, float margin, float scale, float angle);
 	void set_scenery_region(Rect2i region, int width, const PackedInt32Array &types, const PackedVector2Array &points, const PackedVector2Array &transforms, const PackedInt32Array &kind_by_type);
 	void clear_scenery() { scenery.clear(); scenery_slot.clear(); }
