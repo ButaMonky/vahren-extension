@@ -95,6 +95,7 @@ class ObjectPreview extends Control:
 	var state := "normal"
 	const CELL := Vector2(32, 16)
 	var Z := 3.0   # 下見の拡大（絵の道具の＋－で変える）
+	var _sign_textures := {}   # 看板の絵の鍵 → 絵
 	var _dragging := false
 	var _rest := Vector2.ZERO
 
@@ -150,7 +151,12 @@ class ObjectPreview extends Control:
 		# 看板の文字
 		var sign_def: Dictionary = maker.Signs.sign_of(def, {"dir": maker.sprite_tools.dir})
 		if not sign_def.is_empty() and not view.state in ["broken", "burnt"]:
-			maker.Signs.draw_sign(self, sign_def, anchor + (sign_def.offset as Vector2) * Z, Z)
+			# 戦闘と同じ看板の絵を、同じ位置に描く（下見と戦闘の文字をそろえる）
+			var sart: Array = maker.Signs.image_of(sign_def)
+			var skey: String = maker.Signs.key_of(sign_def)
+			if not _sign_textures.has(skey): _sign_textures[skey] = ImageTexture.create_from_image(sart[0])
+			var stex: Texture2D = _sign_textures[skey]
+			draw_texture_rect(stex, Rect2(anchor + ((sign_def.offset as Vector2) - (sart[1] as Vector2)) * Z, stex.get_size() * Z), false)
 		# 兵の大きさの目安（隣のマスに、兵の背丈くらいの人の形）
 		if sp.show_soldier:
 			var sp_at := anchor + Vector2(CELL.x * 1.0, CELL.y * 1.0) * Z
@@ -1422,8 +1428,8 @@ func _build_trial_dialog() -> void:
 	_trial_dialog.ok_button_text = "戦闘画面で開く"
 	var grid := GridContainer.new()
 	grid.columns = 2
-	for key: String in ["ground", "time", "weather", "layout", "damage"]:
-		grid.add_child(editor.make_label({"ground": "地面", "time": "時間", "weather": "天気", "layout": "置き方", "damage": "壊す"}[key]))
+	for key: String in ["ground", "time", "season", "weather", "layout", "damage"]:
+		grid.add_child(editor.make_label({"ground": "地面", "time": "時間", "season": "季節", "weather": "天気", "layout": "置き方", "damage": "壊す"}[key]))
 		var pick := OptionButton.new()
 		pick.name = "ObjectMakerTrial_" + key
 		for item in ObjectTrial.OPTIONS[key]:

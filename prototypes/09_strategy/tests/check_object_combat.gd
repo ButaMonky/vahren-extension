@@ -80,14 +80,14 @@ func _initialize() -> void:
 		await process_frame
 	var plain := _yellow(root.get_viewport().get_texture().get_image())
 	ob.def["sign"] = {"text": "宿屋", "color": "#ffdd00", "size": 24, "offset": [0, -70]}
-	view.sign_layer.queue_redraw()
+	if not view.batch_has_all_objects(): view.rebuild_batch()   # 看板の絵が足りなければ作り直す（地図の画面と同じ）
 	for k in 3:
 		view.advance(0.0)
 		await process_frame
 	var signed := _yellow(root.get_viewport().get_texture().get_image())
-	_check(view.sign_layer.has_signs() and signed > plain + 15, "看板の文字が画面に出る（黄 %d → %d）" % [plain, signed])
+	_check(signed > plain + 15, "看板の文字が画面に出る（黄 %d → %d）" % [plain, signed])
 	ob.state = "broken"
-	view.sign_layer.queue_redraw()
+	view._add_statics()
 	for k in 3: await process_frame
 	_check(_yellow(root.get_viewport().get_texture().get_image()) <= plain + 3, "壊れると文字も消える")
 	main.queue_free()
