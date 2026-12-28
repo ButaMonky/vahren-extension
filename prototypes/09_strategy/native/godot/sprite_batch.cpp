@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace godot;
 
@@ -24,6 +25,7 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
 	ClassDB::bind_method(D_METHOD("set_no_reveal_kinds", "kinds"), &SpriteBatcher::set_no_reveal_kinds);
 	ClassDB::bind_method(D_METHOD("set_last_static_order", "key_depth"), &SpriteBatcher::set_last_static_order);
+	ClassDB::bind_method(D_METHOD("set_last_static_under", "cells", "depth"), &SpriteBatcher::set_last_static_under);
 	ClassDB::bind_method(D_METHOD("add_transformed_static", "kind", "foot", "depth", "margin", "scale", "angle"), &SpriteBatcher::add_transformed_static);
 	ClassDB::bind_method(D_METHOD("set_scenery_region", "region", "width", "types", "points", "transforms", "kind_by_type"), &SpriteBatcher::set_scenery_region);
 	ClassDB::bind_method(D_METHOD("clear_scenery"), &SpriteBatcher::clear_scenery);
@@ -117,6 +119,14 @@ void SpriteBatcher::set_no_reveal_kinds(const PackedInt32Array &k) {
 
 void SpriteBatcher::set_last_static_order(float key_depth) {
 	if (!statics.empty()) statics.back().key = key_depth;
+}
+
+void SpriteBatcher::set_last_static_under(Rect2i cells, float depth) {
+	if (statics.empty()) return;
+	const uint32_t index = (uint32_t)(statics.size() - 1);
+	under_of_static.resize(statics.size(), -1);
+	under_of_static[index] = (int32_t)under_decks.size();
+	under_decks.push_back({ index, cells.position.x, cells.position.y, cells.position.x + cells.size.x, cells.position.y + cells.size.y, depth });
 }
 
 void SpriteBatcher::add_static(int kind, Vector2 pos, float depth, float margin) {
@@ -389,16 +399,101 @@ float SpriteBatcher::unit_ground(const vx::Unit &u) const {
 	return ground_at(u.pos.x, u.pos.y);
 }
 
-// 橋の下の兵（lv 2）の見せ方（#49）。城壁・家の奥の兵と同じ「影絵」をそのまま使う：
-//  ・影絵は「物より後に描かれ、画素ごとの奥行きで物の方が手前」の所に出る（sprite_batch.gdshader の種類 0）。
-//    橋の下の兵は、そのままの順では手前の橋のマスの絵に上から塗られて消えるので、
-//    橋のマスの絵が兵に届く分（橋の上の面の高さ＋1マス）だけ、描く順を後ろへ回す（この関数）。
-//  ・比べる奥行きは「何よりも奥」（詰める値 0）にして、深度の絵のある所はどこでも影絵にする（update の中）。
-//    橋の下の兵の絵は、ほぼ全部が橋の絵の中に入るので、兵の絵全体が影絵になる。足元の影は描かない。
-//  ・lv 0・1 の兵、動かない物、深度の絵は今までと同じ（下を通れる橋の無い地図は何も変わらない）。
-float SpriteBatcher::under_reach(const vx::Unit &u, float gh) const {
-	const float top = ground_at(u.pos.x, u.pos.y);   // このマスの橋の上の面
-	return 1.0f + std::max(0.0f, top - gh) * step_px / hh;
+// 橋の下の兵（lv 2）の見せ方（#49）。城壁・家の奥の兵と同じ「影絵」をそのまま使い、橋の板が掛かる所だけを影絵にする：
+//  ・影絵は「物より後に描かれ、画素ごとの奥行き（深度の絵）で物の方が手前」の所に出る（sprite_batch.gdshader の種類 0）。
+//    板の絵は深度の絵に、物の土台の奥行き（x + y）で平らに書かれている（battle_view.gd の draw_object_depth）。
+//  ・兵ごとに、兵に掛かる板（兵のマスか、それより手前のマスを含み、画面で兵の絵と重なる板）を探し、
+//    その板の奥行きのいちばん小さい値を「しきい値」にする。兵はしきい値より少し奥として比べるので、
+//    掛かる板の絵の上だけが影絵になり、板の外（奥の板・地面）にはみ出した所はふつうの色で描かれる。
+//  ・描く順：兵は自分のマスの奥の角の少し前に置き、掛かる板の絵だけを兵の前へ回す。
+//    兵より手前の兵・木・橋の上の兵は今までどおり兵の後に描かれるので、影絵が上に重ならない。
+//  ・前へ回した板より後になった橋の上の兵（lv 1、今まではその板に足元を少し塗られていた）は、
+//    その板より手前として比べる（足元が影絵にならず、ふつうの色で板の上に立つ）。
+//  ・lv 2 の兵がいないとき（下を通れる橋の無い地図も）は、この関数は呼ばれず、何も変わらない。
+void SpriteBatcher::sort_under(uint32_t ns, size_t first_unit) {
+	const vx::Battle &b = battle->core();
+	const float none = std::numeric_limits<float>::infinity();
+	for (UnderUnit &uu : under_units_) {
+		const vx::Unit &u = b.units[uu.unit];
+		const int cx = (int)std::floor(u.pos.x), cy = (int)std::floor(u.pos.y);
+		float r[4];
+		unit_rect(uu.unit, r);
+		// 兵の描く順：自分のマスの奥の角の1つ前（同じマスに立つ橋の上の兵より必ず先）
+		const uint64_t cell = (uint64_t)std::max(0.0f, (float)(cx + cy) * 64.0f);
+		const uint64_t q = cell > 0 ? cell - 1 : 0;
+		float t = none;
+		for (const UnderKey &k : under_keys_) {
+			const UnderDeck &d = under_decks[k.deck];
+			if (d.x1 <= cx || d.y1 <= cy) continue;   // 兵より奥か横にだけある板は掛からない
+			if (k.x1 <= r[0] || k.x0 >= r[2] || k.y1 <= r[1] || k.y0 >= r[3]) continue;   // 画面で重ならない
+			t = std::min(t, d.value);
+			uint64_t &key = keys[k.pos];
+			if ((key >> 24) > q) key = (q << 24) | (key & 0xFFFFFF);   // 板は兵より先に描く（同じ値なら動かない物が先）
+		}
+		uu.threshold = t;
+		if (t < none) keys[uu.pos] = (q << 24) | (uint64_t)(ns + uu.unit);
+	}
+	// 前へ回した板と、その板より後になった橋の上の兵（lv 1）で、画面で重なるもの
+	under_lifts_.clear();
+	for (const UnderKey &k : under_keys_) {
+		const uint64_t now = keys[k.pos] >> 24;
+		if (now == k.q) continue;   // 回していない板
+		for (size_t n = first_unit; n < keys.size(); n++) {   // ユニットの分だけ（動かない物の後に並んでいる）
+			const uint64_t key = keys[n];
+			const uint32_t i = (uint32_t)(key & 0xFFFFFF);
+			if (i < ns || b.units[i - ns].lv != 1) continue;
+			const uint64_t uq = key >> 24;
+			if (uq < now || uq >= k.q) continue;   // 前から板より後の兵・回した後も板より先の兵は変わらない
+			float r[4];
+			unit_rect(i - ns, r);
+			if (k.x1 <= r[0] || k.x0 >= r[2] || k.y1 <= r[1] || k.y0 >= r[3]) continue;
+			under_lifts_.push_back({ i - ns, under_decks[k.deck].value });
+		}
+	}
+}
+
+// ユニットの絵が画面で占める四角。1枚の絵の大きさ（鏡写しの両方を含む）と、動きの部品の四角を合わせる（少し大きめでよい）
+void SpriteBatcher::unit_rect(size_t ui, float r[4]) const {
+	const vx::Unit &u = battle->core().units[ui];
+	const float gx = px_[ui], footy = py_[ui] - (u.fly ? 14.0f : 0.0f);
+	r[0] = r[2] = gx;
+	r[1] = r[3] = footy;
+	auto add = [&](float x, float y) {
+		r[0] = std::min(r[0], x); r[2] = std::max(r[2], x);
+		r[1] = std::min(r[1], y); r[3] = std::max(r[3], y);
+	};
+	const size_t index = (size_t)u.type * 2 + (u.team & 1);
+	for (int ki : { index < unit_kind.size() ? unit_kind[index] : -1, index < stone_kind.size() ? stone_kind[index] : -1 }) {
+		if (ki < 0 || ki >= (int)kinds.size()) continue;
+		const Kind &k = kinds[ki];
+		add(gx - k.fx, footy - k.fy);
+		add(gx - k.fx + k.w, footy - k.fy + k.h);
+		add(gx + k.fx - k.w, footy - k.fy);   // 鏡写し
+		add(gx + k.fx, footy - k.fy + k.h);
+	}
+	auto motion = motion_parts.find((int)ui);
+	if (motion == motion_parts.end()) return;
+	const PackedFloat32Array &parts = motion->second;
+	const float *p = parts.ptr();
+	for (int j = 0; j + 6 < parts.size(); j += MOTION_PART_STRIDE) {
+		float sx = 1.0f, sy = 1.0f;
+		if (p[j] > -MOTION_TRIANGLE_BASE) {
+			const int encoded = (int)p[j];
+			if (encoded < -2 * (int)kinds.size() || encoded >= (int)kinds.size()) continue;
+			const Kind &part = kinds[encoded < 0 ? (-encoded - 1) / 2 : encoded];
+			sx = part.w;
+			sy = part.h;
+		}
+		bool finite = true;
+		for (int m = 1; m <= 6; m++) finite = finite && std::isfinite(p[j + m]);
+		if (!finite) continue;
+		const float ox = gx + p[j + 1], oy = footy + p[j + 2];
+		const float ax = p[j + 3] * sx, ay = p[j + 4] * sx, bx = p[j + 5] * sy, by = p[j + 6] * sy;
+		add(ox, oy);
+		add(ox + ax, oy + ay);
+		add(ox + bx, oy + by);
+		add(ox + ax + bx, oy + ay + by);
+	}
 }
 
 // 描画側（battle_view.gd の renderer.ground_at）と同じ計算：上の角と下の角を結ぶ線で2枚の三角形に分ける
@@ -484,6 +579,10 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		return p;
 	};
 	keys.clear();
+	const bool track_under = !under_decks.empty();   // 下を通れる橋の板がある地図だけ（無ければ何もしない）
+	under_keys_.clear();
+	under_units_.clear();
+	under_lifts_.clear();
 	for (uint32_t i = 0; i < ns; i++) {
 		const Static s = sprite_at(i);
 		const Kind &k = kinds[s.kind];
@@ -494,8 +593,14 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 			continue;
 		}
 		float kd = std::max(0.0f, s.key > -1e29f ? s.key : s.depth);
+		if (track_under && i < under_of_static.size() && under_of_static[i] >= 0) {
+			under_keys_.push_back({ keys.size(), s.x + std::min(0.f, ax) + std::min(0.f, bx), s.y + std::min(0.f, ay) + std::min(0.f, by),
+					s.x + std::max(0.f, ax) + std::max(0.f, bx), s.y + std::max(0.f, ay) + std::max(0.f, by), under_of_static[i],
+					(uint64_t)(kd * 64.0f) });
+		}
 		keys.push_back(((uint64_t)(kd * 64.0f) << 24) | i);
 	}
+	const size_t first_unit = keys.size();
 	// ユニットの足元の画面の位置はここで一度だけ計算して覚えておく（入れ物はメンバーの px_・py_ を使い回す）
 	px_.resize(n);
 	py_.resize(n);
@@ -514,11 +619,13 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		if (u.fixed) {
 			continue;   // 建物のユニットは絵を持たない（物の絵が表示される）。体力バーだけ出す
 		}
-		float order = u.pos.x + u.pos.y;
-		if (u.lv == 2) {
-			order += under_reach(u, gh);   // 橋の下の兵は、上に重なる橋のマスの絵より後に描く（影絵で見せるため）
+		if (u.lv == 2 && track_under) {
+			under_units_.push_back({ keys.size(), (uint32_t)i, 0.0f });   // 橋の下の兵（#49）。順と比べる奥行きは sort_under で決める
 		}
-		keys.push_back(((uint64_t)(order * 64.0f) << 24) | (uint64_t)(ns + i));
+		keys.push_back(((uint64_t)((u.pos.x + u.pos.y) * 64.0f) << 24) | (uint64_t)(ns + i));
+	}
+	if (!under_units_.empty() && !under_keys_.empty()) {
+		sort_under(ns, first_unit);
 	}
 	std::sort(keys.begin(), keys.end());
 
@@ -544,8 +651,22 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		}
 		size_t ui = i - ns;
 		const vx::Unit &u = b.units[ui];
-		// 橋の下の兵は、深度の絵のどれよりも奥として比べる（詰めた値が 0 になる）→ 影絵、足元の影は消える
-		float depth = u.lv == 2 ? -bias : u.pos.x + u.pos.y;
+		float depth = u.pos.x + u.pos.y;
+		float body_depth = depth;   // 絵の比べる奥行き（足元の影は depth のまま）
+		bool under = false;
+		for (const UnderLift &l : under_lifts_) {
+			if (l.unit == ui) body_depth = std::max(body_depth, l.value + 0.01f - 0.5f);   // 余裕 0.5 を足して、その板の奥行きより手前
+		}
+		if (u.lv == 2) {
+			for (const UnderUnit &uu : under_units_) {
+				if (uu.unit == ui && uu.threshold < std::numeric_limits<float>::infinity()) {
+					// 掛かる板の奥行き（しきい値）より少し奥として比べる（余裕 0.5 を足して しきい値 - 0.25）。足元の影は描かない
+					depth = body_depth = uu.threshold - 0.75f;
+					under = true;
+					break;
+				}
+			}
+		}
 		int ki = unit_kind[u.type * 2 + (u.team & 1)];
 		// 石化（原作どおり、石の絵を体の大きさに伸ばして描く）：差し替えの絵があれば、動きの部品も鏡写しもやめて1枚だけ描く。
 		bool stoned = false;
@@ -558,7 +679,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		const Kind &k = ki >= 0 ? kinds[ki] : empty;
 		float gx = px_[ui], gy = py_[ui];
 		// 足元の影（戦場で占める広さに合わせただ円）
-		if (u.alive && shadow_kind >= 0) {
+		if (u.alive && shadow_kind >= 0 && !under) {
 			const Kind &sk = kinds[shadow_kind];
 			float sw = u.radius * hw * 2.0f * 1.41f;
 			float sh = u.radius * hh * 2.0f * 1.41f;
@@ -569,7 +690,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		float footy = gy - (u.fly ? 14.0f : 0.0f);
 		auto motion = motion_parts.find((int)ui);
 		if (!stoned && motion != motion_parts.end()) {
-			pack(col, depth, 0, u.team & 1, u.alive && flash[ui] > 0.0f, 0.5f);
+			pack(col, body_depth, 0, u.team & 1, u.alive && flash[ui] > 0.0f, 0.5f);
 			const PackedFloat32Array &parts = motion->second;
 			const float *p = parts.ptr();
 			for (int j = 0; j < parts.size(); j += MOTION_PART_STRIDE) {
@@ -623,7 +744,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		}
 		float tlx = gx - k.fx;
 		float tly = footy - k.fy;
-		pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
+		pack(col, body_depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
 		// 画面上で左向きなら、足元を通る縦の線で鏡に映す（横の大きさをマイナスにして、左上をずらす）
 		if (!stoned && u.sprite_mirrored()) {
 			put(w + count * FLOATS, 2.0f * gx - tlx, tly, -k.w, k.h, col, k);

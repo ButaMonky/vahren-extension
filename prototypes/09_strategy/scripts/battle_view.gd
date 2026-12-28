@@ -27,6 +27,7 @@ const StatusVisual := preload("res://scripts/status_visual.gd")
 const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
 const ClassicLooks := preload("res://scripts/classic_shot_looks.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
+const ObjectUnder := preload("res://scripts/object_under.gd")
 
 const DepthWrite := preload("res://shaders/depth_write.gdshader")
 const SpriteBatch := preload("res://shaders/sprite_batch.gdshader")
@@ -2254,6 +2255,7 @@ func _add_statics() -> void:
 		else:
 			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
+	var under_mark: bool = batcher.has_method("set_last_static_under")
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
 		if sim.map.hidden_in_editor(ob): continue   # エディターで隠している種類
@@ -2303,6 +2305,10 @@ func _add_statics() -> void:
 		var box := solid_box(ob)
 		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
 			batcher.set_last_static_order(box.x + box.y - 0.6)
+		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵に掛かる所だけが影絵になる（sprite_batch.cpp の sort_under）。
+		# 深度の絵には draw_object_depth が物の土台の奥行き p.x + p.y で書くので、同じ値を渡す
+		if under_mark and ObjectUnder.object_clearance(ob) >= 0:
+			batcher.set_last_static_under(_cells_rect(ob), p.x + p.y)
 		_add_sign_static(ob, p, depth, margin)
 	_add_child_statics()
 	_send_no_reveal()
@@ -2418,6 +2424,17 @@ func _make_child_fx(child: Dictionary) -> Array:
 	var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(parent.get("base", 0)) + float(child.lift))
 	# 煙・火・湯気の大きさ・上る速さ・風などは object_effects.gd。並べた物が一斉に揺れないよう、始まりを置き位置でずらす
 	return ObjectEffects.build(self, at, ObjectEffects.settings(child._spec), ObjectEffects.phase_of(p.x, p.y))
+
+
+# 物の占めるマスの四角（x・y の最小から最大まで）
+func _cells_rect(ob: Dictionary) -> Rect2i:
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := Vector2i(-(1 << 20), -(1 << 20))
+	for c in sim.map.object_cells(ob):
+		lo = lo.min(c)
+		hi = hi.max(c)
+	if lo.x > hi.x: return Rect2i(int(ob.x), int(ob.y), 1, 1)
+	return Rect2i(lo, hi - lo + Vector2i.ONE)
 
 
 # 固い物（通れず、足場でもなく、浮かせていない物）の足元の四角 (x0, y0, x1, y1)。当てはまらなければ z が -1。
