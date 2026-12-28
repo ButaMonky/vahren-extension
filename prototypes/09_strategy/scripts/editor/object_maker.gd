@@ -945,6 +945,36 @@ func _refresh_checks() -> void:
 		l.custom_minimum_size.x = 300
 		l.add_theme_color_override("font_color", colors.get(p.level, Color.WHITE))
 		_checks.add_child(l)
+		if p.has("how"):
+			# 直し方（object_render_check.gd）。決まった値で直せるものは「直す」で一度に入れる（元に戻すで戻せる）
+			var row := HBoxContainer.new()
+			var how := Label.new()
+			how.text = "　直し方：" + String(p.how)
+			how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			how.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			how.custom_minimum_size.x = 220
+			how.add_theme_color_override("font_color", Color("#c8d0dc"))
+			row.add_child(how)
+			if p.has("patch") or String(p.get("action", "")) == "trim":
+				var fix := Button.new()
+				fix.name = "ObjectMakerFix"
+				fix.text = "直す"
+				fix.pressed.connect(apply_fix.bind(p))
+				row.add_child(fix)
+			_checks.add_child(row)
+
+
+# 検査の知らせの「直す」：patch の値を定義に入れる、または決まった操作（余白を切る）をする。
+func apply_fix(p: Dictionary) -> void:
+	if String(p.get("action", "")) == "trim":
+		sprite_tools.trim_margins()
+		return
+	var values: Dictionary = p.get("patch", {})
+	if values.is_empty(): return
+	for key: String in values: draft[key] = (values[key] as Variant).duplicate(true) if values[key] is Dictionary or values[key] is Array else values[key]
+	_changed("fix")   # 一度の元に戻すで戻る
+	_show_record()
+	_message.text = "直しました：" + String(p.get("how", ""))
 
 
 # 下見の状態を切り替える（足元の点の欄は通常の姿のときだけ動かせる）。

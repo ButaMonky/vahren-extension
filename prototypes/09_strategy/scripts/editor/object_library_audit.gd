@@ -80,7 +80,9 @@ static func run(root := Library.ROOT, data_dirs: Array = DATA_DIRS, check_images
 			_image_checks(img, def, id, w, problems)
 		# 戦闘の描き方で崩れそうな所（埋まる・はみ出す・遮蔽の余裕）。箱の物は絵を作るので、絵を使わない調べだけ
 		for p: Dictionary in RenderCheck.problems(def, img):
-			problems.append(_p(p.level, id, w, p.text))
+			var text := String(p.text)
+			if p.has("how"): text += "　直し方：" + String(p.how)
+			problems.append(_p(p.level, id, w, text))
 		for p: Dictionary in Check.problems(def, id, game_defs, clips, size):
 			problems.append(_p(p.level, id, w, p.text))
 		if not usage.has(id) and not referenced.has(id):

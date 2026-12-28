@@ -82,7 +82,8 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 			if parts.size() != 2 or not has_cell(cells, int(parts[0]), int(parts[1])):
 				out.append(_p("warn", "マスごとの足場「%s」が足元の形に入っていません" % key))
 	if draft.get("walkable", false) and int(draft.get("height", 0)) <= 0 and int(draft.get("lift", 0)) <= 0:
-		out.append(_p("warn", "高さ0の足場は地面と同じです。上に乗せるなら高さを上げてください"))
+		# 高さ0の足場は、水など通れない地形の上を歩けるようにする（橋・渡り板）。間違いではないので案内だけ
+		out.append(_p("info", "高さ0の足場は、水など通れない地形の上を歩けるようにします（橋・渡り板）。周りより高い所に乗せるなら高さを上げてください"))
 	if String(draft.get("gate", "")) == "own":
 		out.append(_p("info", "「味方だけ通れる」門は、地図に置いたときの持ち主（青・赤）で決まります。持ち主がいなければ誰も通れません"))
 	for key in ["anim", "break_anim"]:
