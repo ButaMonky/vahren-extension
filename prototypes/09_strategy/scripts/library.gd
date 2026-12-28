@@ -80,6 +80,7 @@ static func prepare_def(def: Dictionary, id: String, w: String, atlas: Image, ro
 	_load_link_images(def, atlas, "%s/%s" % [root, w])
 	ObjectStates.load_images(def, "%s/%s" % [root, w], TilesetRes.load_png)
 	ObjectLook.load_glow(def, "%s/%s" % [root, w], TilesetRes.load_png)   # 見た目の場面の光の絵（加算のレイヤー）
+	ObjectLook.load_variant_glows(def, "%s/%s" % [root, w], TilesetRes.load_png)   # 向き・状態ごとの場面の光の絵
 
 
 # 保存前の定義（物を作るの試しの戦場）を、その世界のアトラスを使って戦闘で使える形にする

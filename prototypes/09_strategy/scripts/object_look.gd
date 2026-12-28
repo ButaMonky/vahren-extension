@@ -6,6 +6,8 @@
 #   保存のときに場面を一度だけ描いて（cutscene_frame_render.gd）、物の絵（image）と光の絵（glow）にする。
 #   戦闘は焼いた絵を読むだけなので、重さは今までと同じ。加算のレイヤーは明かりと同じ足し算の層で重ねる（object_lights.gd）。
 #   場面の枠は「元の絵の大きさ＋まわりの余白」。元の絵の中央が枠の中央で、足元の点は余白の分だけずれる。
+#   向き・状態ごとの場面（定義の look_variants）：{"dir:1": {...}, "state:damaged": {...}} に同じ形（scene・base・base_foot・glow・glow_when）。
+#   焼いた絵は今までの向きの絵（dirs[k].image）・状態の絵（states[st].image）に書くので、戦闘の描き方は変わらない。
 extends RefCounted
 
 const MARGIN := 48            # 新しく作る場面の、元の絵のまわりの余白（px）
@@ -25,6 +27,34 @@ static func look_of(def: Dictionary) -> Dictionary:
 static func resolve(folder: String, path: String) -> String:
 	if path == "" or path.begins_with("res://") or path.is_absolute_path(): return path
 	return folder.path_join(path)
+
+
+# 向き・状態ごとの場面（無ければ空）。key は "dir:1"〜"dir:3"、"state:<状態の名前>"
+static func variant_of(def: Dictionary, key: String) -> Dictionary:
+	if key == "normal": return look_of(def)
+	var all: Variant = def.get("look_variants")
+	if not all is Dictionary: return {}
+	var raw: Variant = (all as Dictionary).get(key)
+	if not raw is Dictionary or String((raw as Dictionary).get("scene", "")) == "": return {}
+	var out: Dictionary = (raw as Dictionary).duplicate()
+	if String(out.get("glow_when", "always")) not in ["always", "dark"]: out["glow_when"] = "always"
+	return out
+
+
+# 置いた物の今の姿に合う光の絵の鍵：状態の場面 → 向きの場面 → ふだんの場面。光を出さないなら ""
+#   state：ObjectStates.art_state の名前、has_dir_art：向きの絵（dirs）があるか
+static func glow_key(def: Dictionary, state: String, dir: int, has_dir_art: bool) -> String:
+	var glows: Dictionary = def.get("_glow_variants", {}) if def.get("_glow_variants") is Dictionary else {}
+	if state != "normal" and state != "":
+		var k := "state:" + state
+		if glows.has(k): return k
+		if state == "burnt" and glows.has("state:broken"): return "state:broken"
+		if state in ["broken", "burnt"]: return ""
+	if dir != 0:
+		var dk := "dir:%d" % dir
+		if glows.has(dk): return dk
+		if has_dir_art: return ""
+	return "normal" if def.get("_glow_img") is Image else ""
 
 
 # 元の絵の大きさから、新しい場面（元の絵のレイヤーだけ）を作る
@@ -87,3 +117,18 @@ static func load_glow(def: Dictionary, folder: String, loader: Callable) -> void
 			if fi == null or fi.is_empty(): return   # 一枚でも欠けたら止まった光にする
 			out.append(fi)
 		def["_glow_frames"] = out
+
+
+# 向き・状態ごとの場面の光の絵を def._glow_variants（鍵 → Image）に入れる
+static func load_variant_glows(def: Dictionary, folder: String, loader: Callable) -> void:
+	var all: Variant = def.get("look_variants")
+	if not all is Dictionary: return
+	var out := {}
+	for key: String in all:
+		var v := variant_of(def, key)
+		if v.is_empty() or String(v.get("glow", "")) == "": continue
+		var path := resolve(folder, String(v.glow))
+		if not FileAccess.file_exists(path): continue
+		var img: Image = loader.call(path)
+		if img != null and not img.is_empty(): out[key] = img
+	if not out.is_empty(): def["_glow_variants"] = out

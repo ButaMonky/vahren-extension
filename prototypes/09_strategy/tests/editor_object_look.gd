@@ -79,4 +79,46 @@ func _initialize() -> void:
 	check("光をいつ出すかを変えられる", maker.draft.look.glow_when == "dark")
 	maker.look_section.remove()
 	check("場面を外すと元の絵と足元に戻る", not maker.draft.has("look") and maker.draft.foot == [int(foot_before[0]), int(foot_before[1])] and String(maker.draft.image).ends_with("street_lamp.png"))
+	# 向き・状態ごとの場面：壊れた姿の場面を作ると、状態の絵（states.broken）に焼く
+	maker.draft["hp"] = 10
+	maker.draft["directional"] = true
+	maker._changed("hp")
+	maker.look_section.variant = "state:broken"
+	maker._show_record()
+	await settle()
+	var pick: OptionButton = maker.find_child("ObjectMakerLookVariant", true, false)
+	check("どの姿の場面かを選べる（ふだん・向き 3・状態 2）", pick != null and pick.item_count == 6)
+	check("壊れた姿の場面を開ける", maker.look_section.open())
+	await settle()
+	var vb = maker.look_section.board
+	vb._add_at_layer("figure", 2, 0.0)
+	await settle()
+	var vc: Dictionary = vb.shot.tracks.filter(func(t): return t.id != Look.BASE_ID)[0]
+	vc["blend"] = "add"
+	vc.properties["figure_size"] = 10.0
+	var okv: bool = await maker.look_section.bake()
+	var st_img := String(maker.draft.get("states", {}).get("broken", {}).get("image", ""))
+	check("壊れた姿の絵に焼く", okv and st_img.ends_with("street_lamp_state_broken_look.png") and maker.draft.get("look_variants", {}).has("state:broken"))
+	check("ふだんの絵はそのまま", String(maker.draft.image).ends_with("street_lamp.png"))
+	maker.look_section.close()
+	# 向きの場面
+	maker.look_section.variant = "dir:2"
+	maker._show_record()
+	await settle()
+	check("向き 2 の場面を開ける", maker.look_section.open())
+	await settle()
+	var okd: bool = await maker.look_section.bake()
+	check("向き 2 の絵に焼く", okd and String(maker.draft.get("dirs", {}).get("2", {}).get("image", "")).ends_with("street_lamp_dir_2_look.png"))
+	maker.look_section.close()
+	check("保存できる（向き・状態）", maker.save_current())
+	var saved3: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
+	var def3: Dictionary = (saved3.objects.street_lamp as Dictionary).duplicate(true)
+	Library.prepare_def(def3, "street_lamp", "共通", null, lib)
+	check("読み込むと壊れた姿の光の絵がある", def3.get("_glow_variants", {}).get("state:broken") is Image)
+	check("壊れた物は壊れた姿の光、燃え尽きても同じ", Look.glow_key(def3, "broken", 0, false) == "state:broken" and Look.glow_key(def3, "burnt", 0, false) == "state:broken")
+	check("向き 2 の物は（光の絵の無い向きの場面なので）光を出さない", Look.glow_key(def3, "normal", 2, true) == "")
+	check("向き 1（向きの絵なし）はふだんの光", Look.glow_key(def3, "normal", 1, false) == ("normal" if def3.get("_glow_img") is Image else ""))
+	maker.look_section.variant = "state:broken"
+	maker.look_section.remove()
+	check("壊れた姿の場面を外すと、状態の絵も消える", not maker.draft.get("states", {}).get("broken", {}).has("image") and not maker.draft.get("look_variants", {}).has("state:broken"))
 	await finish("物の見た目の場面")
