@@ -1,8 +1,8 @@
 # AGENTS.md（試作09：C++・GDExtension）
 
-ルートと試作09の AGENTS.md を継承。C++ と bin/ の変更は正式仕様書で許可された場合のみ。
+ルートと試作09の AGENTS.md を継承。C++ と bin/ は作者の許可なしに変えてよい（2026-12-28 作者）。
 
-## 7. C++ を変えるとき（仕様書で許したときだけ）
+## 7. C++ を変えるとき
 - この PC には MinGW-w64・SCons・godot-cpp が入っていて、Windows 用の DLL を組み立てられる。
 - 組み立てのコマンドは次の1つだけ（`prototypes/09_strategy/native` で）：
   `scons platform=windows target=template_release use_mingw=yes`

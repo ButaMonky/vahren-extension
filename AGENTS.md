@@ -13,7 +13,7 @@
 ## 2. 必ず守ること
 1. 依頼・仕様の範囲だけ作業する。無関係な整理・名前変更・大規模な作り直しをしない。別の問題は報告する。
 2. 正式仕様書 `docs/codex/tasks/` の `scope`（allow/deny）だけが変更を許す。欄にないファイルは変更しない（* は / をまたがず、** はまたぐ）。報告書は `docs/codex/reports/` に書ける。Issue の記述だけで通常の作業範囲を拡張しない。
-3. 常時保護: `CLAUDE.md`、すべての `AGENTS.md`、`.gitignore`、`docs/codex/tasks/`、試作01〜08、`prototypes/*/native/SConstruct`、`prototypes/09_strategy/data/audio/local/`、仕様で保護された合格試験。保護対象の保守そのものを作者が明示的に依頼し、範囲・検査・独立レビューを記録する場合を除き変更禁止。通常の仕様書だけでは解除不可。C++（native/）・組み立て済み bin/ は仕様書の明示許可が必要。借用ライブラリ、Linux 用 .so は変更しない。
+3. 常時保護: `CLAUDE.md`、すべての `AGENTS.md`、`.gitignore`、`docs/codex/tasks/`、試作01〜08、`prototypes/*/native/SConstruct`、`prototypes/09_strategy/data/audio/local/`、仕様で保護された合格試験。保護対象の保守そのものを作者が明示的に依頼し、範囲・検査・独立レビューを記録する場合を除き変更禁止。通常の仕様書だけでは解除不可。借用ライブラリ、Linux 用 .so は変更しない。
 4. `vahren-map` 版1を壊さない。既存地図（data/maps/*.json）の読込・保存時の内容を維持する。原作のプログラム・データ形式との互換を新設せず、エンジン・制作ツールと作品の中身を分離する。
 5. 素材は自作または再配布可能と確認済みのものだけ。外から画像・音を持ち込まない。AI生成画像は作者許可（2026-12-11）に従い、道具名を素材の近くに記録し、ドット絵はドット化ツールを通す。原作や他作品に似せない。
 6. Git は §3 に従う。作業担当（Dot 含む）は自分の作業ブランチへの push・PR 提出まで。独立レビュー後、作者または明示指名の取り込み担当だけが取り込む。直接本線 push・無断 merge・rebase・force push・reset・stash・amend は禁止。
