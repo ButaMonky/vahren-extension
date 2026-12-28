@@ -87,6 +87,26 @@ func _initialize() -> void:
 	check("冬の下見で壊れると冬の壊れた絵", maker.state_view("broken").texture != null and maker.state_view("broken").texture.get_width() == 30)
 	maker.sprite_tools.look = ""
 	check("ふだんの下見で壊れても冬の壊れた絵は使わない", maker.state_view("broken").texture == null or maker.state_view("broken").texture.get_width() != 30)
+	# 表示の検査を重ねる・検査の一覧に出る
+	var rc: CheckBox = maker.find_child("ObjectMakerRenderCheck", true, false)
+	check("表示の検査を重ねる切り替えがある", rc != null)
+	if rc != null:
+		rc.button_pressed = true
+		maker._preview.queue_redraw()
+		await settle()
+		check("表示の検査を重ねても描ける", maker.sprite_tools.show_render and not maker._preview._used_rects.is_empty())
+		rc.button_pressed = false
+	var keep_cells: Array = maker.draft.get("cells", [[0, 0]]).duplicate(true)
+	var wide_cells: Array = []
+	for yy in 4:
+		for xx in 4: wide_cells.append([xx, yy])
+	maker.draft["cells"] = wide_cells
+	var had_passable = maker.draft.get("passable")
+	maker.draft["passable"] = false
+	check("大きな物は検査の一覧に遮蔽の余裕が出る", maker.current_problems().any(func(p: Dictionary) -> bool: return String(p.text).contains("遮蔽の余裕")))
+	maker.draft["cells"] = keep_cells
+	if had_passable == null: maker.draft.erase("passable")
+	else: maker.draft["passable"] = had_passable
 	check("保存できる", maker.save_current())
 	# 戦闘の地図：向きの占めるマスと絵
 	var def: Dictionary = maker.draft.duplicate(true)

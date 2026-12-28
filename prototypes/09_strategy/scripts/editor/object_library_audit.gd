@@ -9,6 +9,7 @@ extends RefCounted
 const Library := preload("res://scripts/library.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const Check := preload("object_maker_check.gd")
+const RenderCheck := preload("res://scripts/object_render_check.gd")
 const DATA_DIRS := ["res://data"]
 const MAX_DATA_FILES := 5000
 
@@ -77,6 +78,9 @@ static func run(root := Library.ROOT, data_dirs: Array = DATA_DIRS, check_images
 		if img != null:
 			size = img.get_size()
 			_image_checks(img, def, id, w, problems)
+		# 戦闘の描き方で崩れそうな所（埋まる・はみ出す・遮蔽の余裕）。箱の物は絵を作るので、絵を使わない調べだけ
+		for p: Dictionary in RenderCheck.problems(def, img):
+			problems.append(_p(p.level, id, w, p.text))
 		for p: Dictionary in Check.problems(def, id, game_defs, clips, size):
 			problems.append(_p(p.level, id, w, p.text))
 		if not usage.has(id) and not referenced.has(id):
@@ -119,11 +123,8 @@ static func _image_checks(img: Image, def: Dictionary, id: String, w: String, pr
 		problems.append(_p("warn", id, w, "絵の%sの端で色がまっすぐ切れています（見切れていないか確かめてください）" % "・".join(cut)))
 	if def.has("foot") and def.foot is Array and (def.foot as Array).size() >= 2:
 		var fx := float(def.foot[0])
-		var fy := float(def.foot[1])
 		if fx < used.position.x - 2 or fx > used.end.x + 2:
 			problems.append(_p("warn", id, w, "足元の点（横 %d）が絵の色のある所（%d〜%d）から外れています" % [int(fx), used.position.x, used.end.x]))
-		elif fy < used.end.y - 24 - img.get_height() * 0.5:
-			problems.append(_p("warn", id, w, "足元の点（縦 %d）が絵の下の端（%d）よりかなり上です。浮いて見えないか確かめてください" % [int(fy), used.end.y]))
 
 
 # 端に沿って、端の長さの4割以上（8画素以上）の色が並んでいるか

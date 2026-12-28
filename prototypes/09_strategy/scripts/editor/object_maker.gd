@@ -15,6 +15,7 @@ const SpriteTools := preload("res://scripts/editor/object_maker_sprite.gd")
 const Manage := preload("res://scripts/editor/object_maker_library.gd")
 const ChildrenSection := preload("res://scripts/editor/object_maker_children.gd")
 const SheetTools := preload("res://scripts/editor/object_maker_sheet.gd")
+const RenderCheck := preload("res://scripts/object_render_check.gd")
 const ObjectTrial := preload("res://scripts/editor/object_trial.gd")
 const StatesSection := preload("res://scripts/editor/object_maker_states.gd")
 const Library := preload("res://scripts/library.gd")
@@ -77,6 +78,7 @@ var _usage: Variant = null      # 物の ID → 使っている地図（開く�
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
 var children_section            # 子の物とエフェクト（object_maker_children.gd）
 var sheet_tools                 # 格子のシートを分けてコマ送りにする（object_maker_sheet.gd）
+var _render_image: Array = [null, null]   # [下見の絵, その Image]（表示の検査用）
 var sprite_tools                # 絵の道具（object_maker_sprite.gd）
 var combat_section              # 戦いの欄と看板の文字（object_maker_combat.gd）
 var visible_ids: Array = []     # 一覧に今出ている物（検索に当たった物）。まとめて変えるときの対象
@@ -200,6 +202,7 @@ class ObjectPreview extends Control:
 			var a: float = float(light.strength)
 			var center := anchor - Vector2(0, float(light.height) * Z)
 			draw_texture_rect(glow, Rect2(center - Vector2(px, px * 0.6), Vector2(px * 2.0, px * 1.2)), false, Color(c.r, c.g, c.b, a * 0.8))
+		if sp.show_render: _draw_render_check(def, view, anchor, font)
 		# 足元の点（絵のこの点が置き位置に来る）
 		draw_circle(anchor, 4.0, Color("#ffd75e"))
 		draw_arc(anchor, 6.0, 0.0, TAU, 16, Color(0, 0, 0, 0.6), 1.5)
@@ -212,6 +215,47 @@ class ObjectPreview extends Control:
 		elif state == "burning" and not maker.draft.get("burnable", false): text += "・燃えない物（壊れかけと同じ）"
 		elif state != "normal" and int(maker.draft.get("hp", 0)) <= 0: text += "・体力0なので変わらない"
 		draw_string(font, Vector2(12, size.y - 16), text, HORIZONTAL_ALIGNMENT_LEFT, maxf(size.x - 24, 1), 18, Color("#d8dee4"))
+
+	# 表示の検査を重ねる：戦闘の並べ方で、絵のどこがどう描かれるかを見せる（object_render_check.gd と同じ計算）
+	#   水色の四角：絵の色のある範囲　赤の線：占めるマスの手前の角（ここより下に出た絵は地面に埋まる）
+	#   橙の縦線：占めるマスの左右の端　青のひし形：固い物の前後の基準（奥の角）　白の十字：明かりの位置
+	var _used_rects := {}   # 絵 → 色のある範囲
+
+	func _draw_render_check(def: Dictionary, view: Dictionary, anchor: Vector2, font: Font) -> void:
+		var g: Dictionary = maker.RenderCheck.geometry(def)
+		var foot: Vector2 = view.foot
+		var to_screen := func(p: Vector2) -> Vector2: return anchor + (p - foot) * Z
+		var tex: Texture2D = view.texture
+		if tex != null:
+			if not _used_rects.has(tex):
+				var img := tex.get_image()
+				_used_rects[tex] = img.get_used_rect() if img != null else Rect2i()
+			var used: Rect2i = _used_rects[tex]
+			if used.has_area():
+				var a: Vector2 = to_screen.call(Vector2(used.position))
+				draw_rect(Rect2(a, Vector2(used.size) * Z), Color("#5ad1e6"), false, 1.5)
+		var front_y: float = anchor.y + (float(g.front) - (g.foot as Vector2).y) * Z
+		var lx: float = anchor.x + (float(g.left) - (g.foot as Vector2).x) * Z
+		var rx: float = anchor.x + (float(g.right) - (g.foot as Vector2).x) * Z
+		draw_line(Vector2(lx - 12, front_y), Vector2(rx + 12, front_y), Color("#ff5a5a"), 1.5)
+		draw_line(Vector2(lx, front_y - 120 * Z), Vector2(lx, front_y), Color(1.0, 0.65, 0.2, 0.7), 1.0)
+		draw_line(Vector2(rx, front_y - 120 * Z), Vector2(rx, front_y), Color(1.0, 0.65, 0.2, 0.7), 1.0)
+		# 固い物は、占めるマスの奥の角を前後の基準にして先に描く（battle_view.gd の solid_box）
+		var back := origin() + Vector2.ZERO
+		var mn := Vector2i(1 << 20, 1 << 20)
+		for c in def.get("cells", [[0, 0]]): mn = mn.min(Vector2i(int(c[0]), int(c[1])))
+		if mn.x < 1 << 20:
+			back = origin() + Vector2((mn.x - mn.y) * CELL.x * 0.5, (mn.x + mn.y) * CELL.y * 0.5) * Z
+			var d := 5.0
+			draw_colored_polygon(PackedVector2Array([back + Vector2(0, -d), back + Vector2(d, 0), back + Vector2(0, d), back + Vector2(-d, 0)]), Color("#4a7bd8"))
+		var light: Dictionary = maker.Lights.light_of(def)
+		if not light.is_empty():
+			var lc := anchor - Vector2(0, float(light.height) * Z)
+			draw_line(lc - Vector2(6, 0), lc + Vector2(6, 0), Color.WHITE, 2.0)
+			draw_line(lc - Vector2(0, 6), lc + Vector2(0, 6), Color.WHITE, 2.0)
+		var over: bool = float(g.margin) > maker.RenderCheck.MARGIN_LIMIT + 0.01
+		draw_string(font, Vector2(12, 24), "遮蔽の余裕 %.1f（上限 %.0f）" % [float(g.margin), maker.RenderCheck.MARGIN_LIMIT], HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+			Color("#ff8a80") if over else Color("#d8dee4"))
 
 	func _gui_input(event: InputEvent) -> void:
 		if maker == null: return
@@ -844,10 +888,17 @@ func all_defs() -> Dictionary:
 
 func current_problems() -> Array:
 	var size := Vector2i.ZERO
+	var img: Image = null
 	if not draft.has("block") and not draft.get("decal", false):
 		var tex := preview_texture()
-		if tex != null: size = Vector2i(tex.get_size())
-	return Check.problems(draft, selected_id, all_defs(), _clip_ids, size)
+		if tex != null:
+			size = Vector2i(tex.get_size())
+			# 絵の色のある範囲は、絵が変わったときだけ読み直す
+			if _render_image[0] != tex: _render_image = [tex, tex.get_image()]
+			img = _render_image[1]
+	var list: Array = Check.problems(draft, selected_id, all_defs(), _clip_ids, size)
+	list.append_array(RenderCheck.problems(draft, img))   # 戦闘の描き方で崩れそうな所（埋まる・はみ出す・遮蔽の余裕）
+	return list
 
 
 func _refresh_checks() -> void:
