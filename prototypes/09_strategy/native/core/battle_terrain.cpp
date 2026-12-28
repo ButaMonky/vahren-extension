@@ -174,7 +174,8 @@ int Battle::region_in(int mt, int c) const {
 
 // a が自分の動き方で b のいるマスまで歩いて行けるか（分からないときは真）
 bool Battle::same_region(const Unit &a, const Unit &b) const {
-	if (a.lv == 2 || b.lv == 2) return true;   // 橋の下（#49）の面には区域の番号が無いので「分からない」
+	// 橋の上と下（#49）：下の面にも区域の番号がある。下の面でつながる区域は同じ番号（battle_under.cpp）
+	if (has_under()) return same_region_faces(a, b);
 	int ra = region_in(a.mt, cidx(a.pos)), rb = region_in(a.mt, cidx(b.pos));
 	return ra < 0 || rb < 0 || ra == rb;
 }
@@ -470,6 +471,7 @@ void Battle::set_gate_cells(const std::vector<int> &cells, const std::vector<int
 		if (cells[k] >= 0 && cells[k] < W * H) gate_team[cells[k]] = teams[k];
 	}
 	build_regions();
+	if (has_under()) build_under();   // 橋の下の面（#49）の区域も、門で分かれた区域に合わせて作り直す
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) sq.path_tick = -1000;
 	}

@@ -819,6 +819,10 @@ struct Unit {
 	// 橋の上と下（#49、battle_under.cpp）：0 = ふつうの面、1 = 下を通れる橋のマスで橋の上、2 = 橋の下。
 	//   下を通れる橋が地図に無ければいつも 0（今までと同じ）。
 	uint8_t lv = 0;
+	// 立つ面（橋の上か、それ以外か）が隊長と違う兵が、隊長の面へ自分で歩く道（Ex の動き方、battle_under.cpp の follow_leader_face）。
+	//   下を通れる橋が地図に無ければいつも空。途中保存は版35の末尾（下の面があるときだけ）。
+	std::vector<Vec2> face_path;
+	int face_path_i = 0, face_path_tick = -1000;
 	bool fixed = false;                   // 動かない物（城門・家・世界樹など、体力のある建物）。動かず、攻撃もしない
 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
 	int target = -1, next_search = 0, h = 0;
@@ -1113,6 +1117,7 @@ public:
 			const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
 	// 橋の下の面のあるマスの数（試験・表示用）と、位置 p のマスの下の面の高さ（無ければ -1）
 	int under_count() const { return (int)under_cells.size(); }
+	int shots_blocked_count() const { return shots_blocked; }   // 物・橋の板に止められた弾の数（#3117・#49。数えるだけ）
 	int under_height_at(Vec2 p) const {
 		if (under_of.empty() || !(p.x >= 0 && p.y >= 0 && p.x < W && p.y < H)) return -1;
 		const int k = under_of[(int)p.y * W + (int)p.x];
@@ -1377,9 +1382,22 @@ private:
 	static constexpr int SHOT_EYE = 2;
 	// 山なりの弾（arc_height のある範囲の技）は、地面からの高さがこれ以上の物（塔・大きな建物）にだけ止められる。
 	static constexpr int ARC_SHOT_CLEARANCE = 20;
+	// 下を通れる橋（#49）の板の厚み（高さの単位）。橋の下が関わる線は、橋の上の面からこれだけ下までを板として止まる。
+	static constexpr int SHOT_DECK_THICK = 4;
 	double shot_block_distance(Vec2 start, Vec2 direction, double length, double from_height, double to_height,
-			int min_height, int end_cell) const;
-	double shot_block_between(Vec2 from, Vec2 to, int end_cell) const;
+			int min_height, int end_cell, bool deck = false) const;
+	double shot_block_units(const Unit &from, const Unit &to) const;
+	bool shot_line_stops(const Unit &from, const Unit &to) const;
+	double shot_eye_at(Vec2 origin, const Unit &source) const;
+	// 物・橋の板が弾を止める地図か（どちらも無ければ、線を見る処理はすべて飛ばす）
+	bool shot_lines_matter() const { return !shot_block.empty() || has_under(); }
+	// 狙いを決めるときに線を見る技か（遠くへ撃つ弾。原作式の技・複数の技の兵は見ない）。CPU の Ex の狙い（#3117）
+	static bool aims_through_line(const UnitType &t);
+	bool aim_line_clear(const Unit &u, const UnitType &t, const Unit &o) const;
+	int nearest_clear_enemy(const Unit &u, float r, const UnitType &t) const;
+	static constexpr int AIM_LINE_TRIES = 5;   // 線の通る敵を探すとき、近い順に線を見る人数（一番近い敵を含む）
+	int nearest_enemies(const Unit &u, float r, int *out, int n) const;
+	int shots_blocked = 0;   // 物・橋の板に止められた弾の数（数えるだけ。計算・照合値・途中保存には使わない）
 	float shot_cover_factor(const Unit &attacker, const Unit &target) const;
 	// 橋の上と下の足場（#49、battle_under.cpp）。under_of が空なら地図に無い（今までと同じ計算の道を通る）。
 	//   途中保存に入れるのは元の値（under_cells〜under_speed・under_fall_pending）だけ。ほかは build_under で作り直す。
@@ -1395,8 +1413,11 @@ private:
 	struct UnderEdges {
 		std::vector<int> in_nb, in_cost;           // 下の面 k に8方向から入って来られる面（[k*8+向き]、-1 = 無し）と重さ
 		std::vector<std::array<int, 3>> exits;     // 下の面から外のマスへの出口 {行き先のマス, 出る面, 重さ}（行き先の順）
+		// 区域（歩いて行けるまとまり）：下の面 k の区域と、ふつうの区域の番号 → 下の面でつながった後の番号
+		std::vector<int> region_under, region_canon;
 	};
 	std::vector<UnderEdges> under_edges;   // 動き方ごと（飛ぶ 1 は空）
+	bool under_merges = false;             // 下の面でつながった別々の区域がある（same_region を下の面の番号で比べる）
 	bool has_under() const { return !under_of.empty(); }
 	int node_cell(int n) const { return n < W * H ? n : under_cells[n - W * H]; }
 	bool under_walk_at(int k, int mt) const { return under_walk[(size_t)k * under_nm + (mt < under_nm ? mt : 0)] != 0; }
@@ -1414,6 +1435,18 @@ private:
 	}
 	void settle_layer(Unit &u, int g, int prev_h);
 	void resolve_under_falls();
+	void build_under_regions(int mt, UnderEdges &E);
+	int face_region(int mt, const Unit &u) const;
+	bool follow_leader_face(Unit &u, const Squad &sq);
+	bool same_region_faces(const Unit &a, const Unit &b) const;
+	// Ex の兵の隊形の位置への歩き（下を通れる橋が無ければ move_in_formation と同じ。橋の上と下 #49 は follow_leader_face）。
+	//   橋の無い地図で余計な手間がかからないよう、どちらも呼び出しで終わる形にしてある。
+	void move_in_formation_ex(Unit &u, Squad &sq) {
+		if (!has_under()) return move_in_formation(u, sq, 1.0f);
+		return move_in_formation_layered(u, sq);
+	}
+	void move_in_formation_layered(Unit &u, Squad &sq);
+	[[gnu::noinline]] void move_to_leader_face(Unit &u, Squad &sq);   // まれにしか通らないので、呼ぶ側に混ぜない
 	// ユニットの立つ面の高さ（橋の下なら下の面、ほかは hts）
 	int floor_h(const Unit &u, int c) const { return u.lv == 2 && has_under() && under_of[c] >= 0 ? under_h[under_of[c]] : hts[c]; }
 	// 近接の攻撃・押し合いができない組か（片方が橋の上、もう片方が橋の下）
@@ -1557,7 +1590,7 @@ private:
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
 	void launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle = 0);
-	float shot_reach(Vec2 from, int target, float distance) const;
+	float shot_reach(const Unit &from, int target, float distance);
 	bool arc_shot_blocked(const ArcShot &shot) const;
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);

@@ -3,6 +3,9 @@
 //         狙わない建物・狙われない隊長・つないだ範囲の外・歩いて行けない所の部隊は選ばない。
 //   兵　：近く（rules.engage_radius＋技の届く距離）の敵だけを狙う。届く敵がいる間は立ち止まって技を使う。
 //         近接の兵は狙った敵へ寄り、高低差が大きいときは部隊の道探しに任せて階段へ回り込む。
+//         遠くへ撃つ兵は、狙いを決めるときに相手までの線を見て、物（blocks_shots）・橋の板で止まるなら
+//         線の通る次に近い敵を狙う。いなければ狙わずに部隊と一緒に進む（battle_shot_block.cpp の頭）。
+//         橋の上と下（#49）：立つ面が隊長と違う兵は、隊長の面までの道を自分で歩く（battle_under.cpp）。
 // 全体の地図：docs/battle-code-map.md
 #include "battle_tactics.h"
 
@@ -70,7 +73,9 @@ struct SquadTacticsEx final : SquadTactics {
 			const UnitType &p = b.types[alt];
 			r = std::max(r, radius_of(p, u.fly || p.ranged ? 0.0f : p.fixed_strike.lunge_distance));
 		}
-		const int tgt = b.nearest_enemy(u, r);
+		// 遠くへ撃つ兵（#3117・#49）：一番近い敵への線が物・橋の板で止まるなら、線の通る次に近い敵にする（いなければ −1）。
+		//   線を見るのは狙いを決めるこの時だけ。止める物も下を通れる橋も無い地図では今までと同じ探し方。
+		const int tgt = b.shot_lines_matter() && Battle::aims_through_line(t) ? b.nearest_clear_enemy(u, r, t) : b.nearest_enemy(u, r);
 		u.target = tgt;
 		return tgt;
 	}
@@ -96,7 +101,8 @@ struct SquadTacticsEx final : SquadTactics {
 				}
 			}
 		}
-		b.move_in_formation(u, sq, 1.0f);
+		// 隊形の位置へ。橋の上と下（#49）では、隊長と立つ面が違う兵は隊長の面まで自分の道を歩く（battle_under.cpp）
+		b.move_in_formation_ex(u, sq);
 	}
 };
 

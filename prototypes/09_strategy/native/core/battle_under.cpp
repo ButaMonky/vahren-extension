@@ -10,7 +10,8 @@
 // ・橋の上の面と下の面は、同じマス・隣のマスどうしで直接つながない。橋の上へは橋の端（今までどおり高さの合う所）から、
 //   下へは橋の外の地面から入る。だから下にいる兵は下のまま、上にいる兵は上のまま進む。
 // ・1歩で両方の面に入れるとき（橋が低いなど）は、今の高さに近い面を選ぶ（同じなら橋の上）。
-// ・押し合い・近接の攻撃は、片方が橋の上（lv 1）でもう片方が橋の下（lv 2）なら起きない。遠くからの攻撃はできる。
+// ・押し合い・近接の攻撃は、片方が橋の上（lv 1）でもう片方が橋の下（lv 2）なら起きない。遠くからの攻撃は狙えるが、
+//   橋の上と下の間の弾は橋の板が止める（battle_shot_block.cpp の頭。橋の下から岸へ・橋の下どうしは通る）。
 //   建物（fixed）はいつも lv 0。
 // ・押された・技で飛ばされた・置かれた兵が外から下を通れるマスに入ったときは、その刻みの頭（build_grid）で
 //   前の高さに近い面に決める（同じなら橋の上）。
@@ -19,6 +20,13 @@
 //   下を通れない普通の橋は今までどおり（何もしない）。
 // ・境目の線（borders）は、下の面の縦横の1歩だけに効かせる（斜めの1歩は脇のマスを道探しが調べる）。
 // ・下の面には地形の効果（毒沼など）をかけない（橋の上と同じ扱い）。
+// ・区域（歩いて行けるまとまり）：下の面にも区域の番号を付ける。下の面の出入り口でつながるふつうの区域は同じ番号にする
+//   （build_under_regions。same_region が使う）。近接の兵・部隊は、行けない面にいる敵（届かない橋の上など）を狙わない。
+// ・兵（Ex の動き方）：立つ面（橋の上か、それ以外か）が隊長と違う兵は、隊列の位置へまっすぐ歩くと橋の下・橋の横で
+//   止まってしまうので、隊長の面までの道を自分で引いて歩く（follow_leader_face。30 刻みごとに引き直す）。
+//   道を引き始めるのは、どちらかが橋の下にいるか、下の面の出入り口のマス（橋の横の地面）にいるときだけ。
+//   橋の坂を隊長の後ろから上がる兵など、まっすぐ歩けば着く兵は今までどおり隊形の位置へ歩く。
+//   引き始めた道は、面が隊長と同じになるまでたどる（橋の横から離れた所で道を捨てて戻らないように）。
 // 道探し（battle_pathfind.cpp）：下の面を W×H の後ろに番号を足した「面」として、同じ A* でたどる。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
 #include "battle_internal.h"
@@ -80,6 +88,7 @@ void Battle::build_under() {
 	const int WH = W * H;
 	const int K = (int)under_cells.size();
 	under_edges.clear();
+	under_merges = false;   // build_under_regions が、下の面でつながった区域があれば立てる
 	if (K == 0 || WH <= 0) {
 		under_of.clear();
 		under_near.clear();
@@ -130,11 +139,119 @@ void Battle::build_under() {
 			}
 		}
 		std::sort(E.exits.begin(), E.exits.end());
+		build_under_regions(mt, E);
 	}
 	// 道探しの入れ物：ふつうのマスの後ろに下の面の分を足す
 	a_g.assign(WH + K, 0);
 	a_next.assign(WH + K, -1);
 	a_seen.assign(WH + K, 0);
+}
+
+// 動き方 mt の区域を、下の面でつなぎ合わせる。ふつうの区域の番号 r（0〜）と下の面 k（区域の数＋k）を1つの表で束ね、
+//   下の面へ入る道・下の面から出る道でつながるものを同じまとまりにする（番号の小さい方にそろえる＝送られた順に左右されない）。
+void Battle::build_under_regions(int mt, UnderEdges &E) {
+	const int WH = W * H, K = (int)under_cells.size();
+	const MoveLayer *L = layer(mt);
+	const std::vector<int> &R = L ? L->region : region;
+	if ((int)R.size() != WH) {
+		E.region_under.assign(K, -1);
+		E.region_canon.clear();
+		return;
+	}
+	int count = 0;
+	for (int r : R) count = std::max(count, r + 1);
+	std::vector<int> parent(count + K);
+	for (int i = 0; i < count + K; i++) parent[i] = i;
+	const auto find = [&parent](int i) {
+		while (parent[i] != i) i = parent[i] = parent[parent[i]];
+		return i;
+	};
+	const auto unite = [&](int a, int b) {
+		if (a < 0 || b < 0) return;
+		a = find(a);
+		b = find(b);
+		if (a != b) parent[std::max(a, b)] = std::min(a, b);
+	};
+	// 面 n の表の番号（ふつうの面は区域の番号、下の面は区域の数＋k。区域の無いマスは -1）
+	const auto id_of = [&](int n) { return n >= WH ? count + (n - WH) : R[n]; };
+	for (int k = 0; k < K; k++) {
+		for (int d = 0; d < 8; d++) {
+			const int from = E.in_nb[(size_t)k * 8 + d];
+			if (from >= 0) unite(count + k, id_of(from));
+		}
+	}
+	for (const auto &exit : E.exits) unite(id_of(exit[1]), id_of(exit[0]));
+	E.region_under.assign(K, -1);
+	for (int k = 0; k < K; k++) {
+		if (under_walk_at(k, mt)) E.region_under[k] = find(count + k);
+	}
+	E.region_canon.resize(count);
+	for (int r = 0; r < count; r++) {
+		E.region_canon[r] = find(r);
+		if (E.region_canon[r] != r) under_merges = true;
+	}
+}
+
+// 動き方 mt で、ユニット u の立つ面の区域の番号（下の面でつながる区域は同じ番号）。分からないときは -1。
+int Battle::face_region(int mt, const Unit &u) const {
+	const int c = cidx(u.pos);
+	const UnderEdges *E = mt != 1 && mt >= 0 && mt < (int)under_edges.size() ? &under_edges[mt] : nullptr;
+	if (u.lv == 2 && under_of[c] >= 0) {
+		return E && under_of[c] < (int)E->region_under.size() ? E->region_under[under_of[c]] : -1;
+	}
+	const int r = region_in(mt, c);
+	if (r < 0 || !E || r >= (int)E->region_canon.size()) return r;
+	return E->region_canon[r];
+}
+
+// move_in_formation_ex の、下を通れる橋のある地図の分：隊長と立つ面が違う兵は隊長の面へ、ほかは隊形の位置へ
+//   面が隊長と違う兵・道をたどっている兵だけ move_to_leader_face へ。ほとんどの兵はそのまま隊形の位置へ
+//   （どちらも呼び出しで終わる形にして、ほとんどの兵に余計な手間がかからないようにする）。
+void Battle::move_in_formation_layered(Unit &u, Squad &sq) {
+	if (sq.leader == u.id || (u.face_path.empty() && (u.lv == 1) == (units[sq.leader].lv == 1))) return move_in_formation(u, sq, 1.0f);
+	return move_to_leader_face(u, sq);
+}
+
+// 隊長の面へ歩く（道が無い・着いたら隊形の位置へ）
+void Battle::move_to_leader_face(Unit &u, Squad &sq) {
+	if (follow_leader_face(u, sq)) return;
+	move_in_formation(u, sq, 1.0f);
+}
+
+// same_region の、下を通れる橋のある地図の分（下の面の区域の番号で比べる。分からないときは真）
+bool Battle::same_region_faces(const Unit &a, const Unit &b) const {
+	if (!under_merges && a.lv != 2 && b.lv != 2) {   // 下の面でつながった区域が無く、どちらも橋の下でない：今までと同じ比べ方
+		const int ra = region_in(a.mt, cidx(a.pos)), rb = region_in(a.mt, cidx(b.pos));
+		return ra < 0 || rb < 0 || ra == rb;
+	}
+	const int ra = face_region(a.mt, a), rb = face_region(a.mt, b);
+	return ra < 0 || rb < 0 || ra == rb;
+}
+
+// 兵（Ex の動き方）の立つ面が隊長と違う（片方だけが橋の上）とき、隊長の面までの道を歩く。歩いたら true。
+//   道は 30 刻みごとに引き直す（道が無ければ次の 30 刻みまで引かない）。道が無い・着いたら false（今までどおり隊列へ）。
+bool Battle::follow_leader_face(Unit &u, const Squad &sq) {
+	const Unit &leader = units[sq.leader];
+	if (u.fly || leader.fly || (u.lv == 1) == (leader.lv == 1)) {
+		if (!u.face_path.empty()) {
+			u.face_path.clear();
+			u.face_path_i = 0;
+		}
+		return false;
+	}
+	// 道をたどっていない兵は、止まりやすい所（橋の下・橋の横の地面）にいるときだけ引き始める
+	if (u.face_path.empty() && u.lv != 2 && leader.lv != 2 && !under_near[cidx(u.pos)] && !under_near[cidx(leader.pos)]) return false;
+	const bool used_up = !u.face_path.empty() && u.face_path_i >= (int)u.face_path.size();
+	if (used_up || tick - u.face_path_tick >= 30) {
+		const int s = cidx(u.pos), g = cidx(leader.pos);
+		u.face_path = find_path_mt(s % W, s / W, g % W, g / W, u.mt, u.team, u.lv == 2, leader.lv == 2 ? 1 : 0);
+		u.face_path_i = 0;
+		u.face_path_tick = tick;
+	}
+	while (u.face_path_i < (int)u.face_path.size() && u.pos.distance_to(u.face_path[u.face_path_i]) < 0.6f) u.face_path_i++;
+	if (u.face_path_i >= (int)u.face_path.size()) return false;
+	move_to(u, u.face_path[u.face_path_i], 1.25f);
+	return true;
 }
 
 // 面 from から面 to へ1歩進めるか（下の面が関わるときだけ別に調べる。両方ふつうの面なら ok と同じ）。
