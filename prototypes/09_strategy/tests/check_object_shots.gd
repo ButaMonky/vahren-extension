@@ -4,6 +4,8 @@
 # ・壊れる壁は、壊れた後は止めない（定義の broken に書いていないので）。
 # ・遮蔽 50% の土嚢の後ろの弓兵は、矢のダメージが半分になる（撃っている側は減らない）。
 # ・マスの値を作る係（object_shots.gd）：高さ・歩ける物・壊れた物・浮かせた物。
+# ・CPU の弓の狙い：一番近い敵が壁の向こうなら、線の通る敵を撃つ。線の通る敵がいなければ、攻めて行く弓は
+#   壁の切れ目を回って進み、壁に撃ち続けない（止められた弾の数 get_shots_blocked で数える）。
 extends SceneTree
 
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -37,6 +39,7 @@ func _initialize() -> void:
 		"土嚢（遮蔽 50%%）の後ろの弓兵は矢のダメージが半分（%.2f → %.2f）" % [open.red_first, cover.red_first])
 	_check(cover.blue_first > 0.0 and is_equal_approx(cover.blue_first, open.blue_first),
 		"土嚢の前で撃っている側（青）は減らない（%.2f）" % cover.blue_first)
+	_check_aim()
 	print("物が弾を止める・守る：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
@@ -94,6 +97,47 @@ func _run(objects: Array, ticks: int, break_at := -1) -> Dictionary:
 	r.red_hp = hp[1]
 	r.max_hp = float(data.units.archer.hp)
 	return r
+
+
+# CPU の弓の狙い。x=5 の y=0〜7 に blocks_shots の壁（y=8〜11 は切れ目）
+func _check_aim() -> void:
+	var gap_wall: Array = []
+	for y in 8:
+		gap_wall.append({"id": "test_shot_wall", "x": 5, "y": y})
+	# 青（その場で止まる）から見て、近い赤は壁の向こう、遠い赤は線が通る
+	var pick := _run_aim(gap_wall, [
+		{"team": 0, "leader": "archer", "x": 3, "y": 3, "facing": [1, 0], "troops": [], "hold": true},
+		{"team": 1, "leader": "archer", "x": 7, "y": 3, "facing": [-1, 0], "troops": [], "hold": true},
+		{"team": 1, "leader": "archer", "x": 3, "y": 9, "facing": [0, -1], "troops": [], "hold": true},
+	], 150)
+	_check(pick.hits_on[1] == 0 and pick.hits_on[2] > 0 and pick.blocked == 0,
+		"弓は壁の向こうの近い敵ではなく、線の通る遠い敵を撃つ（近 %d・遠 %d 回・止められた弾 %d）" % [pick.hits_on[1], pick.hits_on[2], pick.blocked])
+	# 攻めて行く青（CPU）と、壁の向こうで止まっている赤：青は切れ目を回って進み、線が通ってから撃つ
+	var walk := _run_aim(gap_wall, [
+		{"team": 0, "leader": "archer", "x": 2, "y": 3, "facing": [1, 0], "troops": [], "hold": false},
+		{"team": 1, "leader": "archer", "x": 8, "y": 3, "facing": [-1, 0], "troops": [], "hold": true},
+	], 900)
+	_check(walk.hits_on[1] > 0 and walk.blocked <= 2,
+		"攻めて行く弓は壁を回って進み、線が通ってから撃つ（当てた %d 回・止められた弾 %d）" % [walk.hits_on[1], walk.blocked])
+
+
+# 戦闘を ticks 刻み回し、ユニットごとの当てられた回数と、止められた弾の数を返す
+func _run_aim(objects: Array, squads: Array, ticks: int) -> Dictionary:
+	var raw := BattleMap.blank_dict(16, 12)
+	raw.objects = objects
+	var map := BattleMap.new()
+	map.setup(raw, data.terrains, data.rules, _defs())
+	var sim := Sim.new()
+	sim.setup(map, {"squads": squads}, data.units, data.rules, 7, [], data.effects, data.move_types)
+	sim.want_events = true
+	var hits_on := {}
+	for k in squads.size(): hits_on[k] = 0
+	for t in ticks:
+		sim.step()
+		for e: Dictionary in sim.events:
+			if e.type == "hit" and hits_on.has(e.to): hits_on[e.to] += 1
+	var counts: bool = sim.native.has_method("get_shots_blocked")
+	return {"hits_on": hits_on, "blocked": int(sim.native.get_shots_blocked()) if counts else -1}
 
 
 # マスの値：高さ（低い物は 3）・歩ける物は 1・壊れた物は止めない・浮かせた物は数えない・遮蔽の割合

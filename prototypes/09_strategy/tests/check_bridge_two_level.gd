@@ -4,6 +4,8 @@
 #   下の兵は下のまま（lv 2）通り抜ける。under の無い普通の橋では、下をくぐれず回り込む。
 # ・橋の上の兵と、真下にいる敵の兵は近接で殴り合わない（同じ地面なら殴り合う）。
 # ・下を通れる橋が壊れると、川の上にいた兵は落ちて倒れ、地面の上にいた兵は地面に降りる。
+# ・弾の高さ：橋の下の弓は地面の高さから撃つ（地面の低い壁に止められる）。橋の上の敵へは橋の板が止める。
+# ・近接の部隊が橋の上の敵を攻めると、兵は橋の下・橋の横で立ち止まらず、坂から橋の上へ上がって加わる。
 extends SceneTree
 
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -27,6 +29,8 @@ func _initialize() -> void:
 	_check_crossing()
 	_check_melee()
 	_check_break()
+	_check_shot_layers()
+	_check_melee_climb()
 	print("橋の上と下の足場：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
@@ -53,7 +57,19 @@ func _defs() -> Dictionary:
 	defs.test_low_clearance = bridge_def(24, {"clearance": 25})
 	defs.test_true_bridge = bridge_def(24, true)
 	defs.test_river_bridge = bridge_def(10, {"clearance": 16}, 50)
+	defs.test_low_wall = {"name": "低い壁", "cells": [[0, 0]], "passable": false, "height": 6, "blocks_shots": true}
 	return defs
+
+
+# 試験用の兵種：動かず殴らない的（体力 2000）
+func _units() -> Dictionary:
+	var units: Dictionary = data.units.duplicate()
+	var post: Dictionary = (data.units.soldier as Dictionary).duplicate()
+	post.speed = 0.0
+	post.atk = 0
+	post.hp = 2000
+	units.test_post = post
+	return units
 
 
 func _map(raw: Dictionary) -> BattleMap:
@@ -84,9 +100,9 @@ func _check_grid_values() -> void:
 
 
 # 戦闘を作る。squads は戦闘設定の部隊の並び
-func _sim(map: BattleMap, squads: Array) -> Sim:
+func _sim(map: BattleMap, squads: Array, units: Dictionary = {}) -> Sim:
 	var sim := Sim.new()
-	sim.setup(map, {"squads": squads}, data.units, data.rules, 7, [], data.effects, data.move_types)
+	sim.setup(map, {"squads": squads}, data.units if units.is_empty() else units, data.rules, 7, [], data.effects, data.move_types)
 	sim.want_events = true
 	return sim
 
@@ -200,6 +216,78 @@ func _check_break() -> void:
 	_check(int(sim.native.get_under_count()) == 0, "壊れた橋の下の面は無くなる")
 	_check(not sim.alive[over_river], "川の上にいた兵は落ちて倒れる")
 	_check(sim.alive[over_grass] and lv[over_grass] == 0, "地面の上にいた兵は降りて生きている（lv %d）" % lv[over_grass])
+
+
+# 弾の高さ：青の弓を北から橋の下（CROSS_X, BRIDGE_Y）へ歩かせ、着いてから赤の弓を射程に入れて、150 刻みの間に当てた回数を数える。
+func _check_shot_layers() -> void:
+	var deck := _under_archer(Vector2i(22, BRIDGE_Y), Vector2(16.5, BRIDGE_Y + 0.5), [])   # 赤は橋の上（高い所の東の端）から橋の上を歩く
+	_check(deck.lv == 2 and deck.red_lv == 1 and deck.hits == 0 and deck.blocked == 0,
+		"橋の下の弓と橋の上の弓は、橋の板があるので撃ち合わない（青 %d 回・赤 %d 回・止められた弾 %d）" % [deck.hits, deck.red_hits, deck.blocked])
+	var bank := _under_archer(Vector2i(CROSS_X, H - 1), Vector2(CROSS_X + 0.5, 12.5), [])
+	_check(bank.lv == 2 and bank.hits > 0, "橋の下の弓は、岸の地面の敵には当てる（%d 回）" % bank.hits)
+	var low := _under_archer(Vector2i(CROSS_X, H - 1), Vector2(CROSS_X + 0.5, 12.5), [{"id": "test_low_wall", "x": CROSS_X, "y": 10}])
+	_check(low.lv == 2 and low.hits == 0 and low.blocked == 0,
+		"橋の下の弓は地面の高さから撃つので、低い壁（高さ 6）の向こうは撃たない（当てた %d・止められた弾 %d）" % [low.hits, low.blocked])
+
+
+func _under_archer(red_from: Vector2i, red_to: Vector2, objects: Array) -> Dictionary:
+	var raw := BattleMap.blank_dict(W, H)
+	raw.objects = [{"id": "test_high_bridge", "x": 2, "y": BRIDGE_Y}]
+	raw.objects.append_array(objects)
+	var sim := _sim(_map(raw), [squad(0, Vector2i(CROSS_X, 2), 0, "archer"), squad(1, red_from, 0, "archer")])
+	var blue_sq: int = sim.stage_squad_ids[0]
+	var red_sq: int = sim.stage_squad_ids[1]
+	var me: int = sim.squad_leader[blue_sq]
+	var red: int = sim.squad_leader[red_sq]
+	var spot := Vector2(CROSS_X + 0.5, BRIDGE_Y + 0.5)
+	sim.order_move(blue_sq, spot)
+	var r := {"lv": -1, "red_lv": -1, "hits": 0, "red_hits": 0, "blocked": 0}
+	var arrived := -1
+	var blocked_at := 0
+	var counts: bool = sim.native.has_method("get_shots_blocked")
+	for t in 600:
+		sim.step()
+		if arrived < 0 and int(sim.native.get_unit_layers()[me]) == 2 and sim.pos[me].distance_to(spot) < 0.4:
+			arrived = t
+			blocked_at = int(sim.native.get_shots_blocked()) if counts else 0
+			sim.order_move(red_sq, red_to)
+		if arrived < 0: continue
+		for e: Dictionary in sim.events:
+			if e.type != "hit": continue
+			if e.from == me: r.hits += 1
+			elif e.from == red: r.red_hits += 1
+		if t - arrived >= 150: break
+	r.lv = int(sim.native.get_unit_layers()[me]) if arrived >= 0 else -1
+	r.red_lv = int(sim.native.get_unit_layers()[red])
+	r.blocked = (int(sim.native.get_shots_blocked()) - blocked_at) if counts else -1
+	return r
+
+
+# 近接の部隊（隊長＋兵4）が、橋の上で動かない的を攻める。兵は坂から橋の上へ上がって殴る（橋の下・橋の横で立ち止まらない）
+func _check_melee_climb() -> void:
+	var raw := BattleMap.blank_dict(W, H)
+	raw.objects = [{"id": "test_high_bridge", "x": 2, "y": BRIDGE_Y}]
+	var blue := squad(0, Vector2i(CROSS_X, BRIDGE_Y + 3), 4)
+	blue.hold = false
+	var sim := _sim(_map(raw), [blue, squad(1, Vector2i(CROSS_X, BRIDGE_Y), 0, "test_post")], _units())
+	var post: int = sim.squad_leader[sim.stage_squad_ids[1]]
+	var members: Array = sim.squad_members[sim.stage_squad_ids[0]]
+	var hitters := {}
+	var below_ticks := 0
+	for t in 1500:
+		sim.step()
+		for e: Dictionary in sim.events:
+			if e.type == "hit" and e.to == post: hitters[e.from] = true
+		var lv: PackedByteArray = sim.native.get_unit_layers()
+		for u: int in members:
+			if sim.alive[u] and lv[u] == 2: below_ticks += 1
+	var lv_end: PackedByteArray = sim.native.get_unit_layers()
+	var on_deck := 0
+	for u: int in members:
+		if sim.alive[u] and lv_end[u] == 1: on_deck += 1
+	# 橋は幅1マスなので、的の隣に立てるのは数人（今までは2人が殴り、3人は橋の下・横で立ち止まっていた）
+	_check(hitters.size() >= 3 and on_deck == members.size() and below_ticks < 500,
+		"近接の部隊の5人のうち %d 人が的を殴り、%d 人が橋の上にいる（橋の下にいた延べ %d 刻み）" % [hitters.size(), on_deck, below_ticks])
 
 
 func _check(ok: bool, label: String) -> void:

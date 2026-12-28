@@ -3,11 +3,14 @@
 // 全部まとめて回すときは native で：bash core_tests/run_all.sh
 // 地図 24×16（地面の高さ 0）。y=7 の x=2〜21 に橋（両端は 5・10・15 の坂、x=5〜18 は高さ 20 で下を通れる）。
 // 道探し（下をくぐる・上を渡る・下の面から出発）、歩き（lv の移り変わり）、近接と押し合い、橋が壊れたとき、途中保存を確かめる。
+// 続き：弾の高さ（橋の下は地面から撃つ・橋の板が上と下の間の弾を止める）、下の面の区域、
+//   近接の部隊が橋の上の敵の真下で立ち止まらない（兵が隊長の面まで歩く・行けない橋の上の敵は狙わない）。
 #define private public
 #include "battle_core.h"
 #undef private
 #include <cmath>
 #include <cstdio>
+#include <string>
 using namespace vx;
 static int fails = 0;
 #define CHECK(c, msg) do { if (!(c)) { std::printf("NG %s\n", msg); fails++; } else { std::printf("ok %s\n", msg); } } while (0)
@@ -19,18 +22,22 @@ struct World {
 	int soldier = -1, archer = -1;
 };
 
+static bool g_no_ramp = false;   // 坂の無い橋（どこからも上がれない）にする
+static int g_bridge_from = 2, g_bridge_to = 21;   // 橋の西の端・東の端
+
 static int deck_height(int x) {
-	if (x < 2 || x > 21) return 0;
+	if (x < g_bridge_from || x > g_bridge_to) return 0;
+	if (g_no_ramp) return 20;
 	const int from_end = std::min(x - 2, 21 - x);
 	return from_end >= 3 ? 20 : 5 * (from_end + 1);
 }
 
-// 下の面を送る（x=5〜18。下は地面の高さ 0、歩ける）。walk_x を除く
-static void send_under(Battle &b, int skip_from = -1, int skip_to = -1) {
+// 下の面を送る（x=from〜to、既定 5〜18。下は地面の高さ 0、歩ける）。skip_from〜skip_to は入れない
+static void send_under(Battle &b, int skip_from = -1, int skip_to = -1, int from = 5, int to = 18) {
 	std::vector<int> cells, heights, cost;
 	std::vector<uint8_t> walk;
 	std::vector<float> speed;
-	for (int x = 5; x <= 18; x++) {
+	for (int x = from; x <= to; x++) {
 		cells.push_back(Y * W + x);
 		heights.push_back(0);
 		const bool open = !(x >= skip_from && x <= skip_to);
@@ -208,12 +215,182 @@ static void check_plain() {
 	CHECK(u.lv == 0 && u.pos.y < (float)Y, "普通の橋では南へ歩いても橋の壁で止まる");
 }
 
+// 弾の高さ：橋の下の兵は地面の高さから撃つ。橋の上と下の間の弾は橋の板が止める（blocks_shots の物が無くても）。
+static void check_shot_heights() {
+	World w;
+	make(w, true);
+	const int sa = w.b.add_squad(0, w.archer, Vec2(10.5f, Y + 0.5f), Vec2(0, 1));    // 橋の下で撃つ弓
+	const int sg = w.b.add_squad(1, w.soldier, Vec2(10.5f, 13.5f), Vec2(0, -1));   // 南の岸の地面
+	const int sd = w.b.add_squad(1, w.soldier, Vec2(14.5f, Y + 0.5f), Vec2(-1, 0)); // 橋の上
+	const int su = w.b.add_squad(1, w.soldier, Vec2(16.5f, Y + 0.5f), Vec2(-1, 0)); // 橋の下（離れた所）
+	for (int s : { sa, sg, sd, su }) w.b.set_squad_hold(s, true);
+	finish(w, true);
+	Unit &archer = w.b.units[w.b.squads[sa].leader];
+	Unit &ground = w.b.units[w.b.squads[sg].leader];
+	Unit &deck = w.b.units[w.b.squads[sd].leader];
+	Unit &under = w.b.units[w.b.squads[su].leader];
+	archer.lv = 2;
+	under.lv = 2;
+	w.b.build_grid();
+	CHECK(deck.lv == 1 && archer.h == 0 && deck.h == 20, "弓は橋の下（高さ 0）、敵の1人は橋の上（高さ 20）");
+	CHECK(!w.b.shot_line_stops(archer, ground), "橋の下から岸の地面の敵へは止まらない");
+	CHECK(!w.b.shot_line_stops(archer, under), "橋の下どうしは止まらない（板の下を通る）");
+	CHECK(w.b.shot_line_stops(archer, deck), "橋の下から橋の上の敵へは橋の板が止める（blocks_shots の物が無くても）");
+	CHECK(w.b.shot_line_stops(deck, archer), "橋の上から橋の下の敵へも橋の板が止める");
+	const Vec2 kept = deck.pos;
+	deck.pos = Vec2(10.6f, Y + 0.5f);
+	CHECK(w.b.shot_block_units(archer, deck) == 0.0 && w.b.shot_reach(archer, deck.id, 10.0f) == 0.0f, "真上の敵への弾はすぐ板で止まる");
+	deck.pos = kept;
+	CHECK(w.b.shot_reach(archer, deck.id, 10.0f) < archer.pos.distance_to(deck.pos) - deck.radius, "追いかける弾も橋の上の敵の手前で終わる");
+	// 地面に低い壁（高さ 6）を (10, 10) に置く：橋の下（地面 0＋2）から撃つ線は止まり、橋の上（20＋2）からなら越える
+	std::vector<uint8_t> block(W * H, 0), cover(W * H, 0);
+	block[10 * W + 10] = 6;
+	w.b.set_shot_grid(block, cover);
+	CHECK(w.b.shot_line_stops(archer, ground), "橋の下の兵は地面の高さから撃つので、地面の低い壁に止められる");
+	archer.lv = 1;
+	CHECK(!w.b.shot_line_stops(archer, ground), "同じ所でも橋の上からなら低い壁を越える（今までの高さ）");
+	archer.lv = 2;
+	w.b.set_shot_grid({}, {});
+	// 本当に戦わせる：橋の下の弓は、板で止まる橋の上の敵ではなく、線の通る岸の敵を狙って当てる。止められた弾は無い
+	int deck_hits = 0, ground_hits = 0;
+	const int blocked_before = w.b.shots_blocked;   // 上で直に呼んだ shot_reach の分は数えない
+	for (int i = 0; i < 90; i++) {
+		w.b.step();
+		for (const Event &e : w.b.events) {
+			if (e.type != EV_HIT || e.a != archer.id) continue;
+			if (e.b == deck.id) deck_hits++;
+			if (e.b == ground.id) ground_hits++;
+		}
+	}
+	char msg[160];
+	std::snprintf(msg, sizeof msg, "橋の下の弓は岸の敵に当てる（%d 回）・橋の上の敵には当てない（%d 回）・止められた弾 %d", ground_hits, deck_hits,
+			w.b.shots_blocked - blocked_before);
+	CHECK(ground_hits > 0 && deck_hits == 0 && w.b.shots_blocked == blocked_before && archer.lv == 2, msg);
+}
+
+// 下の面の区域：坂の無い橋の上は橋の下から行けない。橋が壁のように南北を分けても、下をくぐれば南北は同じ区域。
+static void check_regions() {
+	{
+		g_no_ramp = true;
+		World w;
+		make(w, true);
+		const int sb = w.b.add_squad(0, w.soldier, Vec2(10.5f, Y + 0.5f), Vec2(0, 1));
+		const int sg = w.b.add_squad(0, w.soldier, Vec2(10.5f, 12.5f), Vec2(0, 1));
+		const int sd = w.b.add_squad(1, w.soldier, Vec2(11.5f, Y + 0.5f), Vec2(0, 1));
+		w.b.set_squad_hold(sd, true);
+		finish(w, true);
+		g_no_ramp = false;
+		Unit &below = w.b.units[w.b.squads[sb].leader];
+		below.lv = 2;
+		w.b.build_grid();
+		const Unit &ground = w.b.units[w.b.squads[sg].leader];
+		const Unit &deck = w.b.units[w.b.squads[sd].leader];
+		CHECK(deck.lv == 1 && !w.b.same_region(below, deck) && !w.b.same_region(ground, deck), "坂の無い橋の上の敵は、橋の下・岸から行けない区域");
+		CHECK(w.b.same_region(below, ground) && w.b.same_region(ground, below), "橋の下と岸の地面は同じ区域");
+		// 部隊（Ex の CPU）は行けない橋の上の敵を狙わず、真下で立ち止まらない
+		for (int i = 0; i < 300; i++) w.b.step();
+		const Squad &sq = w.b.squads[sb];
+		CHECK(!(sq.order == ORDER_ATTACK && sq.target_squad == sd), "行けない橋の上の敵の部隊には攻めて行かない");
+	}
+	{
+		World w;
+		make(w, true);
+		const int sb = w.b.add_squad(0, w.soldier, Vec2(10.5f, Y + 0.5f), Vec2(0, 1));
+		const int sd = w.b.add_squad(1, w.soldier, Vec2(11.5f, Y + 0.5f), Vec2(0, 1));
+		w.b.set_squad_hold(sd, true);
+		finish(w, true);
+		Unit &below = w.b.units[w.b.squads[sb].leader];
+		below.lv = 2;
+		w.b.build_grid();
+		CHECK(w.b.same_region(below, w.b.units[w.b.squads[sd].leader]), "坂のある橋の上へは、橋の下から（岸と坂を回って）行ける");
+	}
+	{
+		// 地図の端から端までの坂の無い橋（南北を壁のように分ける）。下をくぐれるときだけ南北がつながる
+		g_no_ramp = true;
+		g_bridge_from = 0;
+		g_bridge_to = W - 1;
+		World w;
+		make(w, true);
+		const int sn = w.b.add_squad(0, w.soldier, Vec2(10.5f, 2.5f), Vec2(0, 1));
+		const int ss = w.b.add_squad(1, w.soldier, Vec2(10.5f, 12.5f), Vec2(0, -1));
+		for (int s : { sn, ss }) w.b.set_squad_hold(s, true);
+		w.b.finish_setup();
+		g_no_ramp = false;
+		g_bridge_from = 2;
+		g_bridge_to = 21;
+		const Unit &north = w.b.units[w.b.squads[sn].leader];
+		const Unit &south = w.b.units[w.b.squads[ss].leader];
+		CHECK(!w.b.same_region(north, south), "下をくぐれない壁のような橋では、南北は別の区域");
+		send_under(w.b, -1, -1, 0, W - 1);
+		CHECK(w.b.same_region(north, south), "下をくぐれる橋なら、南北は同じ区域（下の面でつながる）");
+	}
+}
+
+// 近接の部隊が、橋の上で止まっている敵の真下に入っても、兵は隊長の面（橋の上）まで歩いて加わる（真下で立ち止まらない）。
+static void check_troops_climb() {
+	World w;
+	make(w, true);
+	UnitType post = w.b.types[w.soldier];
+	post.hp = 2000;
+	post.atk = 0;
+	post.speed = 0;
+	const int tp = w.b.add_unit_type(post);
+	const int sa = w.b.add_squad(0, w.soldier, Vec2(10.5f, Y + 0.5f), Vec2(0, -1));
+	w.b.add_troops(sa, { w.soldier, w.soldier, w.soldier, w.soldier });
+	const int se = w.b.add_squad(1, tp, Vec2(11.5f, Y + 0.5f), Vec2(0, 1));
+	w.b.set_squad_hold(se, true);
+	finish(w, true);
+	for (int id : w.b.squads[sa].members) w.b.units[id].lv = 2;   // 全員、橋の下から始める
+	const int enemy = w.b.squads[se].leader;
+	std::vector<int> hits(w.b.units.size(), 0);
+	std::vector<uint8_t> saved;
+	std::string later;
+	int saved_at = -1;
+	for (int i = 0; i < 1200; i++) {
+		// 兵が隊長の面へ自分の道を歩いている最初の刻みで保存する
+		if (saved_at < 0) {
+			for (int id : w.b.squads[sa].members) {
+				if (!w.b.units[id].face_path.empty()) saved_at = i;
+			}
+			if (saved_at == i) saved = w.b.capture_checkpoint();
+		}
+		w.b.step();
+		for (const Event &e : w.b.events) if (e.type == EV_HIT && e.b == enemy) hits[e.a]++;
+		if (saved_at >= 0 && i == saved_at + 249) later = w.b.checksum();
+	}
+	// 途中保存から読み戻して同じ刻みまで回すと、同じ照合値になる（兵の道も保存に入っている）
+	World again;
+	make(again, true);
+	again.b.add_unit_type(post);
+	const int sa2 = again.b.add_squad(0, again.soldier, Vec2(10.5f, Y + 0.5f), Vec2(0, -1));
+	again.b.add_troops(sa2, { again.soldier, again.soldier, again.soldier, again.soldier });
+	again.b.set_squad_hold(again.b.add_squad(1, tp, Vec2(11.5f, Y + 0.5f), Vec2(0, 1)), true);   // その場で止まるのは呼ぶ側が入れ直す
+	again.b.finish_setup();
+	const bool restored = !saved.empty() && again.b.restore_checkpoint(saved.data(), saved.size());
+	bool kept_path = false;
+	for (int id : again.b.squads[sa2].members) kept_path = kept_path || !again.b.units[id].face_path.empty();
+	for (int i = 0; i < 250 && restored; i++) again.b.step();
+	std::printf("  保存した刻み %d・読み戻した道あり %d・照合値 %s / %s\n", saved_at, kept_path, again.b.checksum().c_str(), later.c_str());
+	CHECK(saved_at >= 0 && restored && kept_path && again.b.checksum() == later, "兵の道の途中で保存・読み戻しても、同じ照合値になる");
+	int hitters = 0, below = 0;
+	for (int id : w.b.squads[sa].members) {
+		if (hits[id] > 0) hitters++;
+		if (w.b.units[id].alive && w.b.units[id].lv == 2) below++;
+	}
+	char msg[160];
+	std::snprintf(msg, sizeof msg, "橋の下から始めた5人のうち、橋の下に残る兵 %d 人・敵を殴った兵 %d 人", below, hitters);
+	CHECK(below == 0 && hitters >= 3, msg);
+}
+
 int main() {
 	check_paths();
 	check_walking();
 	check_combat();
 	check_break();
 	check_plain();
+	check_shot_heights();
+	check_regions();
+	check_troops_climb();
 	std::printf("%s\n", fails ? "失敗あり" : "すべて成功");
 	return fails ? 1 : 0;
 }

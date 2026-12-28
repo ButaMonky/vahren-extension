@@ -10,6 +10,20 @@
 // ・線がマスに入った所で「線の高さ ＜ そのマスの地面の高さ＋物の高さ」なら、そこで止まる。
 //   撃つ人のマスと狙う相手のマスは調べない（自分の立つ城壁や、相手の立つ物には止められない）。
 // ・山なりの弾は、物の高さが ARC_SHOT_CLEARANCE（20）以上のときだけ止まる（低い柵・城壁は越える）。
+//
+// 橋の上と下（#49、下を通れる橋）
+// ・線の高さは、撃つ人・狙う相手の「立つ面」の高さ＋SHOT_EYE。橋の下（lv 2）の兵は地面（下の面）の高さ、
+//   橋の上（lv 1）の兵は橋の上の面の高さ。向きだけで撃つ弾は、撃った人がまだ撃った所にいれば、その人の立つ面の高さ。
+// ・撃つ人か狙う相手が橋の下（lv 2）のときは、下を通れる橋のマスを「板」として見る：線の高さが
+//   板の下の面（橋の上の面−SHOT_DECK_THICK）から上の面（＋そのマスの物の高さ）の間を通ったら止まる。
+//   板の下を通る線（橋の下どうし・橋の下から岸へ）は止まらない。撃つ人と狙う相手のマスの板も見る
+//   （真上・真下の敵は、同じ橋の板が必ず間にある）。そのとき下を通れる橋のマスでは、ふつうの止め方（物の高さ）は使わない。
+// ・橋の下が関わらない線（橋の上どうし・橋の上から岸へなど）は今までと同じ（板は見ない）。
+// ・下を通れる橋も blocks_shots の物も無い地図では、どの関数もすぐ「止まらない」を返す（今までと同じ結果）。
+//
+// CPU の狙い（Ex の動き方、battle_tactics_ex.cpp）：遠くへ撃つ兵は、狙いを決めるとき（敵を探し直す刻みだけ）に
+//   相手までの線を1本見る。止まるなら、線の通る次に近い敵を狙う（近い順に AIM_LINE_TRIES 人まで線を見る）。
+//   いなければ狙わずに部隊と一緒に進む。
 #include "battle_internal.h"
 
 namespace vx {
@@ -28,10 +42,12 @@ void Battle::set_shot_grid(const std::vector<uint8_t> &block, const std::vector<
 // start から direction（長さ 1）の向きに length まで進む線が、物に止められる距離。止まらなければ無限大。
 // 線の高さは from_height（start）から to_height（length の所）へまっすぐ変わる。
 // min_height より低い物は見ない（山なりの弾用）。start のマスと end_cell のマスは調べない。
+// deck が真なら、下を通れる橋のマスを板として見る（撃つ人のマスと end_cell のマスの板も見る。決まりはファイルの頭）。
 double Battle::shot_block_distance(Vec2 start, Vec2 direction, double length, double from_height, double to_height,
-		int min_height, int end_cell) const {
+		int min_height, int end_cell, bool deck) const {
 	const double infinity = std::numeric_limits<double>::infinity();
-	if (shot_block.empty() || !(length > 0)) return infinity;
+	const bool decks = deck && has_under();
+	if ((shot_block.empty() && !decks) || !(length > 0)) return infinity;
 	const double sx = start.x, sy = start.y, dx = direction.x, dy = direction.y;
 	const int step_x = dx < 0 ? -1 : 1, step_y = dy < 0 ? -1 : 1;
 	int x = std::clamp((int)std::floor(sx), 0, W - 1), y = std::clamp((int)std::floor(sy), 0, H - 1);
@@ -40,6 +56,15 @@ double Battle::shot_block_distance(Vec2 start, Vec2 direction, double length, do
 	double next_x = dx == 0 ? infinity : (x + (dx > 0) - sx) / dx;
 	double next_y = dy == 0 ? infinity : (y + (dy > 0) - sy) / dy;
 	const int floor_height = std::max(1, min_height);
+	// 板：線の高さが enter〜leave の間で、板の下の面と上の面の間を通るか
+	const auto hits_deck = [&](int cell, double enter, double leave) {
+		const double top = hts[cell] + (shot_block.empty() ? 0 : shot_block[cell]);
+		const double bottom = hts[cell] - SHOT_DECK_THICK;
+		const double a = from_height + (to_height - from_height) * (enter / length);
+		const double b = from_height + (to_height - from_height) * (leave / length);
+		return std::max(a, b) > bottom && std::min(a, b) < top;
+	};
+	if (decks && under_of[y * W + x] >= 0 && hits_deck(y * W + x, 0.0, std::min(length, std::min(next_x, next_y)))) return 0.0;
 	while (true) {
 		const double at = std::min(next_x, next_y);
 		if (at > length) return infinity;
@@ -54,6 +79,11 @@ double Battle::shot_block_distance(Vec2 start, Vec2 direction, double length, do
 		}
 		if (x < 0 || x >= W || y < 0 || y >= H) return infinity;
 		const int cell = y * W + x;
+		if (decks && under_of[cell] >= 0) {
+			if (hits_deck(cell, at, std::min(length, std::min(next_x, next_y)))) return at;
+			continue;   // 下を通れる橋のマスは板だけで決める
+		}
+		if (shot_block.empty()) continue;
 		const int height = shot_block[cell];
 		if (cell == end_cell || height < floor_height) continue;
 		const double line = from_height + (to_height - from_height) * (at / length);
@@ -61,14 +91,107 @@ double Battle::shot_block_distance(Vec2 start, Vec2 direction, double length, do
 	}
 }
 
-// from から to へまっすぐ飛ぶ弾（狙う相手のいる弾・ふつうの弓）が、物に止められる距離。止まらなければ無限大。
-double Battle::shot_block_between(Vec2 from, Vec2 to, int end_cell) const {
-	if (shot_block.empty()) return std::numeric_limits<double>::infinity();
-	const Vec2 delta = to - from;
+// from の兵から to の兵へまっすぐ飛ぶ弾（狙う相手のいる弾・ふつうの弓）が、物・橋の板に止められる距離。止まらなければ無限大。
+//   線の高さは2人の立つ面の高さ＋SHOT_EYE。どちらかが橋の下なら板も見る（真上・真下なら 0）。
+double Battle::shot_block_units(const Unit &from, const Unit &to) const {
+	const double infinity = std::numeric_limits<double>::infinity();
+	const bool low = has_under() && (from.lv == 2 || to.lv == 2);
+	if (shot_block.empty() && !low) return infinity;
+	const int to_cell = cidx(to.pos), from_cell = cidx(from.pos);
+	if (low && split_layers(from, to) && from_cell == to_cell) return 0.0;   // 真上・真下：同じ橋の板が間にある
+	const Vec2 delta = to.pos - from.pos;
 	const double length = delta.length();
-	if (!(length > 0)) return std::numeric_limits<double>::infinity();
+	if (!(length > 0)) return infinity;
 	const Vec2 direction = delta / (float)length;
-	return shot_block_distance(from, direction, length, hts[cidx(from)] + SHOT_EYE, hts[cidx(to)] + SHOT_EYE, 1, end_cell);
+	return shot_block_distance(from.pos, direction, length, floor_h(from, from_cell) + SHOT_EYE, floor_h(to, to_cell) + SHOT_EYE,
+			1, to_cell, low);
+}
+
+// from の兵の弓（弾の無い遠くからの攻撃）が to に届く前に止められるか。
+//   橋の下が関わる線は、板などに当たればどこでも止まる（相手の立つマスの板も相手の手前にある）。
+bool Battle::shot_line_stops(const Unit &from, const Unit &to) const {
+	const double stop = shot_block_units(from, to);
+	if (!(stop < std::numeric_limits<double>::infinity())) return false;
+	if (has_under() && (from.lv == 2 || to.lv == 2)) return true;
+	return stop < std::max(0.0f, from.pos.distance_to(to.pos) - to.radius);
+}
+
+// 向きだけで撃つ弾（貫通・光線）の線の高さ。撃った人が橋の下（lv 2）にいて、まだ撃った所のマスにいれば地面（下の面）の高さ。
+//   ほかは撃った所のマスの高さ（今までと同じ）。弾に印を持たせないので、撃った人が動いた後は撃った所のマスの高さになる。
+double Battle::shot_eye_at(Vec2 origin, const Unit &source) const {
+	const int c = cidx(origin);
+	return (source.lv == 2 && has_under() && cidx(source.pos) == c ? floor_h(source, c) : hts[c]) + SHOT_EYE;
+}
+
+// 狙いを決めるときに線を見る技か。start_attack と同じ順に、技の種類を見る。
+//   近接・範囲（山なりでない）・地面の効果・召喚・回復・補助は見ない。真上から落とす山なりの弾も見ない（止まらない）。
+//   原作式の技と、複数の技を持つ兵（どの技を使うかは撃つときに決まる）は見ない（今までどおり）。
+bool Battle::aims_through_line(const UnitType &t) {
+	if (!t.ranged || t.classic_skill >= 0 || !t.classic_alternates.empty() || !t.skill_alternates.empty()) return false;
+	if (t.ally_heal_amount > 0 || t.ally_buff.enabled) return false;
+	if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) return true;
+	if (t.instant_beam.width > 0) return true;
+	if (t.area_burst.windup > 0) return t.area_burst.arc_height > 0 && !t.area_burst.arc_drop;
+	if (t.ground_field.duration > 0 || t.summon_wave.unit_type >= 0) return false;
+	return true;   // ふつうの弓・鉄砲
+}
+
+// u が t の技で o を撃ったとき、線が物・橋の板に止められないか。山なりの弾は高い物（ARC_SHOT_CLEARANCE 以上）だけで決める。
+bool Battle::aim_line_clear(const Unit &u, const UnitType &t, const Unit &o) const {
+	if (t.area_burst.arc_height > 0) {
+		if (shot_block.empty()) return true;
+		const Vec2 delta = o.pos - u.pos;
+		const double length = delta.length();
+		if (!(length > 0)) return true;
+		const double below = -1e9;   // arc_shot_blocked と同じ：線の高さは見ない
+		return !(shot_block_distance(u.pos, delta / (float)length, length, below, below, ARC_SHOT_CLEARANCE, cidx(o.pos)) < length);
+	}
+	return !shot_line_stops(u, o);
+}
+
+// 半径 r の中で、線が止められない一番近い敵。いなければ -1。
+//   近い順に AIM_LINE_TRIES 人まで（一番近い敵を含む）線を見て、通った所で終わる（壁の向こうに大勢いても全員は見ない）。
+//   一番近い敵の線が通れば nearest_enemy と同じ敵になる。
+int Battle::nearest_clear_enemy(const Unit &u, float r, const UnitType &t) const {
+	int near[AIM_LINE_TRIES];
+	const int count = nearest_enemies(u, r, near, AIM_LINE_TRIES);
+	for (int k = 0; k < count; k++) {
+		if (aim_line_clear(u, t, units[near[k]])) return near[k];
+	}
+	return -1;
+}
+
+// nearest_enemy と同じ候補・同じ距離で、近い順（同じ距離なら番号の小さい順）に最大 n 人を out に入れる。入れた人数を返す。
+//   1回の升目の走査で、小さな並びに入れながら選ぶ（候補を全部集めて並べ替えない）。
+int Battle::nearest_enemies(const Unit &u, float r, int *out, int n) const {
+	const bool needs_live = needs_live_target(u);
+	float dist[AIM_LINE_TRIES];
+	n = std::min(n, AIM_LINE_TRIES);
+	int count = 0;
+	const int g0x = std::clamp((int)(u.pos.x - r), 0, W - 1), g1x = std::clamp((int)(u.pos.x + r), 0, W - 1);
+	const int g0y = std::clamp((int)(u.pos.y - r), 0, H - 1), g1y = std::clamp((int)(u.pos.y + r), 0, H - 1);
+	for (int gy = g0y; gy <= g1y; gy++) {
+		for (int gx = g0x; gx <= g1x; gx++) {
+			for (int i = head[gy * W + gx]; i >= 0; i = next[i]) {
+				const Unit &o = units[i];
+				if (!enemy_candidate(u, o, needs_live)) continue;
+				const float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
+				if (!(d < r)) continue;
+				// (距離, 番号) の順で入る場所を後ろから探す。いっぱいで最後より遠ければ入れない
+				int k = count;
+				while (k > 0 && (d < dist[k - 1] || (d == dist[k - 1] && o.id < out[k - 1]))) k--;
+				if (k >= n) continue;
+				for (int m = std::min(count, n - 1); m > k; m--) {
+					dist[m] = dist[m - 1];
+					out[m] = out[m - 1];
+				}
+				dist[k] = d;
+				out[k] = o.id;
+				count = std::min(count + 1, n);
+			}
+		}
+	}
+	return count;
 }
 
 // 遠くからの攻撃のダメージに掛ける倍率（1 = 守られない）。
