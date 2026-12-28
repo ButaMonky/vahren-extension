@@ -3217,6 +3217,9 @@ func _apply_lua_result(result: Dictionary, source: int, target: int, type_number
 	_apply_fire_requests(result.get("fires", []), source, type_number)
 	summons.apply_limit_adds(self, result.get("summon_limits", []))
 	unit_skills.apply(self, result.get("skill_changes", []))
+	var object_rows: Variant = result.get("objects")
+	if object_rows is Array and not (object_rows as Array).is_empty():
+		structures.lua_apply(object_rows)   # 置いた物を止める・壊す・状態を変える（#3120）
 
 
 # 倒れた人（EV_DEATH）の型に death_skill があれば、その技を倒れた所から撃つ（#2034）。倒れた順に撃つ。
@@ -4433,6 +4436,9 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 	match String(what):
 		"person_filter", "person_sort", "person_get", "person_warn", "person_units", "battle_time_left", "rand_index":
 			return _person_query_read(String(what), extra)
+		# 置いた物（#3120）：名前で引く。番号は使わない。
+		"object_unit", "object_state":
+			return structures.lua_read(String(what), extra)
 	if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
 		return null
 	var unit := int(unit_value)
@@ -6574,7 +6580,7 @@ func _run_rewind_lua(caster: int) -> Dictionary:
 			push_warning("戻る直前のLua（%s）: %s" % [type_ids[type_number], result.problem])
 		return {}
 	var dropped: bool = result.has("status") or result.has("exp") or result.has("hp") or result.has("fires") or result.has("summon_limits") \
-		or result.has("skill_changes") \
+		or result.has("skill_changes") or result.has("objects") \
 		or not String(result.get("effect", "")).is_empty() or not String(result.get("remove", "")).is_empty()
 	if dropped and not _skill_hit_problems.has("rewind-drop:" + program):
 		_skill_hit_problems["rewind-drop:" + program] = true
@@ -6775,6 +6781,10 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.awakenings = _lasting_awakenings
 	if not _battle_signals.is_empty():
 		payload.battle_signals = battle_signals()
+	# イベント・Lua で変えた置いた物の印（#3120）：あるときだけ。版は上げない（#1482 の保存の方針）。
+	var object_flags := structures.lua_flag_rows()
+	if not object_flags.is_empty():
+		payload.object_flags = object_flags
 	if growth != null:
 		payload.growth = growth.checkpoint_state()
 	# 途中で足した型（BATTLE-SUMMON-SKILLS §9.1）：あるときだけ。開発中は版を上げない（#1482 の保存の方針）。
@@ -7184,6 +7194,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if state.version >= 2:
 		structures.restore_checkpoint(state.structures)
 		scenery.restore_checkpoint(state.scenery)
+	structures.restore_lua_flags(state.get("object_flags", []))
 	map.rebuild_objects()
 	map._edges.clear()
 	for i in map.terrain.size():

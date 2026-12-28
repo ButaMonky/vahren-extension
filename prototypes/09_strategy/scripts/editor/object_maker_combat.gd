@@ -2,7 +2,7 @@ extends RefCounted
 # 「物を作る」の戦いの欄（材質・当たった音・壊れる音・爆発・遮蔽・火の広がり）と看板の文字の欄。
 #   材質は記録で、「材質に合わせる」を押すと燃えるか・固さを材質の目安にそろえる。
 #   遮蔽（cover）は戦闘で効く（#3118。物の後ろ・中にいる兵への遠くからの攻撃を減らす。壊れると守らない）。
-#   火の広がり（fire_spread）は記録だけで、まだゲームでは効かない（検査で知らせる）。
+#   火の広がり（fire_spread）は燃え移りに効く（#3119）。
 
 const Signs := preload("res://scripts/object_signs.gd")
 const MATERIALS := [["決めない", ""], ["木", "wood"], ["石", "stone"], ["金属", "metal"], ["布", "cloth"], ["土", "earth"], ["ガラス", "glass"]]
@@ -48,7 +48,7 @@ func build(form: VBoxContainer) -> void:
 	maker._number("ObjectMakerCover", "遮蔽（後ろ・中の兵への遠くからの攻撃を減らす割合 %）", float(maker.draft.get("cover", 0)), 0, 100, func(v: float):
 		if int(v) <= 0: maker._drop("cover")
 		else: maker._put("cover", int(v)))
-	maker._number("ObjectMakerFireSpread", "火の広がりやすさ（%、記録だけ）", float(maker.draft.get("fire_spread", 0)), 0, 100, func(v: float):
+	maker._number("ObjectMakerFireSpread", "火の広がりやすさ（%、1秒ごとの燃え移り）", float(maker.draft.get("fire_spread", 0)), 0, 100, func(v: float):
 		if int(v) <= 0: maker._drop("fire_spread")
 		else: maker._put("fire_spread", int(v)))
 	_sign_fields(form)
