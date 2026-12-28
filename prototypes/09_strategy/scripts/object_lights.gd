@@ -31,10 +31,14 @@ static func light_of(def: Dictionary) -> Dictionary:
 
 
 # 見た目の場面の光の絵：物の絵と同じ所に、足元の点を合わせて描く。壊れた・燃え尽きた・隠した物では消す
-func _update_glows(darkness: float) -> void:
+func _update_glows(darkness: float, time := 0.0) -> void:
 	for row: Array in _glows:
 		var ob: Dictionary = row[0]
 		var g: Sprite2D = row[1]
+		var frames: Array = row[2]
+		if frames.size() >= 2:
+			var fps := float(ObjectLook.look_of(ob.def).get("fps", 6.0))
+			g.texture = frames[int(floor(time * fps)) % frames.size()]
 		var def: Dictionary = ob.def
 		var look := ObjectLook.look_of(def)
 		var st := ObjectStates.art_state(ob)
@@ -121,7 +125,14 @@ func rebuild() -> void:
 		g.use_parent_material = true
 		g.visible = false
 		add_child(g)
-		_glows.append([ob, g])
+		# 動きのある場面の光：コマの絵（同じ定義の物どうしで使い回す）
+		var frames: Array = []
+		var gf: Variant = (ob.def as Dictionary).get("_glow_frames")
+		if gf is Array:
+			for fi: Variant in gf:
+				if not glow_textures.has(fi): glow_textures[fi] = ImageTexture.create_from_image(fi)
+				frames.append(glow_textures[fi])
+		_glows.append([ob, g, frames])
 	for ob: Dictionary in view.sim.map.objects + view.sim.map.child_objects:
 		if not _may_light(ob.def, defs): continue
 		var s := Sprite2D.new()
@@ -182,7 +193,7 @@ func update_lights(darkness: float, time: float) -> void:
 	visible = on or not _glows.is_empty()
 	if not visible: return
 	transform = view.get_global_transform()
-	_update_glows(darkness)
+	_update_glows(darkness, time)
 	if not on:
 		for row: Array in _rows: (row[1] as Sprite2D).visible = false
 		return

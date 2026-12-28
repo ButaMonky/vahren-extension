@@ -58,6 +58,22 @@ func _initialize() -> void:
 	await settle()
 	check("開き直すと「直す」になる", (maker.find_child("ObjectMakerLookOpen", true, false) as Button).text.contains("直す"))
 	check("開き直すと、保存した場面（2レイヤー）", maker.look_section.open() and maker.look_section.board.shot.tracks.size() == 2)
+	await settle()
+	# 動きのコマ：4 コマにすると、物の動き（台帳の anims）と光の絵のコマができる
+	maker.look_section.frames_box.value = 4
+	var ok4: bool = await maker.look_section.bake()
+	var lib_after: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
+	var anim: Dictionary = lib_after.get("anims", {}).get("street_lamp_look", {})
+	check("4 コマの動きを台帳に書く", ok4 and (anim.get("sequence", []) as Array).size() == 4 and maker.draft.get("anim") == "street_lamp_look")
+	check("光の絵のコマも 4 枚", (maker.draft.look.get("glow_frames", []) as Array).size() == 4 and int(maker.draft.look.frames) == 4)
+	check("保存できる（動き）", maker.save_current())
+	var saved2: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
+	var def2: Dictionary = (saved2.objects.street_lamp as Dictionary).duplicate(true)
+	Library.prepare_def(def2, "street_lamp", "共通", null, lib)
+	check("読み込むと光の絵のコマがある", (def2.get("_glow_frames", []) as Array).size() == 4)
+	maker.look_section.frames_box.value = 0
+	await maker.look_section.bake()
+	check("0 コマに戻すと止まった絵（動きを外す）", not maker.draft.has("anim") and not maker.draft.look.has("glow_frames"))
 	maker.look_section.close()
 	maker.look_section.set_glow_when("dark")
 	check("光をいつ出すかを変えられる", maker.draft.look.glow_when == "dark")
