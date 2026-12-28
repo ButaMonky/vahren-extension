@@ -77,12 +77,22 @@ func _initialize() -> void:
 	check("見え方を冬にすると冬の絵", lv.texture != null and lv.texture.get_width() == 18)
 	maker.sprite_tools.look = "night"
 	check("夜の絵が無ければふだんの絵", maker.state_view("normal").texture.get_width() != 18)
+	var fallen := Image.create_empty(30, 10, false, Image.FORMAT_RGBA8)
+	fallen.fill(Color.BROWN)
+	var fallen_png := temp_dir.path_join("fallen.png")
+	fallen.save_png(fallen_png)
+	maker.draft["hp"] = 20   # 壊れる物にする
+	maker.sprite_tools.look = "winter"
+	check("冬の壊れた絵を取り込む（冬の絵は残る）", maker.sprite_tools.import_look_image("winter", fallen_png, true) and maker.draft.looks.winter.broken.image == "objects/street_lamp_winter_broken.png" and maker.draft.looks.winter.image == "objects/street_lamp_winter.png")
+	check("冬の下見で壊れると冬の壊れた絵", maker.state_view("broken").texture != null and maker.state_view("broken").texture.get_width() == 30)
 	maker.sprite_tools.look = ""
+	check("ふだんの下見で壊れても冬の壊れた絵は使わない", maker.state_view("broken").texture == null or maker.state_view("broken").texture.get_width() != 30)
 	check("保存できる", maker.save_current())
 	# 戦闘の地図：向きの占めるマスと絵
 	var def: Dictionary = maker.draft.duplicate(true)
 	ObjectStates.load_images(def, lib.path_join("共通"), func(p: String) -> Image: return Image.load_from_file(p))
 	check("向きの絵を読み込む", ObjectStates.dir_art(def, 1).size() == 2 and ObjectStates.dir_art(def, 0).is_empty())
+	check("冬の壊れた絵を読み込む", ObjectStates.look_state_art(def, "winter", "broken").size() == 2 and (ObjectStates.look_state_art(def, "winter", "burnt")[0] as Image).get_width() == 30 and ObjectStates.look_state_art(def, "", "broken").is_empty())
 	var raw := BattleMap.blank_dict(10, 10)
 	raw.objects = [{"id": "lamp_test", "x": 2, "y": 2, "dir": 1}, {"id": "lamp_test", "x": 6, "y": 2}]
 	var defs: Dictionary = ed.map.object_defs.duplicate()

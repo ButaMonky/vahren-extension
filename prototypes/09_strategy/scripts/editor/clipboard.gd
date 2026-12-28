@@ -40,6 +40,8 @@ func copy(map, rect: Rect2i, selection = null, source_objects = null) -> void:
 		item.erase("def")
 		item.erase("base")
 		item.erase("event_name")
+		for key in item.keys():   # 子の物など、地図が作り直す内部の欄（親を指すので写さない）
+			if String(key).begins_with("_"): item.erase(key)
 		# 素材の基準位置は固定。足跡は選択の座標で別に持ち、繰り返し変換できるようにする。
 		if cells.is_empty(): continue
 		var footprint: Array[Vector2i] = []

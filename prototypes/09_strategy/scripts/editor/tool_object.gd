@@ -21,6 +21,7 @@ var _use_selected: Button
 var _promote_selected: Button
 var _selection_filter: OptionButton
 const Ops := preload("object_edit_ops.gd")
+const ObjectChildren := preload("res://scripts/object_children.gd")
 var _inspector: VBoxContainer          # 選んだ物の性質の欄
 var _inspector_key: Array = []         # 欄を作ったときの選択（変わったら作り直す）
 var object_clipboard: Array = []       # 物だけの写し（Ctrl+C / Ctrl+X）
@@ -716,6 +717,23 @@ func _event_name_field(ob: Dictionary) -> void:
 	_inspector.add_child(row)
 
 
+# 子の物（煙・明かりなど）を持つ物は、置いた物ごとに子を出さない・止めているを選べる
+func _children_fields(ob: Dictionary) -> void:
+	var specs := [["hide_children", "この物の子（煙・明かりなど）を出さない", "ObjectHideChildren"]]
+	if ObjectChildren.has_working(ob.def): specs.append(["stopped", "止めている（「動いている間」の子を出さない）", "ObjectStopped"])
+	for spec in specs:
+		var box := CheckBox.new()
+		box.name = spec[2]
+		box.text = spec[1]
+		box.button_pressed = bool(ob.get(spec[0], false))
+		var key: String = spec[0]
+		box.toggled.connect(func(on: bool) -> void:
+			var sel := _sel()
+			if sel.size() != 1 or not is_same(editor.map.objects[sel[0]], ob): return
+			_after_op(Ops.set_value(editor, sel, key, true if on else null, box.text), sel))
+		_inspector.add_child(box)
+
+
 # 看板の物は、置いた物ごとに文字を変えられる（空欄なら素材の文字）。改行は \n
 func _sign_text_field(ob: Dictionary) -> void:
 	_inspector.add_child(editor.make_label("看板の文字（空欄なら素材の文字）"))
@@ -769,6 +787,7 @@ func _build_inspector() -> void:
 	if objs.size() == 1:
 		_event_name_field(first)
 		if first.def.get("sign") is Dictionary: _sign_text_field(first)
+		if not ObjectChildren.specs(first.def).is_empty(): _children_fields(first)
 	var all_adjust := true
 	var any_dir := false
 	var any_team := false

@@ -6,12 +6,14 @@ extends RefCounted
 #   ]
 #   dx・dy：親の置き位置からのずれ（マス）。follow_dir（既定 true）なら親の向きに合わせて回す。lift：持ち上げる高さ（1 で 2px）
 #   when：always（いつも）・night（暗いときだけ）・day（明るいときだけ）・burning（親が燃えている間）・broken（親が壊れた後）
+#         working（親が動いている間。地図に置いた親の stopped が true なら出さない：止まった工場の煙など）
+#   地図に置いた親の hide_children が true なら、その親の子は全部出さない（置いた物ごとの表示・非表示）
 #   親が壊れると消える（keep_on_break: true なら残る。when が broken のときは壊れた後だけ出る）
 #   子は見た目だけ（占めるマス・通り方・体力に効かない）。地図には保存しない（親の定義から毎回作る）。
 
 const ObjectStates := preload("res://scripts/object_states.gd")
-const WHEN := ["always", "night", "day", "burning", "broken"]
-const WHEN_NAMES := {"always": "いつも", "night": "暗いときだけ", "day": "明るいときだけ", "burning": "燃えている間", "broken": "壊れた後"}
+const WHEN := ["always", "night", "day", "burning", "broken", "working"]
+const WHEN_NAMES := {"always": "いつも", "night": "暗いときだけ", "day": "明るいときだけ", "burning": "燃えている間", "broken": "壊れた後", "working": "動いている間"}
 const EFFECTS := ["smoke", "fire"]
 const NIGHT := 0.35   # これ以上暗いと「暗いとき」
 
@@ -35,7 +37,9 @@ static func refresh(map) -> void:
 			ob.erase("_children_sig")
 			continue
 		var sig := hash(list)
-		if not ob.has("_children") or not is_same(ob.get("_children_def"), ob.def) or int(ob.get("_children_sig", 0)) != sig:
+		# 写した物は前の物の子を持っていることがあるので、子の親が自分でなければ作り直す
+		var own: bool = ob.has("_children") and ((ob._children as Array).is_empty() or is_same((ob._children as Array)[0]._parent, ob))
+		if not own or not is_same(ob.get("_children_def"), ob.def) or int(ob.get("_children_sig", 0)) != sig:
 			var made: Array = []
 			for spec: Dictionary in list:
 				if spec.has("effect"):
@@ -87,6 +91,7 @@ static func place(child: Dictionary, parent: Dictionary) -> void:
 static func visible(child: Dictionary, darkness: float) -> bool:
 	var parent: Dictionary = child._parent
 	var spec: Dictionary = child._spec
+	if bool(parent.get("hide_children", false)): return false
 	var st := ObjectStates.art_state(parent)
 	var broken := st == "broken" or st == "burnt"
 	if broken and parent.def.get("scenery", false): return false   # 壊れた景観物は親ごと見えない
@@ -97,7 +102,13 @@ static func visible(child: Dictionary, darkness: float) -> bool:
 		"night": return darkness >= NIGHT
 		"day": return darkness < NIGHT
 		"burning": return st == "burning" or (broken and st == "burnt")
+		"working": return not bool(parent.get("stopped", false))
 	return true
+
+
+# 「動いている間」の子を持つ定義か（地図の欄で「止めている」を出すため）
+static func has_working(def: Dictionary) -> bool:
+	return specs(def).any(func(s: Dictionary) -> bool: return String(s.get("when", "")) == "working")
 
 
 # 下見・試験用：子の画面上のずれ（マス）と持ち上げ。parent_dir の向きで

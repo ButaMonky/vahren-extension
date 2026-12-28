@@ -2345,25 +2345,30 @@ func _current_look_sig() -> String:
 	return "%s|%s|%s|%s" % [sim.weather.kind if sim.get("weather") != null else "", darkness >= ObjectChildren.NIGHT, darkness >= ObjectStates.EVENING, sim.season if sim.get("season") != null else ""]
 
 
-# 子の粒（煙・火）を、出す条件に合わせて出し入れする
-var _child_fx := {}   # 子の辞書 → 粒の配列
+# 子の粒（煙・火）を、出す条件に合わせて出し入れする。
+# 子の辞書は親を指し、親は子を持つ（輪になる）ので、辞書の鍵にはできない。粒は子の辞書の "_fx" に持たせる
+var _child_fx: Array = []   # 粒を持っている子の一覧
 
 
 func _sync_child_effects() -> void:
 	if sim.map.child_effects.is_empty() and _child_fx.is_empty(): return
-	var alive := {}
 	for child: Dictionary in sim.map.child_effects:
-		alive[child] = true
 		var on := ObjectChildren.visible(child, darkness)
-		if on and not _child_fx.has(child): _child_fx[child] = _make_child_fx(child)
-		if _child_fx.has(child):
-			for n in _child_fx[child]:
+		if on and not child.has("_fx"):
+			child["_fx"] = _make_child_fx(child)
+			_child_fx.append(child)
+		if child.has("_fx"):
+			for n in child._fx:
 				if is_instance_valid(n): (n as GPUParticles2D).emitting = on
-	for child in _child_fx.keys():
-		if not alive.has(child):
-			for n in _child_fx[child]:
-				if is_instance_valid(n): n.queue_free()
-			_child_fx.erase(child)
+	var kept: Array = []
+	for child: Dictionary in _child_fx:
+		if sim.map.child_effects.any(func(c: Dictionary) -> bool: return is_same(c, child)):
+			kept.append(child)
+			continue
+		for n in child.get("_fx", []):
+			if is_instance_valid(n): n.queue_free()
+		child.erase("_fx")
+	_child_fx = kept
 
 
 # 物の爆発（定義の break_blast）：一瞬の火と煙。0.6 秒で火を止め、煙が消えたら片づける
@@ -2666,6 +2671,9 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 	var st := ObjectStates.art_state(ob)
 	if st == "normal":
 		return base
+	if def.has("looks"):
+		var seasonal := ObjectStates.look_state_art(def, look_for(def), st)   # 冬の倒木など、見た目ごとの壊れた絵
+		if not seasonal.is_empty(): return seasonal
 	var own := ObjectStates.art(def, st)   # 定義の states に描いた状態の絵
 	if not own.is_empty(): return own
 	return BlockArt.state_image(base[0], base[1], "broken" if st == "burnt" else st, def)
@@ -3230,6 +3238,9 @@ func _advance_loops() -> bool:
 	for ob in sim.map.objects:
 		if object_loop_active(ob):
 			sig.append(_loop_frame(ob))
+	for child: Dictionary in sim.map.child_objects:   # 子の物（風車の羽・旗など）も動かす
+		if object_loop_active(child):
+			sig.append(_loop_frame(child))
 	if sig == _loop_sig: return false
 	_loop_sig = sig
 	return true

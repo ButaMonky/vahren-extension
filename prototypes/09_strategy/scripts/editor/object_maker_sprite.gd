@@ -15,6 +15,7 @@ var show_strip := false
 var dir := 0                     # 下見の向き
 var look := ""                   # 下見の見た目（季節・時間・天気。空ならふだん）
 var _import_look := ""
+var _import_look_broken := false
 var look_dialog := FileDialog.new()
 var _textures := {}
 var dialog := FileDialog.new()
@@ -33,7 +34,7 @@ func _init(p_maker) -> void:
 	look_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	look_dialog.filters = PackedStringArray(["*.png ; PNG 画像"])
 	look_dialog.title = "この見た目の絵を選ぶ"
-	look_dialog.file_selected.connect(func(path: String): import_look_image(_import_look, path))
+	look_dialog.file_selected.connect(func(path: String): import_look_image(_import_look, path, _import_look_broken))
 	maker.add_child(look_dialog)
 
 
@@ -95,7 +96,7 @@ func toolbar() -> HFlowContainer:
 
 
 # 下見の見た目の絵 [ImageTexture, 足元]。戦闘と同じ決まりで選ぶ（嵐が無ければ雨）
-func look_texture() -> Array:
+func look_texture(broken := false) -> Array:
 	if look == "": return []
 	var night := look == "night"
 	var weather := look if look in ["rain", "snow", "storm"] else ""
@@ -103,6 +104,10 @@ func look_texture() -> Array:
 	var chosen := ObjectStates.look_of(maker.draft, weather, night, season, look == "evening")
 	if chosen == "": return []
 	var e: Dictionary = maker.draft.looks[chosen]
+	if broken:
+		if not e.get("broken") is Dictionary: return []
+		var b: Dictionary = e.broken
+		return _texture_of(String(b.get("image", "")), b.get("foot", e.get("foot", maker.draft.get("foot", [0, 0]))))
 	return _texture_of(String(e.get("image", "")), e.get("foot", maker.draft.get("foot", [0, 0])))
 
 
@@ -121,20 +126,30 @@ func _texture_of(image: String, foot: Array) -> Array:
 # 季節・時間・天気ごとの絵の欄
 func build_looks(form: VBoxContainer) -> void:
 	form.add_child(maker._heading("季節・時間・天気ごとの絵"))
-	form.add_child(maker.editor.make_note("雪の積もった屋根・夜の窓の明かり・秋の紅葉など。戦闘では 天気（嵐が無ければ雨）→ 夜 → 季節 の順に、書いてある絵を使います。書かなければふだんの絵です。"))
+	form.add_child(maker.editor.make_note("雪の積もった屋根・夜の窓の明かり・秋の紅葉など。戦闘では 天気（嵐が無ければ雨）→ 夜（夕方）→ 季節 の順に、書いてある絵を使います。書かなければふだんの絵です。「壊れた絵」は、その見た目のときに壊れた姿（冬の倒木など）。無ければ状態の壊れた絵です。"))
 	var looks: Dictionary = maker.draft.get("looks", {}) if maker.draft.get("looks") is Dictionary else {}
 	var grid := GridContainer.new()
 	grid.name = "ObjectMakerLooks"
-	grid.columns = 3
+	grid.columns = 4
 	for k: String in ObjectStates.LOOKS:
-		grid.add_child(maker.editor.make_label(ObjectStates.LOOK_NAMES[k] + ("（絵あり）" if looks.has(k) else "")))
+		var has_broken: bool = looks.get(k) is Dictionary and (looks[k] as Dictionary).has("broken")
+		grid.add_child(maker.editor.make_label(ObjectStates.LOOK_NAMES[k] + ("（絵あり）" if looks.has(k) else "") + ("（壊れた絵あり）" if has_broken else "")))
 		var pick := Button.new()
 		pick.name = "LookImport_" + k
 		pick.text = "絵を取り込む…"
 		pick.pressed.connect(func():
 			_import_look = k
+			_import_look_broken = false
 			look_dialog.popup_centered_ratio(0.6))
 		grid.add_child(pick)
+		var pick_broken := Button.new()
+		pick_broken.name = "LookImportBroken_" + k
+		pick_broken.text = "壊れた絵…"
+		pick_broken.pressed.connect(func():
+			_import_look = k
+			_import_look_broken = true
+			look_dialog.popup_centered_ratio(0.6))
+		grid.add_child(pick_broken)
 		var clear := Button.new()
 		clear.name = "LookClear_" + k
 		clear.text = "外す"
@@ -155,7 +170,7 @@ func set_look(k: String, value: Variant) -> void:
 	maker._changed("looks.%s" % k)
 
 
-func import_look_image(k: String, source: String) -> bool:
+func import_look_image(k: String, source: String, broken := false) -> bool:
 	if not k in ObjectStates.LOOKS or maker.selected_id == "": return false
 	var img := TilesetRes.load_png(source) if source.begins_with("res://") else Image.load_from_file(source)
 	if img == null or img.is_empty():
@@ -163,13 +178,22 @@ func import_look_image(k: String, source: String) -> bool:
 		return false
 	var folder: String = maker.root.path_join(maker.world).path_join("objects")
 	DirAccess.make_dir_recursive_absolute(folder)
-	var file := "%s_%s.png" % [maker.selected_id, k]
+	var file := "%s_%s%s.png" % [maker.selected_id, k, "_broken" if broken else ""]
 	if img.save_png(folder.path_join(file)) != OK:
 		maker._message.text = "画像を保存できません"
 		return false
 	_textures.erase(folder.path_join(file))
-	set_look(k, {"image": "objects/" + file, "foot": [img.get_width() / 2, img.get_height() - 2]})
-	maker._message.text = "「%s」の絵を取り込みました" % ObjectStates.LOOK_NAMES[k]
+	var entry := {"image": "objects/" + file, "foot": [img.get_width() / 2, img.get_height() - 2]}
+	if broken:
+		var current: Dictionary = (maker.draft.get("looks", {}) as Dictionary).get(k, {}) if maker.draft.get("looks") is Dictionary else {}
+		current = current.duplicate(true)
+		current["broken"] = entry
+		set_look(k, current)
+	else:
+		var keep: Variant = (maker.draft.get("looks", {}) as Dictionary).get(k, {}).get("broken") if maker.draft.get("looks") is Dictionary and maker.draft.looks.get(k) is Dictionary else null
+		if keep is Dictionary: entry["broken"] = keep
+		set_look(k, entry)
+	maker._message.text = "「%s」の%s絵を取り込みました" % [ObjectStates.LOOK_NAMES[k], "壊れた" if broken else ""]
 	maker._show_record()
 	return true
 
