@@ -64,6 +64,7 @@ local SHARED = {
     "unit_skills", "skill_grant", "skill_remove", "skill_copy", "transform",
     "skill_seal", "skill_unseal", "skill_sealed",
     "status_apply", "status_remove", "unit_damage", "unit_heal",
+    "set_object_state", "break_object", "object_unit", "object_state",
 }
 local ai_api = {}
 for _, name in ipairs(SHARED) do

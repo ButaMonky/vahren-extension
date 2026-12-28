@@ -70,7 +70,7 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		out.append(_p("warn", "壊れる動きが無いので、コマの音・エフェクトは出ません"))
 	if int(draft.get("footprint_change_index", 0)) > 0 and String(draft.get("break_anim", "")) == "":
 		out.append(_p("warn", "壊れる動きが無いので、占めるマスが変わるコマは効きません（すぐ変わります）"))
-	for spec in [["blocks_shots", "射線をさえぎる"], ["cover", "遮蔽"], ["fire_spread", "火の広がりやすさ"]]:
+	for spec in [["blocks_shots", "射線をさえぎる"], ["cover", "遮蔽"]]:
 		if draft.has(spec[0]) and not (draft[spec[0]] is bool and draft[spec[0]] == false):
 			out.append(_p("info", "%s は記録だけで、まだゲームでは効きません" % spec[1]))
 	if draft.get("light") is Dictionary and float((draft.light as Dictionary).get("strength", 0.8)) <= 0.0:
@@ -100,7 +100,7 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		if c.when == "hp" and hp <= 0:
 			out.append(_p("warn", "体力が0（壊れない）なので、体力の割合で移る「%s」は戦闘で起きません" % c.name))
 		elif c.when == "event":
-			out.append(_p("info", "「%s」はイベントから変える状態です。イベントの関数が決まるまで（#3120）は記録だけです" % c.name))
+			out.append(_p("info", "「%s」はイベントから変える状態です（戦闘の Lua の set_object_state(物の名前, \"state\", \"%s\")）" % [c.name, c.id]))
 		elif (c.when == "weather" or c.when == "season") and String(c.get(c.when, "")) == "":
 			out.append(_p("warn", "「%s」の%sが空です" % [c.name, "天気" if c.when == "weather" else "季節"]))
 	var states: Variant = draft.get("states", {})

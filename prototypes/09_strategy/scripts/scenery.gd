@@ -166,6 +166,32 @@ func restore_checkpoint(state: Dictionary) -> void:
 	_area_cells.clear()
 
 
+# 置いた物の番号（景観物でなければ -1）。イベント・Lua から引くとき（#3120）だけ使う
+func index_of(ob: Dictionary) -> int:
+	for i in list.size():
+		if is_same(list[i].ob, ob): return i
+	return -1
+
+
+# 次の刻みに火を付ける（燃え移り #3119・Lua #3120）。燃えない物・壊れた物には何もしない
+func ignite(i: int) -> void:
+	if i < 0 or i >= list.size() or not list[i].ob.def.get("burnable", false): return
+	if life_state(i) == "broken": return
+	_ignite[i] = true
+
+
+# 次の刻みに壊す（Lua の break_object #3120）。体力を全部減らすので、合図・壊れた姿は普通に壊れたときと同じ
+func break_now(i: int) -> void:
+	if i < 0 or i >= list.size() or life_state(i) == "broken": return
+	_area_damage[i] = float(list[i].max_hp) * 2.0 + 1.0
+
+
+# 今の状態（normal・damaged・burning・broken）
+func life_state(i: int) -> String:
+	var item: Dictionary = list[i]
+	return String(item.get("life_state", item.ob.get("state", "normal")))
+
+
 # 被弾・着火・燃焼する物だけを番号順に進める。壊れて通行や足場が変わるマスを呼び元へ返す。
 func step(tick: int, dt: float, view_events: Array, changed: Array[Vector2i]) -> void:
 	if _ignite.is_empty() and _burning.is_empty() and _hazards.is_empty() and _area_damage.is_empty(): return

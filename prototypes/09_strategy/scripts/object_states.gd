@@ -15,7 +15,7 @@ extends RefCounted
 #                       {"id": "open", "name": "開く", "when": "event"}]
 #     hp：体力の割合（%。damaged_at と同じ書き方）が below を下回ったら（壊れかけより低い割合なら、壊れかけより先にこちら）。燃える・壊れたが勝つ。
 #     weather・season：その天気・季節の間（体力の状態が「通常」のときだけ。体力の無い物にも効く）。
-#     event：イベントから変えるときだけ（#3120 で関数が決まるまでは、記録だけ）。
+#     event：イベントから変えるときだけ（戦闘の Lua の set_object_state(名前, "state", id)。#3120）。
 
 const STATES := ["normal", "damaged", "burning", "broken", "burnt"]
 const NAMES := {"normal": "通常", "damaged": "壊れかけ", "burning": "燃える", "broken": "壊れた", "burnt": "燃え尽きた"}

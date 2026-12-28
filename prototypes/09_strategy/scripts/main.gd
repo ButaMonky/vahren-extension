@@ -517,6 +517,9 @@ func _process(delta: float) -> void:
 						var own := String(broken_def.get("break_sound", ""))
 						Audio.se(own if own != "" else ("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break"))
 					"burning": Audio.se("fire")
+			"object_flags":
+				# イベント・Lua で物を止めた・子を出す出さないを変えた（#3120）
+				if ev.get("map", sim.map) == sim.map: view.on_object_flags(ev["ob"])
 			"sound":
 				Audio.se_classic(String(ev["name"]))
 			"object_sound":
