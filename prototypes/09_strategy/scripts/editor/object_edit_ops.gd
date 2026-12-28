@@ -9,7 +9,8 @@ static func copy_of(ob: Dictionary) -> Dictionary:
 	c.erase("base")
 	c.erase("event_name")
 	for key in c.keys():
-		if String(key).begins_with("auto_"): c.erase(key)
+		# 自動で置いた印と、子の物など地図が作り直す内部の欄（親を指すので写さない）
+		if String(key).begins_with("auto_") or String(key).begins_with("_"): c.erase(key)
 	return c
 
 

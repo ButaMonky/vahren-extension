@@ -49,6 +49,21 @@ func _initialize() -> void:
 	map.rebuild_objects()
 	var saved: Dictionary = map.to_dict()
 	_check(saved.objects.size() == 2 and not JSON.stringify(saved).contains("street_lamp"), "地図には子を保存しない")
+	# 動いている間だけの子・置いた物ごとに子を出さない
+	defs.test_factory = {"name": "工場", "cells": [[0, 0]], "height": 10, "image": defs.tent_red.image, "foot": defs.tent_red.foot,
+		"children": [{"effect": "smoke", "when": "working"}, {"id": "flag_blue", "when": "always"}]}
+	var raw2 := BattleMap.blank_dict(8, 8)
+	raw2.objects = [{"id": "test_factory", "x": 2, "y": 2}, {"id": "test_factory", "x": 5, "y": 5, "stopped": true, "hide_children": true}]
+	var map2 := BattleMap.new()
+	map2.setup(raw2, data.terrains, data.rules, defs)
+	_check(Children.has_working(defs.test_factory) and not Children.has_working(defs.street_lamp), "動いている間の子を持つかが分かる")
+	_check(Children.visible(map2.child_effects[0], 0.0), "動いている工場の煙は出る")
+	map2.objects[0].stopped = true
+	_check(not Children.visible(map2.child_effects[0], 0.0) and Children.visible(map2.child_objects[0], 0.0), "止めると煙だけ消え、いつもの旗は残る")
+	_check(not Children.visible(map2.child_objects[1], 0.0), "子を出さない指定の物は、旗も出さない")
+	var saved2: Dictionary = map2.to_dict()
+	_check(saved2.objects[1].get("stopped") == true and saved2.objects[1].get("hide_children") == true and not saved2.objects[0].has("hide_children"), "止めている・子を出さないを地図に保存する")
+	defs.erase("test_factory")
 	# 画面：夜に明かりの子が出る
 	var path := "res://data/maps/_test_object_children.json"
 	defs.erase("test_house")

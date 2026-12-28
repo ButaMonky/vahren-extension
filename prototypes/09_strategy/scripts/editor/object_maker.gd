@@ -890,6 +890,12 @@ func state_view(state: String) -> Dictionary:
 		view.texture = _state_textures[key][0]
 		view.foot = _state_textures[key][1]
 		return view
+	if view.state in ["broken", "burnt"] and sprite_tools != null and sprite_tools.look != "":
+		var seen_broken: Array = sprite_tools.look_texture(true)   # 見た目ごとの壊れた絵（冬の倒木など）
+		if not seen_broken.is_empty():
+			view.texture = seen_broken[0]
+			view.foot = seen_broken[1]
+			return view
 	if view.state != "normal":
 		var own: Array = states_section.texture(view.state)   # その状態に描いた絵
 		if not own.is_empty():

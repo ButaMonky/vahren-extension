@@ -90,6 +90,7 @@ static func dir_art(def: Dictionary, dir: int) -> Array:
 
 # 季節・時間・天気ごとの見た目（定義の looks）。強い順：天気（嵐は無ければ雨）→ 夜（夕方）→ 季節。絵だけを変える
 #   "looks": {"night": {"image": ...}, "rain": {...}, "snow": {...}, "storm": {...}, "spring"/"summer"/"autumn"/"winter": {...}}
+#   見た目ごとに壊れた絵も置ける："winter": {"image": ..., "broken": {"image": ..., "foot": [...]}}（燃え尽きたも、無ければこれ）
 const LOOKS := ["evening", "night", "rain", "snow", "storm", "spring", "summer", "autumn", "winter"]
 const LOOK_NAMES := {"evening": "夕方", "night": "夜", "rain": "雨", "snow": "雪", "storm": "嵐", "spring": "春", "summer": "夏", "autumn": "秋", "winter": "冬"}
 const EVENING := 0.15   # 画面の暗さがこれ以上で夜（0.35）より明るいと夕方
@@ -117,10 +118,25 @@ static func look_art(def: Dictionary, look: String) -> Array:
 	return [e["_img"], Vector2(float(f[0]), float(f[1]))]
 
 
+# 見た目ごとの壊れた絵：[Image, 足元] か空（燃え尽きたは broken を使う）
+static func look_state_art(def: Dictionary, look: String, state: String) -> Array:
+	if look == "" or not state in ["broken", "burnt"]: return []
+	var e: Variant = (def.get("looks", {}) as Dictionary).get(look) if def.get("looks") is Dictionary else null
+	if not e is Dictionary: return []
+	var b: Variant = (e as Dictionary).get("broken")
+	if not b is Dictionary or not (b as Dictionary).has("_img"): return []
+	var f: Array = b.get("foot", e.get("foot", def.get("foot", [0, 0])))
+	return [b["_img"], Vector2(float(f[0]), float(f[1]))]
+
+
 # 定義を読むときに、状態・向き・見た目の絵を読み込んでおく（folder：世界のフォルダ）
 static func load_images(def: Dictionary, folder: String, loader: Callable) -> void:
 	for field in ["states", "dirs", "looks"]:
 		_load_group(def.get(field), folder, loader)
+	if def.get("looks") is Dictionary:
+		for k in def.looks:
+			if def.looks[k] is Dictionary and def.looks[k].get("broken") is Dictionary:
+				_load_group({"broken": def.looks[k].broken}, folder, loader)
 
 
 static func _load_group(all: Variant, folder: String, loader: Callable) -> void:
