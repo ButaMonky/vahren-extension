@@ -3,6 +3,7 @@ extends RefCounted
 #   一行に一つ：種類（物・煙・火）、物の ID、ずれ（右下がり・左下がり）、持ち上げ、出る時、向きに合わせる、壊れても残す、消す。
 
 const ObjectChildren := preload("res://scripts/object_children.gd")
+const ObjectEffects := preload("res://scripts/object_effects.gd")
 
 var maker
 var box := VBoxContainer.new()
@@ -78,8 +79,8 @@ func _row(i: int, spec: Dictionary) -> Control:
 	var top := HBoxContainer.new()
 	var kind := OptionButton.new()
 	kind.name = "Kind"
-	var current := "object" if spec.has("id") else String(spec.get("effect", "smoke"))
-	for item in [["別の物", "object"], ["煙（粒）", "smoke"], ["火と煙（粒）", "fire"]]:
+	var current := "object" if spec.has("id") else String(ObjectEffects.settings(spec).effect)
+	for item in [["別の物", "object"], ["煙（粒）", "smoke"], ["火と煙（粒）", "fire"], ["湯気（粒）", "steam"]]:
 		kind.add_item(item[0])
 		kind.set_item_metadata(kind.item_count - 1, item[1])
 		if item[1] == current: kind.select(kind.item_count - 1)
@@ -155,8 +156,62 @@ func _row(i: int, spec: Dictionary) -> Control:
 	keep.toggled.connect(func(on: bool): set_field(i, "keep_on_break", true if on else null))
 	opts.add_child(keep)
 	panel.add_child(opts)
+	if not spec.has("id"): panel.add_child(_effect_fields(i, spec))
 	panel.add_child(HSeparator.new())
 	return panel
+
+
+# 粒の子の見た目：プリセットと、大きさ・上る速さ・広がり・風・濃さ・数（空ならプリセットか、これまでの見た目）
+func _effect_fields(i: int, spec: Dictionary) -> Control:
+	var col := VBoxContainer.new()
+	col.name = "Effect"
+	var top := HBoxContainer.new()
+	top.add_child(maker.editor.make_label("決まった見た目"))
+	var preset := OptionButton.new()
+	preset.name = "Preset"
+	preset.add_item("なし（自分で決める）")
+	preset.set_item_metadata(0, "")
+	for k: String in ObjectEffects.PRESETS:
+		preset.add_item(String(ObjectEffects.PRESETS[k].name))
+		preset.set_item_metadata(preset.item_count - 1, k)
+		if k == String(spec.get("preset", "")): preset.select(preset.item_count - 1)
+	preset.item_selected.connect(func(k: int): apply_preset(i, String(preset.get_item_metadata(k))))
+	top.add_child(preset)
+	col.add_child(top)
+	var s: Dictionary = ObjectEffects.settings(spec)
+	var grid := GridContainer.new()
+	grid.columns = 6
+	for f in [["Size", "大きさ（倍）", "size", 0.2, 5.0, 0.1], ["Rise", "上る速さ", "rise", 0.0, 120.0, 1.0], ["Spread", "広がり（度）", "spread", 0.0, 90.0, 1.0],
+			["WindX", "風（横）", "wind_x", -60.0, 60.0, 1.0], ["Opacity", "濃さ", "opacity", 0.0, 1.0, 0.05], ["Rate", "粒の数（倍）", "rate", 0.1, 4.0, 0.1]]:
+		grid.add_child(maker.editor.make_label(f[1]))
+		var b := SpinBox.new()
+		b.name = f[0]
+		b.min_value = f[3]
+		b.max_value = f[4]
+		b.step = f[5]
+		b.value = (s.wind as Vector2).x if f[2] == "wind_x" else float(s[f[2]])
+		var key: String = f[2]
+		b.value_changed.connect(func(v: float):
+			if key == "wind_x": set_field(i, "wind", [v, (ObjectEffects.settings(list()[i]).wind as Vector2).y])
+			else: set_field(i, key, v))
+		grid.add_child(b)
+	col.add_child(grid)
+	return col
+
+
+# プリセットを選ぶ：自分で決めた欄を外してプリセットの値にする（なしなら、プリセットだけ外す）
+func apply_preset(i: int, key: String) -> void:
+	var rows := list()
+	if i < 0 or i >= rows.size(): return
+	var s: Dictionary = rows[i]
+	for k in ["size", "rise", "spread", "wind", "opacity", "rate"]: s.erase(k)
+	if key == "": s.erase("preset")
+	else:
+		s["preset"] = key
+		s["effect"] = String(ObjectEffects.PRESETS[key].effect)
+	rows[i] = s
+	_store(rows)
+	_fill()
 
 
 func _first_object() -> String:
@@ -185,5 +240,5 @@ func preview_items(state: String, cell: Vector2) -> Array:
 				_art[id] = [ImageTexture.create_from_image(art[0]) if art[0] != null and not (art[0] as Image).is_empty() else null, art[1]]
 			if _art[id][0] != null: out.append({"texture": _art[id][0], "foot": _art[id][1], "offset": screen, "when": String(spec.get("when", "always"))})
 		else:
-			out.append({"effect": String(spec.effect), "offset": screen, "when": String(spec.get("when", "always"))})
+			out.append({"effect": String(ObjectEffects.settings(spec).effect), "spec": spec, "offset": screen, "when": String(spec.get("when", "always"))})
 	return out

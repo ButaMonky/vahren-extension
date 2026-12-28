@@ -14,7 +14,8 @@ extends RefCounted
 const ObjectStates := preload("res://scripts/object_states.gd")
 const WHEN := ["always", "night", "day", "burning", "broken", "working"]
 const WHEN_NAMES := {"always": "いつも", "night": "暗いときだけ", "day": "明るいときだけ", "burning": "燃えている間", "broken": "壊れた後", "working": "動いている間"}
-const EFFECTS := ["smoke", "fire"]
+const ObjectEffects := preload("res://scripts/object_effects.gd")
+const EFFECTS := ObjectEffects.EFFECTS   # 煙・火と煙・湯気（見た目の細かい値は object_effects.gd）
 const NIGHT := 0.35   # これ以上暗いと「暗いとき」
 
 
@@ -42,8 +43,9 @@ static func refresh(map) -> void:
 		if not own or not is_same(ob.get("_children_def"), ob.def) or int(ob.get("_children_sig", 0)) != sig:
 			var made: Array = []
 			for spec: Dictionary in list:
-				if spec.has("effect"):
-					if String(spec.effect) in EFFECTS: made.append({"_parent": ob, "_spec": spec, "_effect": String(spec.effect)})
+				if spec.has("effect") or spec.has("preset"):
+					var fx: String = ObjectEffects.settings(spec).effect
+					if not spec.has("effect") or String(spec.effect) in EFFECTS: made.append({"_parent": ob, "_spec": spec, "_effect": fx})
 					continue
 				var id := String(spec.get("id", ""))
 				if id == "" or id == String(ob.id) or not map.object_defs.has(id): continue

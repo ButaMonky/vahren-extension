@@ -16,6 +16,7 @@ const Manage := preload("res://scripts/editor/object_maker_library.gd")
 const ChildrenSection := preload("res://scripts/editor/object_maker_children.gd")
 const SheetTools := preload("res://scripts/editor/object_maker_sheet.gd")
 const RenderCheck := preload("res://scripts/object_render_check.gd")
+const ObjectEffects := preload("res://scripts/object_effects.gd")
 const ObjectTrial := preload("res://scripts/editor/object_trial.gd")
 const StatesSection := preload("res://scripts/editor/object_maker_states.gd")
 const Library := preload("res://scripts/library.gd")
@@ -181,17 +182,23 @@ class ObjectPreview extends Control:
 					draw_texture_rect(t, Rect2(box.position + (box.size - sz) * 0.5, sz), false)
 				draw_string(font, box.position + Vector2(2, 94), maker.Check.STATE_NAMES[st], HORIZONTAL_ALIGNMENT_LEFT, 80, 12, Color("#d8dee4"))
 				x0 += 88.0
-		# 子の物（いつも出る子は濃く、条件つきの子は薄く）と粒の子の印
+		# 子の物（いつも出る子は濃く、条件つきの子は薄く）と粒の子の印。粒の子は戦闘と同じ粒を動かして見せる
+		var fx_items: Array = []
 		for item: Dictionary in maker.children_section.preview_items(state, CELL):
+			if item.has("spec"): fx_items.append([anchor + (item.offset as Vector2) * Z, item.spec])
 			var at: Vector2 = anchor + (item.offset as Vector2) * Z
 			var tint := Color(1, 1, 1, 1.0 if item.when == "always" else 0.55)
 			if item.has("texture"):
 				var ct: Texture2D = item.texture
 				draw_texture_rect(ct, Rect2(at - (item.foot as Vector2) * Z, ct.get_size() * Z), false, tint)
 			else:
-				var c := Color("#9aa0a6") if item.effect == "smoke" else Color("#ff9a40")
-				draw_circle(at, 7.0, Color(c.r, c.g, c.b, tint.a * 0.8))
-				draw_string(font, at + Vector2(9, 4), "煙" if item.effect == "smoke" else "火", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+				var c: Color = {"smoke": Color("#9aa0a6"), "fire": Color("#ff9a40"), "steam": Color("#e8f0ff")}.get(item.effect, Color("#9aa0a6"))
+				draw_circle(at, 5.0, Color(c.r, c.g, c.b, tint.a * 0.8))
+				draw_string(font, at + Vector2(9, 4), {"smoke": "煙", "fire": "火", "steam": "湯気"}.get(item.effect, "煙"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+		var fx_sig := hash([fx_items, Z])
+		if fx_sig != _fx_sig:
+			_fx_sig = fx_sig
+			_sync_fx.call_deferred(fx_items)
 		# 明かりのある物は、暗い戦場での照らし方を重ねて見せる（壊れた姿では消える）
 		var light: Dictionary = maker.Lights.light_of(def)
 		if not light.is_empty() and not view.hidden and not view.state in ["broken", "burnt"]:
@@ -215,6 +222,22 @@ class ObjectPreview extends Control:
 		elif state == "burning" and not maker.draft.get("burnable", false): text += "・燃えない物（壊れかけと同じ）"
 		elif state != "normal" and int(maker.draft.get("hp", 0)) <= 0: text += "・体力0なので変わらない"
 		draw_string(font, Vector2(12, size.y - 16), text, HORIZONTAL_ALIGNMENT_LEFT, maxf(size.x - 24, 1), 18, Color("#d8dee4"))
+
+	# 粒の子（煙・火・湯気）を、戦闘と同じ作り方の粒で下見に出す。置き位置と値が変わったときだけ作り直す
+	var _fx_sig := 0
+	var _fx_nodes: Array = []
+
+	func _sync_fx(items: Array) -> void:
+		for n in _fx_nodes:
+			if is_instance_valid(n): n.queue_free()
+		_fx_nodes.clear()
+		for item: Array in items:
+			var holder := Node2D.new()
+			holder.position = item[0]
+			holder.scale = Vector2(Z, Z)
+			add_child(holder)
+			maker.ObjectEffects.build(holder, Vector2.ZERO, maker.ObjectEffects.settings(item[1]), 0.5)
+			_fx_nodes.append(holder)
 
 	# 表示の検査を重ねる：戦闘の並べ方で、絵のどこがどう描かれるかを見せる（object_render_check.gd と同じ計算）
 	#   水色の四角：絵の色のある範囲　赤の線：占めるマスの手前の角（ここより下に出た絵は地面に埋まる）
