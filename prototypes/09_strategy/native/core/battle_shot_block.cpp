@@ -21,9 +21,13 @@
 // ・橋の下が関わらない線（橋の上どうし・橋の上から岸へなど）は今までと同じ（板は見ない）。
 // ・下を通れる橋も blocks_shots の物も無い地図では、どの関数もすぐ「止まらない」を返す（今までと同じ結果）。
 //
+// 貫通・跳ね返りの弾は、撃った時の線の高さと面（shot.eye・shot.layer）を弾に持たせ、撃った人が後で動いても
+//   撃った時の高さで飛ぶ。橋の下から撃った弾は地面の高さで板の下を通り、橋の上の兵には当たらない。
+//   橋の上から撃った弾・光線も橋の下の兵には当たらない（deck_between。どちらも橋の下が関わる地図だけ）。
+//
 // CPU の狙い（Ex の動き方、battle_tactics_ex.cpp）：遠くへ撃つ兵は、狙いを決めるとき（敵を探し直す刻みだけ）に
 //   相手までの線を1本見る。止まるなら、線の通る次に近い敵を狙う（近い順に AIM_LINE_TRIES 人まで線を見る）。
-//   いなければ狙わずに部隊と一緒に進む。
+//   いなければ狙わずに部隊と一緒に進む。複数の技を持つ兵・原作式の技の兵も、線を見る技をまとめて見る（aim_lines）。
 #include "battle_internal.h"
 
 namespace vx {
@@ -123,40 +127,60 @@ double Battle::shot_eye_at(Vec2 origin, const Unit &source) const {
 	return (source.lv == 2 && has_under() && cidx(source.pos) == c ? floor_h(source, c) : hts[c]) + SHOT_EYE;
 }
 
-// 狙いを決めるときに線を見る技か。start_attack と同じ順に、技の種類を見る。
+// 1つの技の型が、狙いを決めるときに見る線（AIM_LINE_STRAIGHT・AIM_LINE_ARC。見ないなら 0）。start_attack と同じ順に技の種類を見る。
 //   近接・範囲（山なりでない）・地面の効果・召喚・回復・補助は見ない。真上から落とす山なりの弾も見ない（止まらない）。
-//   原作式の技と、複数の技を持つ兵（どの技を使うかは撃つときに決まる）は見ない（今までどおり）。
-bool Battle::aims_through_line(const UnitType &t) {
-	if (!t.ranged || t.classic_skill >= 0 || !t.classic_alternates.empty() || !t.skill_alternates.empty()) return false;
-	if (t.ally_heal_amount > 0 || t.ally_buff.enabled) return false;
-	if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) return true;
-	if (t.instant_beam.width > 0) return true;
-	if (t.area_burst.windup > 0) return t.area_burst.arc_height > 0 && !t.area_burst.arc_drop;
-	if (t.ground_field.duration > 0 || t.summon_wave.unit_type >= 0) return false;
-	return true;   // ふつうの弓・鉄砲
+//   原作式の技（#1493）は、最初の部品の種類と動き方で決める：まっすぐ飛ぶ弾（straight）は物・橋の板すべて、
+//   山なりの弾（throw・arc）は高い物だけ。近接（sword）・回復・召喚・状態・突撃と、真上から落とす（drop）・振る（swing）・
+//   回る（circle）弾は見ない。原作式の弾そのもの（classic_core.cpp）は今までどおり物に止められない（狙いだけを変える）。
+int Battle::profile_aim_line(const UnitType &t) const {
+	if (!t.ranged || t.ally_heal_amount > 0 || t.ally_buff.enabled) return 0;
+	if (t.classic_skill >= 0) {
+		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+		if (!classic_moves_as_missile(entry.func)) return 0;
+		if (entry.movetype == CLASSIC_MOVE_STRAIGHT) return AIM_LINE_STRAIGHT;
+		if (entry.movetype == CLASSIC_MOVE_THROW || entry.movetype == CLASSIC_MOVE_ARC) return AIM_LINE_ARC;
+		return 0;
+	}
+	if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) return AIM_LINE_STRAIGHT;
+	if (t.instant_beam.width > 0) return AIM_LINE_STRAIGHT;
+	if (t.area_burst.windup > 0) return t.area_burst.arc_height > 0 && !t.area_burst.arc_drop ? AIM_LINE_ARC : 0;
+	if (t.ground_field.duration > 0 || t.summon_wave.unit_type >= 0) return 0;
+	return AIM_LINE_STRAIGHT;   // ふつうの弓・鉄砲
 }
 
-// u が t の技で o を撃ったとき、線が物・橋の板に止められないか。山なりの弾は高い物（ARC_SHOT_CLEARANCE 以上）だけで決める。
-bool Battle::aim_line_clear(const Unit &u, const UnitType &t, const Unit &o) const {
-	if (t.area_burst.arc_height > 0) {
-		if (shot_block.empty()) return true;
+// 兵の技すべて（自分の技と、複数の技 #1797・#1112 のほかの技）が見る線を合わせたもの。
+//   どの技を使うかは撃つときに決まる（届いて使える最初の技）ので、狙いを決めるときは、線を見る技の
+//   どれを使っても止まらない相手だけを選ぶ（まっすぐ飛ぶ技が1つでもあれば低い壁の向こうも選ばない）。
+int Battle::aim_lines(const UnitType &t) const {
+	int lines = profile_aim_line(t);
+	for (int alt : t.classic_alternates) lines |= profile_aim_line(types[alt]);
+	for (int alt : t.skill_alternates) lines |= profile_aim_line(types[alt]);
+	return lines;
+}
+
+// u が o を撃ったとき、lines の線（aim_lines）がどれも物・橋の板に止められないか。
+//   まっすぐ飛ぶ弾は shot_line_stops（撃つ時と同じ決まり）、山なりの弾は高い物（ARC_SHOT_CLEARANCE 以上）だけで決める。
+bool Battle::aim_line_clear(const Unit &u, int lines, const Unit &o) const {
+	if ((lines & AIM_LINE_STRAIGHT) && shot_line_stops(u, o)) return false;
+	if ((lines & AIM_LINE_ARC) && !shot_block.empty()) {
 		const Vec2 delta = o.pos - u.pos;
 		const double length = delta.length();
-		if (!(length > 0)) return true;
 		const double below = -1e9;   // arc_shot_blocked と同じ：線の高さは見ない
-		return !(shot_block_distance(u.pos, delta / (float)length, length, below, below, ARC_SHOT_CLEARANCE, cidx(o.pos)) < length);
+		if (length > 0 && shot_block_distance(u.pos, delta / (float)length, length, below, below, ARC_SHOT_CLEARANCE, cidx(o.pos)) < length) {
+			return false;
+		}
 	}
-	return !shot_line_stops(u, o);
+	return true;
 }
 
-// 半径 r の中で、線が止められない一番近い敵。いなければ -1。
+// 半径 r の中で、lines の線が止められない一番近い敵。いなければ -1。
 //   近い順に AIM_LINE_TRIES 人まで（一番近い敵を含む）線を見て、通った所で終わる（壁の向こうに大勢いても全員は見ない）。
 //   一番近い敵の線が通れば nearest_enemy と同じ敵になる。
-int Battle::nearest_clear_enemy(const Unit &u, float r, const UnitType &t) const {
+int Battle::nearest_clear_enemy(const Unit &u, float r, int lines) const {
 	int near[AIM_LINE_TRIES];
 	const int count = nearest_enemies(u, r, near, AIM_LINE_TRIES);
 	for (int k = 0; k < count; k++) {
-		if (aim_line_clear(u, t, units[near[k]])) return near[k];
+		if (aim_line_clear(u, lines, units[near[k]])) return near[k];
 	}
 	return -1;
 }

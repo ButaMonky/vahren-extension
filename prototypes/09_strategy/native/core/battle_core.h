@@ -147,6 +147,10 @@ struct PiercingShot {
 	std::array<int, PIERCING_SHOT_MAX_HITS> hit_ids{};
 	int cast_profile = -1;
 	std::unique_ptr<std::array<double, PIERCING_SHOT_MAX_HITS>> hit_distances;
+	// 撃った時の線の高さと立つ面（#3117・#49）。撃った人が後で動いても、撃った時の高さで飛ぶ（battle_shot_block.cpp の頭）。
+	//   照合値には入れない（物・橋の板が無ければ使わない）。途中保存は物・下を通れる橋がある戦闘だけ版35の末尾に書く。
+	float eye = 0;
+	int layer = 0;
 
 	Vec2 position() const { return origin + direction * (float)traveled; }
 };
@@ -178,6 +182,8 @@ struct RicochetShot {
 	double x, y, distance_left;
 	Vec2 direction;
 	int cast_profile = -1;
+	float eye = 0;    // 撃った時の線の高さと立つ面（PiercingShot と同じ）
+	int layer = 0;
 };
 
 constexpr int CHAIN_SHOT_MAX_HOPS = 8;
@@ -1391,10 +1397,14 @@ private:
 	double shot_eye_at(Vec2 origin, const Unit &source) const;
 	// 物・橋の板が弾を止める地図か（どちらも無ければ、線を見る処理はすべて飛ばす）
 	bool shot_lines_matter() const { return !shot_block.empty() || has_under(); }
-	// 狙いを決めるときに線を見る技か（遠くへ撃つ弾。原作式の技・複数の技の兵は見ない）。CPU の Ex の狙い（#3117）
-	static bool aims_through_line(const UnitType &t);
-	bool aim_line_clear(const Unit &u, const UnitType &t, const Unit &o) const;
-	int nearest_clear_enemy(const Unit &u, float r, const UnitType &t) const;
+	// 狙いを決めるときに見る線（CPU の Ex の狙い、#3117）。まっすぐ飛ぶ弾は物・橋の板すべて、山なりの弾は高い物だけ。
+	static constexpr int AIM_LINE_STRAIGHT = 1, AIM_LINE_ARC = 2;
+	int profile_aim_line(const UnitType &t) const;   // 1つの技の型が見る線（見ないなら 0）
+	int aim_lines(const UnitType &t) const;          // 兵の技（自分の技＋ほかの技・原作式の技も）が見る線を合わせたもの
+	bool aim_line_clear(const Unit &u, int lines, const Unit &o) const;
+	int nearest_clear_enemy(const Unit &u, float r, int lines) const;
+	// 撃った時の面が layer の弾が、相手 o に当たらないか（橋の下から撃った弾は橋の上の兵に、橋の上からは橋の下の兵に当たらない）
+	static bool deck_between(int layer, const Unit &o) { return (layer | o.lv) == 3; }
 	static constexpr int AIM_LINE_TRIES = 5;   // 線の通る敵を探すとき、近い順に線を見る人数（一番近い敵を含む）
 	int nearest_enemies(const Unit &u, float r, int *out, int n) const;
 	int shots_blocked = 0;   // 物・橋の板に止められた弾の数（数えるだけ。計算・照合値・途中保存には使わない）
@@ -1581,10 +1591,10 @@ private:
 	double straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const;
 	void straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 			double end, double half_width, float max_radius, const PiercingShot *shot,
-			std::vector<std::pair<double, int>> &contacts, bool sorted = true, int profile = -1) const;
+			std::vector<std::pair<double, int>> &contacts, bool sorted = true, int profile = -1, int layer = 0) const;
 	void resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
 			float max_radius, std::vector<std::pair<double, int>> &contacts);
-	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
+	double ricochet_obstacle(const RicochetShot &shot, double limit, bool *by_object = nullptr) const;
 	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
 	void advance_ricochet_shots();
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);

@@ -44,6 +44,8 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 		}
 		if (type.piercing.speed > 0) {
 			PiercingShot shot{source.id, tick, source.pos, direction, 0, 0, {}, profile, nullptr};
+			shot.eye = (float)shot_eye_at(source.pos, source);   // 撃った時の高さと面（橋の下 #49 なら地面）
+			shot.layer = source.lv;
 			if (type.piercing.rehit_distance > 0) {
 				shot.cast_profile = profile < 0 ? source.type : profile;
 				shot.hit_distances = std::make_unique<std::array<double, PIERCING_SHOT_MAX_HITS>>();
@@ -52,7 +54,7 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 			kind = ProjectileLaunchKind::piercing;
 		} else {
 			ricochets.push_back({source.id, tick, type.ricochet.max_bounces, source.pos.x, source.pos.y,
-					type.ricochet.distance, direction, profile});
+					type.ricochet.distance, direction, profile, (float)shot_eye_at(source.pos, source), source.lv});
 			kind = ProjectileLaunchKind::ricochet;
 		}
 	} else {
@@ -616,7 +618,7 @@ double Battle::straight_projectile_limit(Vec2 origin, Vec2 direction, double dis
 // 貫通弾と光線で候補の絞り込みと接触順を共用する。光線では幅の半分を体の円に足す。
 void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 		double end, double half_width, float max_radius, const PiercingShot *shot,
-		std::vector<std::pair<double, int>> &contacts, bool sorted, int profile) const {
+		std::vector<std::pair<double, int>> &contacts, bool sorted, int profile, int layer) const {
 	const double dx = direction.x, dy = direction.y;
 	const double x0 = origin.x + dx * start, x1 = origin.x + dx * end;
 	const double y0 = origin.y + dy * start, y1 = origin.y + dy * end;
@@ -630,8 +632,8 @@ void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 
 		for (int x = left; x <= right; x++) {
 			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
 				const Unit &target = units[id];
-				if (!splash_hits(source, target, profile)) {
-					continue;
+				if (!splash_hits(source, target, profile) || deck_between(layer, target)) {
+					continue;   // 橋の板の向こう（#49）の兵には当たらない
 				}
 				if (shot) {
 					const auto hit_end = shot->hit_ids.begin() + shot->hit_count;
@@ -689,7 +691,7 @@ void Battle::resolve_instant_beams() {
 	for (const InstantBeam &beam : beams) {
 		Unit &source = units[beam.source];
 		straight_projectile_contacts(source, beam.origin, beam.direction, 0, beam.distance,
-				beam.width * 0.5, max_radius, nullptr, contacts, true, beam.cast_profile);
+				beam.width * 0.5, max_radius, nullptr, contacts, true, beam.cast_profile, source.lv);
 		for (const auto &entry : contacts) {
 			attack(source, units[entry.second], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, beam.cast_profile);
 		}
@@ -717,11 +719,10 @@ void Battle::advance_piercing_shots() {
 		// この刻みに進む分だけ線を見て、物（blocks_shots）に止められるならそこで終わる（#3117）。
 		bool stopped = false;
 		if (shot_lines_matter()) {
-			// 橋の下（#49）から撃った人がまだ撃った所にいれば、地面の高さで板の下を通る（shot_eye_at）
-			const bool low = has_under() && source.lv == 2 && cidx(source.pos) == cidx(shot.origin);
-			const double height = shot_eye_at(shot.origin, source);
+			// 線の高さは撃った時の高さ（撃った人が後で動いても変わらない）。橋の下（#49）から撃った弾は地面の高さで板の下を通る
+			const double height = shot.eye;
 			const double blocked = shot.traveled + shot_block_distance(shot.origin + shot.direction * (float)shot.traveled,
-					shot.direction, end - shot.traveled, height, height, 1, -1, low);
+					shot.direction, end - shot.traveled, height, height, 1, -1, shot.layer == 2);
 			if (blocked < end) {
 				shots_blocked++;
 				end = blocked;
@@ -732,7 +733,7 @@ void Battle::advance_piercing_shots() {
 			resolve_piercing_rehits(shot, source, def, end, max_radius, contacts);
 		} else {
 			straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
-					max_radius, &shot, contacts, true, shot.cast_profile);
+					max_radius, &shot, contacts, true, shot.cast_profile, shot.layer);
 			for (const auto &contact : contacts) {
 				Unit &target = units[contact.second];
 				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -752,7 +753,7 @@ void Battle::advance_piercing_shots() {
 void Battle::resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
 		float max_radius, std::vector<std::pair<double, int>> &contacts) {
 	straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
-			max_radius, nullptr, contacts, false, shot.cast_profile);
+			max_radius, nullptr, contacts, false, shot.cast_profile, shot.layer);
 	auto contact_from = [&](const Unit &target, double start) {
 		return projectile_contact(shot.direction, shot.origin.x, shot.origin.y, start, end, target.pos, target.radius);
 	};
@@ -786,7 +787,7 @@ void Battle::resolve_piercing_rehits(PiercingShot &shot, Unit &source, const Pie
 }
 
 // 線が入ったマスだけを順に調べる。穴や通れないマスは止め、外周の反射とは分ける。
-double Battle::ricochet_obstacle(const RicochetShot &shot, double limit) const {
+double Battle::ricochet_obstacle(const RicochetShot &shot, double limit, bool *by_object) const {
 	const double infinity = std::numeric_limits<double>::infinity();
 	const double dx = shot.direction.x, dy = shot.direction.y;
 	const int step_x = dx < 0 ? -1 : 1, step_y = dy < 0 ? -1 : 1;
@@ -800,15 +801,25 @@ double Battle::ricochet_obstacle(const RicochetShot &shot, double limit) const {
 	double next_x = dx == 0 ? infinity : (x + (dx > 0) - shot.x) / dx;
 	double next_y = dy == 0 ? infinity : (y + (dy > 0) - shot.y) / dy;
 	double entered_at = 0;
-	// 物（blocks_shots）も止める（#3117）。今いるマスは見ない。線の高さは今いる所の高さのまま。
-	const int shot_height = shot_block.empty() ? 0 : hts[cidx({(float)shot.x, (float)shot.y})] + SHOT_EYE;
+	// 物（blocks_shots）・橋の板（#49）も止める（#3117）。今いるマスは見ない。線の高さは撃った時の高さ（shot.eye）。
+	//   橋の下から撃った弾は、下を通れる橋のマスを板だけで決める（shot_block_distance と同じ決まり）。
+	const bool lines = shot_lines_matter();
+	const bool decks = shot.layer == 2 && has_under();
+	const double shot_height = shot.eye;
 	while (x >= 0 && x < W && y >= 0 && y < H) {
-		if (walk[y * W + x] != 1) {
+		const int cell = y * W + x;
+		if (walk[cell] != 1) {
 			return entered_at;
 		}
-		if (entered_at > 0 && !shot_block.empty() && shot_block[y * W + x] > 0
-				&& shot_height < hts[y * W + x] + shot_block[y * W + x]) {
-			return entered_at;
+		if (entered_at > 0 && lines) {
+			const int block = shot_block.empty() ? 0 : shot_block[cell];
+			const bool stops = decks && under_of[cell] >= 0
+					? shot_height > hts[cell] - SHOT_DECK_THICK && shot_height < hts[cell] + block
+					: block > 0 && shot_height < hts[cell] + block;
+			if (stops) {
+				if (by_object) *by_object = true;
+				return entered_at;
+			}
 		}
 		entered_at = std::min(next_x, next_y);
 		if (entered_at > limit) {
@@ -839,7 +850,8 @@ int Battle::first_ricochet_target(const RicochetShot &shot, double travel, doubl
 		for (int x = left; x <= right; x++) {
 			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
 				const Unit &target = units[id];
-				if (!splash_hits(source, target, -1)) {   // 敵側の建物にはすべて当たる（#1314）
+				// 敵側の建物にはすべて当たる（#1314）。橋の板の向こう（#49）の兵には当たらない
+				if (!splash_hits(source, target, -1) || deck_between(shot.layer, target)) {
 					continue;
 				}
 				const double contact = projectile_contact(shot.direction, shot.x, shot.y, 0, travel, target.pos, target.radius);
@@ -871,7 +883,8 @@ void Battle::advance_ricochet_shots() {
 			const double edge_y = dy == 0 ? infinity : ((dy > 0 ? H : 0) - shot.y) / dy;
 			const double edge = std::min(edge_x, edge_y);
 			const double segment = std::min(budget, edge);
-			const double obstacle = ricochet_obstacle(shot, segment);
+			bool by_object = false;
+			const double obstacle = ricochet_obstacle(shot, segment, &by_object);
 			const int target = first_ricochet_target(shot, std::min(segment, obstacle), obstacle, max_radius);
 			if (target >= 0) {
 				attack(source, units[target], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -879,6 +892,7 @@ void Battle::advance_ricochet_shots() {
 				break;
 			}
 			if (obstacle <= segment) {
+				if (by_object) shots_blocked++;   // 物・橋の板に止められた（数えるだけ）
 				shot.distance_left = 0;
 				break;
 			}

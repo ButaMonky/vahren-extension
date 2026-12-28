@@ -5,6 +5,10 @@
 // 遮蔽のマスで遠くからの攻撃が減るか（近接・反対側の遮蔽では減らないか）を確かめる。
 // 続き（CPU の狙い）：一番近い敵が壁の向こうなら、弓は線の通る敵を狙う。線の通る敵がいなければ壁を回って進み、
 //   壁に撃ち続けない（止められた弾を数える）。山なりの弾は低い壁を越えるので、今までどおり一番近い敵を狙う。
+// 続き（複数の技・原作式の技の狙い）：近接＋弓の2つの技を持つ兵、原作式の矢の兵、原作式の近接＋矢の兵も同じ。
+//   原作式の弾そのものは物に止められない（classic_core.cpp は変えない）ので、「壁の向こうの敵に技を使った回数」で数える。
+//   原作式の山なりの弾（throw）は低い壁を越えるので一番近い敵を撃つ。
+//   変える前のコードで組むと（-DBEFORE_AIM_TEST）、数を出すだけで確かめない（前と後の比べ用）。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -14,7 +18,11 @@ using namespace vx;
 static int fails = 0;
 #define CHECK(c, msg) do { if (!(c)) { std::printf("NG %s\n", msg); fails++; } else { std::printf("ok %s\n", msg); } } while (0)
 
-enum Kind { PLAIN, HOMING, CHAIN, PIERCE, BEAM, RICOCHET, ARC, MELEE };
+enum Kind { PLAIN, HOMING, CHAIN, PIERCE, BEAM, RICOCHET, ARC, MELEE,
+	MULTI,            // 近接（1つ目）＋弓（ほかの技、#1112）
+	CLASSIC,          // 原作式の矢（#1493）
+	CLASSIC_MULTI,    // 原作式の近接（1つ目）＋原作式の矢（ほかの技、#1797）
+	CLASSIC_THROW };  // 原作式の山なりの弾（throw）
 struct Setup {
 	Kind kind = PLAIN;
 	int block = 0;            // x=8 の列の物の高さ（0 = 置かない）
@@ -86,7 +94,19 @@ struct AimSetup {
 	int wall_from = 0, wall_to = 23;
 	int ticks = 60;
 };
-struct AimResult { float near_damage = 0, far_damage = 0; int blocked = 0; };
+// near_casts：近い敵（壁の向こう）に技を使った回数。wasted：技を使ったときに相手への線が物に止められる回数
+//   （原作式の弾は物に止められないので、止められた弾の数 shots_blocked の代わりにこれで数える）。
+struct AimResult { float near_damage = 0, far_damage = 0; int blocked = 0, near_casts = 0, wasted = 0; };
+
+static bool classic_kind(Kind k) { return k == CLASSIC || k == CLASSIC_MULTI || k == CLASSIC_THROW; }
+
+// 原作式の矢の部品（10 px/コマ、range 320）。throw なら山なり。
+static ClassicPart classic_arrow(bool thrown) {
+	ClassicPart p; p.func = CLASSIC_MISSILE; p.has_str = true; p.vt.str_type = VT_STR_ATTACK; p.vt.str_pct = 100;
+	p.speed = 10; p.range = 320; p.w = 8; p.h = 8;
+	if (thrown) p.movetype = CLASSIC_MOVE_THROW;
+	return p;
+}
 
 static AimResult run_aim(const AimSetup &s) {
 	Battle b; const int W = 24, H = 24;
@@ -95,11 +115,34 @@ static AimResult run_aim(const AimSetup &s) {
 	for (int y = s.wall_from; y <= s.wall_to; y++) walk[y * W + 8] = 0;   // 壁は通れない
 	b.set_map(W, H, hts, walk, mc, te);
 	b.rules.damage_random = 0;
+	if (classic_kind(s.kind)) {   // 原作式の技は新方式の能力の計算で使う（classic_battle_test と同じ）
+		Rules::Vt v; v.enabled = true; v.damage_min = v.damage_max = 1.0f;
+		b.set_vt_rules(v);
+	}
 	UnitType caster; caster.hp = 1000; caster.atk = 50; caster.reach = 10; caster.ranged = true; caster.cooldown = 0.5f; caster.speed = 2.0f;
+	caster.notify_cast = true;
 	if (s.kind == HOMING) { caster.homing.speed = 20; caster.homing.distance = 15; }
 	if (s.kind == ARC) { caster.area_burst.windup = 0.3; caster.area_burst.radius = 1.0f; caster.area_burst.arc_height = 4; }
+	if (classic_kind(s.kind)) caster.vt.action_speed = 4000;   // 毎刻み技を使える
+	UnitType melee = caster; melee.ranged = false; melee.reach = 0.6f;   // 複数の技の1つ目（近接）
 	UnitType dummy; dummy.hp = 1000; dummy.atk = 0; dummy.speed = 0; dummy.cooldown = 100;
-	const int tc = b.add_unit_type(caster), td = b.add_unit_type(dummy);
+	const bool multi = s.kind == MULTI || s.kind == CLASSIC_MULTI;
+	const int tc = b.add_unit_type(multi ? melee : caster), td = b.add_unit_type(dummy);
+	const int talt = multi ? b.add_unit_type(caster) : -1;
+	if (classic_kind(s.kind)) {
+		const int arrow = b.add_classic_skill(b.add_classic_part(classic_arrow(s.kind == CLASSIC_THROW)));
+		if (s.kind == CLASSIC_MULTI) {
+			ClassicPart sword; sword.func = CLASSIC_SWORD; sword.has_str = true; sword.vt.str_type = VT_STR_ATTACK; sword.vt.str_pct = 100;
+			sword.w = 24; sword.h = 24;
+			b.set_unit_type_classic_skill(tc, b.add_classic_skill(b.add_classic_part(sword)), 0, 0);
+			b.set_unit_type_classic_skill(talt, arrow, 0, 320);
+			CHECK(b.set_unit_type_classic_alternates(tc, {talt}), "原作式の近接＋矢の兵を作る");
+		} else {
+			b.set_unit_type_classic_skill(tc, arrow, 0, 320);
+		}
+	} else if (s.kind == MULTI) {
+		CHECK(b.set_unit_type_skill_alternates(tc, {talt}), "近接＋弓の兵を作る");
+	}
 	b.begin(1);
 	const int sc = b.add_squad(0, tc, Vec2(4.5f, 12.5f), Vec2(1, 0));
 	const int sn = b.add_squad(1, td, Vec2(12.5f, 12.5f), Vec2(-1, 0));
@@ -111,12 +154,50 @@ static AimResult run_aim(const AimSetup &s) {
 	std::vector<uint8_t> block(W * H, 0), cover(W * H, 0);
 	for (int y = s.wall_from; y <= s.wall_to; y++) block[y * W + 8] = 12;
 	b.set_shot_grid(block, cover);
-	for (int i = 0; i < s.ticks; i++) b.step();
 	AimResult r;
-	r.near_damage = 1000 - b.units[b.squads[sn].leader].hp;
+	const int shooter = b.squads[sc].leader, near = b.squads[sn].leader;
+	for (int i = 0; i < s.ticks; i++) {
+		b.step();
+		for (const Event &e : b.events) {
+			if (e.type != EV_CAST || e.a != shooter || e.b < 0) continue;
+			if (e.b == near) r.near_casts++;
+			if (b.shot_line_stops(b.units[shooter], b.units[e.b])) r.wasted++;
+		}
+	}
+	r.near_damage = 1000 - b.units[near].hp;
 	if (sf >= 0) r.far_damage = 1000 - b.units[b.squads[sf].leader].hp;
 	r.blocked = b.shots_blocked;
 	return r;
+}
+
+#ifdef BEFORE_AIM_TEST
+#define CHECK_AFTER(c, msg) std::printf("前 %s\n", msg)
+#else
+#define CHECK_AFTER(c, msg) CHECK(c, msg)
+#endif
+
+// 複数の技・原作式の技を持つ兵の狙い（線を見る技をまとめて見る）
+static void check_aim_skills() {
+	char msg[220];
+	const char *names[] = {"近接＋弓の兵", "原作式の矢の兵", "原作式の近接＋矢の兵"};
+	const Kind kinds[] = {MULTI, CLASSIC, CLASSIC_MULTI};
+	for (int k = 0; k < 3; k++) {
+		AimSetup pick; pick.kind = kinds[k]; pick.wall_from = 8; pick.wall_to = 16;
+		const AimResult a = run_aim(pick);
+		std::snprintf(msg, sizeof msg, "%s：壁の向こうの近い敵ではなく線の通る敵を撃つ（近 %.0f・遠 %.0f・近い敵へ技 %d 回・止められた弾 %d・線の止まる技 %d 回）",
+				names[k], a.near_damage, a.far_damage, a.near_casts, a.blocked, a.wasted);
+		CHECK_AFTER(a.near_damage == 0 && a.far_damage > 0 && a.near_casts == 0 && a.blocked == 0 && a.wasted == 0, msg);
+		AimSetup walk = pick; walk.far_enemy = false; walk.hold = false; walk.wall_from = 0; walk.wall_to = 17; walk.ticks = 900;
+		const AimResult m = run_aim(walk);
+		std::snprintf(msg, sizeof msg, "%s：攻めて行くと壁を回って進み、線が通ってから撃つ（当てた %.0f・止められた弾 %d・線の止まる技 %d 回）",
+				names[k], m.near_damage, m.blocked, m.wasted);
+		CHECK_AFTER(m.near_damage > 0 && m.blocked == 0 && m.wasted == 0, msg);
+	}
+	// 原作式の山なりの弾は低い壁（高さ 12）を越えるので、今までどおり一番近い敵を撃つ
+	AimSetup thrown; thrown.kind = CLASSIC_THROW; thrown.wall_from = 8; thrown.wall_to = 16;
+	const AimResult t = run_aim(thrown);
+	std::snprintf(msg, sizeof msg, "原作式の山なりの弾は低い壁を越えて一番近い敵を撃つ（近 %.0f・近い敵へ技 %d 回）", t.near_damage, t.near_casts);
+	CHECK(t.near_casts > 0 && t.near_damage > 0, msg);
 }
 
 static void check_aim() {
@@ -192,6 +273,7 @@ int main() {
 	Setup saved = front; saved.block = 12; saved.checkpoint = true;
 	run(saved);
 	check_aim();
+	check_aim_skills();
 	std::printf(fails ? "FAIL\n" : "ok 全部\n");
 	return fails;
 }

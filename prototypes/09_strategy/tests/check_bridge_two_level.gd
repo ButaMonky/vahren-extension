@@ -6,12 +6,14 @@
 # ・下を通れる橋が壊れると、川の上にいた兵は落ちて倒れ、地面の上にいた兵は地面に降りる。
 # ・弾の高さ：橋の下の弓は地面の高さから撃つ（地面の低い壁に止められる）。橋の上の敵へは橋の板が止める。
 # ・近接の部隊が橋の上の敵を攻めると、兵は橋の下・橋の横で立ち止まらず、坂から橋の上へ上がって加わる。
+# ・跳ね返りの弾も、橋の下から撃てば地面の高さで飛び、橋の板の上の兵には当たらず、橋の下の敵に当たる。
 extends SceneTree
 
 const BattleMap := preload("res://scripts/battle_map.gd")
 const Data := preload("res://scripts/data_loader.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
 const ObjectUnder := preload("res://scripts/object_under.gd")
+const Skill := preload("res://scripts/combat_skill.gd")
 
 const W := 28
 const H := 16
@@ -30,6 +32,7 @@ func _initialize() -> void:
 	_check_melee()
 	_check_break()
 	_check_shot_layers()
+	_check_ricochet_under()
 	_check_melee_climb()
 	print("橋の上と下の足場：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
@@ -69,6 +72,7 @@ func _units() -> Dictionary:
 	post.atk = 0
 	post.hp = 2000
 	units.test_post = post
+	units.test_ricochet = Skill.apply((data.units.archer as Dictionary).duplicate(), Skill.ricochet_shot("跳ね返り"))
 	return units
 
 
@@ -261,6 +265,46 @@ func _under_archer(red_from: Vector2i, red_to: Vector2, objects: Array) -> Dicti
 	r.red_lv = int(sim.native.get_unit_layers()[red])
 	r.blocked = (int(sim.native.get_shots_blocked()) - blocked_at) if counts else -1
 	return r
+
+
+# 跳ね返りの弾（#3142 の続き）：青の跳ね返りの兵が橋の下 (CROSS_X, BRIDGE_Y) に着いたら、赤の兵2人を呼ぶ。
+#   1人は南の岸から橋の下の CROSS_X+6 へ、もう1人は橋の上の東の端から橋の上の CROSS_X+3 へ（青と橋の下の赤の間の真上）。
+#   青は板の向こうの橋の上の赤を狙わず橋の下の赤を狙い、弾は地面の高さで板の下を通るので、橋の上の赤には当たらず
+#   橋の下の赤に当たる。
+func _check_ricochet_under() -> void:
+	var raw := BattleMap.blank_dict(W, H)
+	raw.objects = [{"id": "test_high_bridge", "x": 2, "y": BRIDGE_Y}]
+	var sim := _sim(_map(raw), [squad(0, Vector2i(CROSS_X, 2), 0, "test_ricochet"), squad(1, Vector2i(CROSS_X + 6, H - 1)),
+		squad(1, Vector2i(22, BRIDGE_Y))], _units())
+	var ids: Array = sim.stage_squad_ids
+	var me: int = sim.squad_leader[ids[0]]
+	var red: int = sim.squad_leader[ids[1]]
+	var deck: int = sim.squad_leader[ids[2]]
+	var spot := Vector2(CROSS_X + 0.5, BRIDGE_Y + 0.5)
+	var red_spot := Vector2(CROSS_X + 6.5, BRIDGE_Y + 0.5)
+	var deck_spot := Vector2(CROSS_X + 3.5, BRIDGE_Y + 0.5)
+	sim.order_move(ids[0], spot)
+	var hits := {"red": 0, "deck": 0}
+	var called := false
+	var ready := -1
+	for t in 1200:
+		sim.step()
+		var layers: PackedByteArray = sim.native.get_unit_layers()
+		if not called and layers[me] == 2 and sim.pos[me].distance_to(spot) < 0.4:
+			called = true
+			sim.order_move(ids[1], red_spot)
+			sim.order_move(ids[2], deck_spot)
+		if called and ready < 0 and layers[red] == 2 and sim.pos[red].distance_to(red_spot) < 0.4 and sim.pos[deck].distance_to(deck_spot) < 0.4:
+			ready = t
+		if ready < 0: continue
+		for e: Dictionary in sim.events:
+			if e.type != "hit" or e.from != me: continue
+			if e.to == red: hits.red += 1
+			elif e.to == deck: hits.deck += 1
+		if t - ready >= 150: break
+	var layers: PackedByteArray = sim.native.get_unit_layers()
+	_check(ready >= 0 and layers[me] == 2 and layers[deck] == 1 and hits.deck == 0 and hits.red > 0,
+		"橋の下の跳ね返りの弾は、橋の上の赤に当たらず（%d 回）橋の下の赤に当たる（%d 回、着いた刻み %d）" % [hits.deck, hits.red, ready])
 
 
 # 近接の部隊（隊長＋兵4）が、橋の上で動かない的を攻める。兵は坂から橋の上へ上がって殴る（橋の下・橋の横で立ち止まらない）
