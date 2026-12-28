@@ -1818,7 +1818,7 @@ func _sync_object_lights() -> void:
 	if object_lights == null:
 		var any := false
 		for def: Variant in sim.map.object_defs.values():
-			if def is Dictionary and (def.has("light") or def.has("_glow_img") or def.has("_glow_variants")):   # 明かり・見た目の場面の光の絵
+			if def is Dictionary and (def.has("light") or def.has("_glow_img") or def.has("_glow_variants") or def.has("hit_flash")):   # 明かり・見た目の場面の光の絵・当たると光る
 				any = true
 				break
 		if not any: return
@@ -2267,6 +2267,7 @@ func _add_statics() -> void:
 		# 物の上に置いた物は、下の物の上の面に立つ。浮かせた物はさらに上
 		var lift := float(sim.map.object_lift(ob))
 		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + lift) - foot
+		at.x += float(ob.get("_shake_dx", 0.0))   # 当たって揺れている間のずれ（hit_shake）
 		# 足元の手前の角まで隠れないよう、占めるマスの広さぶん余裕をとる
 		var mx := 0
 		var my := 0
@@ -2769,6 +2770,45 @@ func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) 
 				if is_instance_valid(n):
 					n.queue_free())
 		_fires.erase(id)
+
+
+# 当たった物：光る（定義の hit_flash。明かりの層に物の絵を足し算で重ねる）・揺れる（hit_shake。壊れかけ・燃えている間だけ）
+#   揺れは物の絵を左右にずらして描き直す。揺れている物がある間だけ、動かない物を入れ直す
+const SHAKE_TIME := 0.25
+var _shakes: Array = []   # [置いた物, 残りの秒, 幅 px]（物の辞書は中身が変わるので、鍵にせず並べる）
+
+
+func on_object_hit(ob: Dictionary) -> void:
+	var def: Dictionary = ob.def
+	if def.has("hit_flash") and object_lights != null:
+		object_lights.flash(ob, clampf(float(def.hit_flash) / 100.0, 0.0, 1.0))
+	var amp := clampf(float(def.get("hit_shake", 0)), 0.0, 8.0)
+	if amp <= 0.0 or not String(ob.get("state", "normal")) in ["damaged", "burning"]: return
+	for row: Array in _shakes:
+		if is_same(row[0], ob):
+			row[1] = SHAKE_TIME
+			return
+	_shakes.append([ob, SHAKE_TIME, amp])
+
+
+# 揺れを進める。揺れのずれが変わった刻みは true（動かない物を入れ直す）
+func _advance_shakes(delta: float) -> bool:
+	if _shakes.is_empty(): return false
+	var changed := false
+	for i in range(_shakes.size() - 1, -1, -1):
+		var row: Array = _shakes[i]
+		var ob: Dictionary = row[0]
+		row[1] = float(row[1]) - delta
+		var dx := 0.0
+		if float(row[1]) > 0.0 and String(ob.get("state", "")) != "broken":
+			dx = roundf(sin(float(row[1]) * 70.0) * float(row[2]) * float(row[1]) / SHAKE_TIME)
+		else:
+			_shakes.remove_at(i)
+		if float(ob.get("_shake_dx", 0.0)) != dx:
+			changed = true
+			if dx == 0.0: ob.erase("_shake_dx")
+			else: ob["_shake_dx"] = dx
+	return changed
 
 
 # イベント・Lua で「止めている」「子を出さない」が変わった（#3120）：子の物の絵を描き直す。
@@ -3290,7 +3330,8 @@ func _advance_loops() -> bool:
 func advance(delta: float) -> void:
 	var children_changed: bool = not sim.map.child_objects.is_empty() and (darkness >= ObjectChildren.NIGHT) != _children_night
 	children_changed = _looks_changed() or children_changed
-	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed:
+	var shaken := _advance_shakes(delta)
+	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed or shaken:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
 		else: _add_statics()
