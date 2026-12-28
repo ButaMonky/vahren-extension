@@ -42,6 +42,7 @@
 | `battle_unit.cpp` | 1体の行動（近くの敵を探す・攻撃を始める・技の予約・歩き方の選び分け） | `update_unit` |
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
+| `battle_under.cpp` | 橋の上と下の足場（下を通れる橋、#49）。下を通れるマスだけに「下の面」を持たせ、ユニットの lv（0 ふつう・1 橋の上・2 橋の下）を決める。橋の上と下は直接つながず、押し合い・近接の攻撃もしない。橋が壊れたときの落ち方。決まりはファイルの頭 | `set_under_grid`・`step_layer`・`build_under`・`resolve_under_falls` |
 | `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`shot_block_distance`・`shot_cover_factor` |
 | `battle_combat.h`・`battle_combat*.cpp` | **能力の計算の型**（ステータスとダメージの式）。`_ex`＝今の Ex 式、`_vt`＝原作式。本体は型に「ダメージは？」「行動の回か？」と聞く | `Battle::combat` |
 | `battle_damage.cpp` | 攻撃の当たり（`attack`）、原作式の能力の細かい計算（vt_*）、倒れる | `attack`・`vt_damage_of` |
@@ -59,7 +60,8 @@
 
 ### 1刻みの順番（`Battle::step`）
 
-1. 近くの敵を探す升目を作り直す（`build_grid`）
+0. 下を通れる橋（#49）が壊れていたら、橋の上の兵を落とす（`resolve_under_falls`。下を通れる橋の無い地図では何もしない）
+1. 近くの敵を探す升目を作り直す（`build_grid`。下を通れる橋のある地図では、ここで橋の上か下か＝lv も決め直す）
    - 軍の作戦（`rules.vt.army_tactics` のとき、`update_army_tactics`）：陣営ごとに CPU の部隊の狙いを決める
 2. **部隊ごとに作戦を決める**（`update_squad` → CPU の思考の型に聞く）
 3. **1体ずつ行動**（番号の順。狙う・攻撃を始める・歩く）
@@ -104,6 +106,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | `effect_data.gd` | 効果・地形のデータをそろえる |
 | `unit_stats.gd`・`growth.gd`・`battle_growth.gd` | 能力の名前の読み替え・成長・経験値 |
 | `battle_objectives.gd` | 勝ち条件 |
+| `object_under.gd` | 物の定義の under（下のすき間 clearance）から、橋の下の面（高さ・動き方ごとの入れるか・重さ・速さ）を作って C++ へ送る（準備・マスが変わったとき・地図の切り替え。#49）。under の無い地図は何も送らない |
 | `object_shots.gd` | 物の blocks_shots・cover から、弾を止める高さ・遮蔽のマスの値を作って C++ へ送る（準備・マスが変わったとき・地図の切り替え。#3117・#3118） |
 | `battle_rewind.gd` | 巻き戻し |
 
@@ -152,7 +155,8 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | 対象選びの形・絞り込みを足す | `battle_support.cpp` の `select_targets` | 仕様 `docs/codex/tasks/BATTLE-TARGET-SELECT.md` |
 | 召喚の決まりを変える | `battle_summons.gd`（GDScript）・`battle_summon.cpp` | 仕様 `BATTLE-SUMMON-SKILLS.md` |
 | Lua から読める情報を足す | `skill_hit_lua.gd` ほか | 足したら `docs/codex/tasks/LUA-INFO-CATALOG.md` に書く |
-| 道の探し方を変える | `battle_pathfind.cpp` の `find_path_mt` | 引数：動き方の種類・出発・行き先 |
+| 道の探し方を変える | `battle_pathfind.cpp` の `find_path_mt` | 引数：動き方の種類・出発・行き先（下を通れる橋のある地図では、出発・行き先が橋の下か） |
+| 橋の上と下の決まりを変える（#49） | `battle_under.cpp` の頭、GDScript は `object_under.gd` | 下の面は疎（橋のマスだけ）。ふつうのマスの道・歩きは今までの計算のまま。under の無い地図は照合値が変わらないこと |
 
 ## 4.5 技の欄を1つ足す手順（原作式の技）
 
