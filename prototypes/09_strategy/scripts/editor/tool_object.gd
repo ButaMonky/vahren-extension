@@ -1263,6 +1263,8 @@ func _draw_wall_preview(node: Node2D, surface) -> void:
 # ---- 組み物（プレハブ） ----
 var _prefab_at := Vector2i(-1, -1)
 var _prefab_list: ItemList
+var _prefab_category := ""   # 一覧の分類の絞り込み（"" はすべて）
+var _prefab_words := ""      # 一覧の言葉の絞り込み
 
 
 func _place_prefab_later() -> void:
@@ -1285,22 +1287,59 @@ func _prefab_options(box: VBoxContainer) -> void:
 	if prefab.prefabs.is_empty():
 		box.add_child(editor.make_note("まだ組み物がありません。「物を選ぶ」で物を選び、「組み物にする」で作ります。"))
 		return
+	# 絞り込み：分類と言葉（名前・分類・中の物の ID）
+	var filters := HBoxContainer.new()
+	var cats := OptionButton.new()
+	cats.name = "PrefabCategoryFilter"
+	cats.add_item("すべての分類")
+	cats.set_item_metadata(0, "")
+	for c in prefab.categories():
+		cats.add_item(String(c))
+		cats.set_item_metadata(cats.item_count - 1, c)
+		if c == _prefab_category: cats.select(cats.item_count - 1)
+	if cats.selected < 0: cats.select(0)
+	cats.item_selected.connect(func(i: int) -> void:
+		_prefab_category = String(cats.get_item_metadata(i))
+		_fill_prefab_list())
+	filters.add_child(cats)
+	var search := LineEdit.new()
+	search.name = "PrefabSearch"
+	search.placeholder_text = "名前・物で探す"
+	search.text = _prefab_words
+	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	search.text_changed.connect(func(t: String) -> void:
+		_prefab_words = t
+		_fill_prefab_list())
+	filters.add_child(search)
+	box.add_child(filters)
 	_prefab_list = ItemList.new()
 	_prefab_list.name = "PrefabList"
-	_prefab_list.custom_minimum_size = Vector2(0, 160)
-	var ids: Array = prefab.ids()
-	for id in ids:
-		var rec: Dictionary = prefab.prefabs[id]
-		_prefab_list.add_item("%s（物 %d%s）" % [String(rec.get("name", id)), rec.get("objects", []).size(), "・地面" if rec.has("tiles") else ""])
-		_prefab_list.set_item_metadata(_prefab_list.item_count - 1, id)
-		if id == prefab.current: _prefab_list.select(_prefab_list.item_count - 1)
+	_prefab_list.custom_minimum_size = Vector2(0, 220)
+	_prefab_list.fixed_icon_size = prefab.THUMB
+	_prefab_list.icon_mode = ItemList.ICON_MODE_LEFT
 	_prefab_list.item_selected.connect(func(i: int) -> void:
 		prefab.choose(String(_prefab_list.get_item_metadata(i)))
 		editor._select_tool(editor.tool_i))
 	box.add_child(_prefab_list)
+	_fill_prefab_list()
+	var ids: Array = prefab.ids()
 	if prefab.current == "" and not ids.is_empty():
 		prefab.choose(ids[0])
-		_prefab_list.select(0)
+		if _prefab_list.item_count > 0: _prefab_list.select(0)
+	var cat_row := HBoxContainer.new()
+	var cat_edit := LineEdit.new()
+	cat_edit.name = "PrefabCategory"
+	cat_edit.placeholder_text = "分類（例：露店）"
+	cat_edit.text = String(prefab.prefabs.get(prefab.current, {}).get("category", ""))
+	cat_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cat_row.add_child(cat_edit)
+	var cat_set := Button.new()
+	cat_set.name = "PrefabSetCategory"
+	cat_set.text = "分類を変える"
+	cat_set.pressed.connect(func() -> void:
+		if prefab.set_category(prefab.current, cat_edit.text): editor._select_tool(editor.tool_i))
+	cat_row.add_child(cat_set)
+	box.add_child(cat_row)
 	var ground := CheckBox.new()
 	ground.name = "PrefabWithGround"
 	ground.text = "地面の高さと地形も写す"
@@ -1332,6 +1371,20 @@ func _prefab_options(box: VBoxContainer) -> void:
 	box.add_child(del)
 
 
+# 組み物の一覧を、絞り込みに合わせて小さな絵と名前で並べ直す
+func _fill_prefab_list() -> void:
+	if _prefab_list == null or not is_instance_valid(_prefab_list): return
+	_prefab_list.clear()
+	var image_of := func(id: String) -> Image: return editor.object_image(id)
+	var foot_of := func(id: String) -> Vector2: return editor.object_foot(id)
+	for id in prefab.filtered(_prefab_category, _prefab_words):
+		var rec: Dictionary = prefab.prefabs[id]
+		var label := "%s　［%s］物 %d%s" % [String(rec.get("name", id)), prefab.category_of(id), rec.get("objects", []).size(), "・地面" if rec.has("tiles") else ""]
+		var k := _prefab_list.add_item(label, prefab.thumbnail(id, image_of, foot_of))
+		_prefab_list.set_item_metadata(k, id)
+		if id == prefab.current: _prefab_list.select(k)
+
+
 # 「物を選ぶ」の欄：選んだ物から組み物を作る
 func _prefab_maker(box: VBoxContainer) -> void:
 	box.add_child(HSeparator.new())
@@ -1340,6 +1393,10 @@ func _prefab_maker(box: VBoxContainer) -> void:
 	name.name = "PrefabName"
 	name.placeholder_text = "名前（例：見張り台）"
 	box.add_child(name)
+	var category := LineEdit.new()
+	category.name = "PrefabMakeCategory"
+	category.placeholder_text = "分類（例：露店。空なら分類なし）"
+	box.add_child(category)
 	var ground := CheckBox.new()
 	ground.name = "PrefabGround"
 	ground.text = "地面の高さと地形も含める"
@@ -1347,11 +1404,11 @@ func _prefab_maker(box: VBoxContainer) -> void:
 	var make := Button.new()
 	make.name = "PrefabMake"
 	make.text = "選んだ物を組み物にする"
-	make.pressed.connect(func() -> void: make_prefab(name.text, ground.button_pressed))
+	make.pressed.connect(func() -> void: make_prefab(name.text, ground.button_pressed, category.text))
 	box.add_child(make)
 
 
-func make_prefab(name: String, ground: bool) -> String:
+func make_prefab(name: String, ground: bool, category := "") -> String:
 	var selected := _sel()
 	if selected.is_empty():
 		editor._message("先に手で置いた物を選んでください")
@@ -1360,7 +1417,7 @@ func make_prefab(name: String, ground: bool) -> String:
 		editor._message("組み物の名前を入れてください")
 		return ""
 	prefab.sync(editor)
-	var id: String = prefab.make_from(editor, selected, name, ground)
+	var id: String = prefab.make_from(editor, selected, name, ground, category)
 	if id == "":
 		editor._message("組み物を保存できませんでした")
 		return ""

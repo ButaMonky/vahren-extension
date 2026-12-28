@@ -83,6 +83,21 @@ func _initialize() -> void:
 	tool.prefab.with_ground = false
 	# 名前を変える・消す
 	check("名前を変えられる", tool.prefab.rename(id, "物見やぐら") and tool.prefab.prefabs[id].name == "物見やぐら")
+	# 一覧：小さな絵・分類・絞り込み
+	check("分類が無ければ「分類なし」", tool.prefab.category_of(id) == tool.prefab.NO_CATEGORY)
+	check("分類を付けられる", tool.prefab.set_category(id, "見張り") and tool.prefab.category_of(id) == "見張り" and tool.prefab.categories() == ["見張り"])
+	var thumb: Texture2D = tool.prefab.thumbnail(id, func(i: String) -> Image: return ed.object_image(i), func(i: String) -> Vector2: return ed.object_foot(i))
+	check("小さな絵を作る（%s）" % (str(thumb.get_size()) if thumb else "なし"), thumb != null and thumb.get_width() <= 64 and thumb.get_height() <= 48)
+	check("分類で絞る", tool.prefab.filtered("見張り", "") == [id] and tool.prefab.filtered("露店", "").is_empty())
+	check("言葉で絞る（名前・中の物の ID）", tool.prefab.filtered("", "物見") == [id] and tool.prefab.filtered("", "stairs") == [id] and tool.prefab.filtered("", "存在しない").is_empty())
+	tool._choose_mode(tool.Mode.PREFAB)
+	await process_frame
+	var plist: ItemList = ed.find_child("PrefabList", true, false)
+	check("一覧に小さな絵と分類が出る", plist != null and plist.item_count == 1 and plist.get_item_icon(0) != null and plist.get_item_text(0).contains("見張り"))
+	var search: LineEdit = ed.find_child("PrefabSearch", true, false)
+	search.text_changed.emit("ない名前")
+	check("探す言葉で一覧が絞られる", plist.item_count == 0)
+	search.text_changed.emit("")
 	tool.prefab.reload()
 	check("読み直しても残る", tool.prefab.prefabs.has(id) and tool.prefab.prefabs[id].name == "物見やぐら")
 	check("消せる", tool.prefab.remove(id) and tool.prefab.prefabs.is_empty())
