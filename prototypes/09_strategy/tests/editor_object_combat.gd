@@ -28,7 +28,7 @@ func _initialize() -> void:
 	(maker.find_child("ObjectMakerBlastDamage", true, false) as Range).value = 0
 	check("両方 0 で爆発を消す", not maker.draft.has("break_blast"))
 	(maker.find_child("ObjectMakerCover", true, false) as Range).value = 40
-	check("遮蔽は記録され、検査で知らせる", int(maker.draft.cover) == 40 and maker.current_problems().any(func(p): return String(p.text).contains("遮蔽")))
+	check("遮蔽は記録され、戦闘で効くので「記録だけ」とは知らせない（#3118）", int(maker.draft.cover) == 40 and not maker.current_problems().any(func(p): return String(p.text).contains("遮蔽")))
 	# 看板
 	(maker.find_child("ObjectMakerSignText", true, false) as LineEdit).text_changed.emit("宿屋\\n二階")
 	check("看板の文字（\\n で改行）", maker.draft.sign.text == "宿屋\n二階")

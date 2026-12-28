@@ -49,7 +49,12 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
 	// ダメージの式は能力の計算の型に聞く（Ex 式は battle_combat_ex.cpp、原作式は battle_combat_vt.cpp）。
-	const float dmg = combat().hit_damage(*this, u, o, t, atk_factor, high);
+	float dmg = combat().hit_damage(*this, u, o, t, atk_factor, high);
+	// 物の遮蔽（cover、#3118）：遠くからの攻撃（兵種・技が ranged）で敵の兵に当たるときだけ減らす。近接・建物・味方には効かない。
+	//   決まりは battle_shot_block.cpp の shot_cover_factor。遮蔽の物が地図に無ければ掛けない（今までと同じ）。
+	if (t.ranged && !shot_cover.empty() && u.team != o.team && !o.fixed && dmg > 0.0f) {
+		dmg *= shot_cover_factor(u, o);
+	}
 	o.hp -= dmg;
 	cavalry_hurt(o);   // 撃たれて生き残ったら、騎兵などが下がる時間を始める（cavalry_range）
 	Event e;

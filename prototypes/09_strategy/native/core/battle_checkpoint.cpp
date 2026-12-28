@@ -339,6 +339,8 @@ struct BattleCheckpoint {
 		if (io.version >= 35) {
 			for (auto &u : b.units) io(u.classic_slide.pending, u.classic_slide.pending_target, u.classic_slide.pending_aim);
 		}
+		// 物が弾を止める・守るマス（#3117・#3118）。版35の末尾に足しただけ（版は上げない）。
+		if (io.version >= 35) io(b.shot_block, b.shot_cover);
 	}
 
 	struct Writer {
@@ -492,6 +494,7 @@ struct BattleCheckpoint {
 		if (!grid(b.hts) || !grid(b.walk) || !grid(b.move_cost) || !grid(b.terrain_fx)
 				|| !optional_grid(b.terrain_cells) || !optional_grid(b.cell_kind)
 				|| !optional_grid(b.gate_team) || !optional_grid(b.borders)
+				|| !optional_grid(b.shot_block) || !optional_grid(b.shot_cover)
 				|| std::any_of(b.hts.begin(), b.hts.end(), bad_height)
 				|| b.step_limit.size() != b.drop_limit.size()
 				|| b.step_limit.size() > b.extra.size() + 2
@@ -898,6 +901,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			[](const Hazard &hz) { return hz.sweep != SWEEP_NONE || hz.shape == HAZARD_FLOW; })) {
 		writer.version = 35;
 	}
+	// 物が弾を止める・守るマス（#3117・#3118）がある戦闘も版35で保存し、その欄を書く。
+	if (!shot_block.empty() || !shot_cover.empty()) writer.version = 35;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};

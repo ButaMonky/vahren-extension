@@ -42,6 +42,7 @@
 | `battle_unit.cpp` | 1体の行動（近くの敵を探す・攻撃を始める・技の予約・歩き方の選び分け） | `update_unit` |
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
+| `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`shot_block_distance`・`shot_cover_factor` |
 | `battle_combat.h`・`battle_combat*.cpp` | **能力の計算の型**（ステータスとダメージの式）。`_ex`＝今の Ex 式、`_vt`＝原作式。本体は型に「ダメージは？」「行動の回か？」と聞く | `Battle::combat` |
 | `battle_damage.cpp` | 攻撃の当たり（`attack`）、原作式の能力の細かい計算（vt_*）、倒れる | `attack`・`vt_damage_of` |
 | `battle_effects.cpp` | 効果（毒・速さ上げなど時間で消える状態） | `apply_effect`・`update_effects` |
@@ -103,6 +104,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | `effect_data.gd` | 効果・地形のデータをそろえる |
 | `unit_stats.gd`・`growth.gd`・`battle_growth.gd` | 能力の名前の読み替え・成長・経験値 |
 | `battle_objectives.gd` | 勝ち条件 |
+| `object_shots.gd` | 物の blocks_shots・cover から、弾を止める高さ・遮蔽のマスの値を作って C++ へ送る（準備・マスが変わったとき・地図の切り替え。#3117・#3118） |
 | `battle_rewind.gd` | 巻き戻し |
 
 ### `battle_sim.gd` の中の節

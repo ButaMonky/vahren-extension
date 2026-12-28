@@ -1,4 +1,4 @@
-# 「物を作る」の当たりと置き場所：なぞってマスを塗る・進む重さ・置ける場所・傾き・透かし方・射線（記録だけ）。
+# 「物を作る」の当たりと置き場所：なぞってマスを塗る・進む重さ・置ける場所・傾き・透かし方・射線。
 # 地図エディターで置ける場所の決まりに合わない所へは置けないことも確かめる。
 extends "res://tests/editor_split_overlays.gd"
 
@@ -70,7 +70,7 @@ func _initialize() -> void:
 	check("自動に戻すと reveal を消す", not maker.draft.has("reveal"))
 	var shots: CheckBox = maker.find_child("ObjectMakerBlocksShots", true, false)
 	shots.button_pressed = true
-	check("射線は記録され、検査で「まだ効かない」と出る", maker.draft.get("blocks_shots") == true and maker.current_problems().any(func(p): return String(p.text).contains("まだゲームでは効きません")))
+	check("射線は記録され、検査で「まだ効かない」とは出ない（戦闘で効く、#3117）", maker.draft.get("blocks_shots") == true and not maker.current_problems().any(func(p): return String(p.text).contains("射線") and String(p.text).contains("まだゲームでは効きません")))
 	shots.button_pressed = false
 	check("元に戻せる（同じ欄の続けての変更は一つにまとまる）", maker.undo() and not maker.draft.has("blocks_shots"))
 	# 地図エディター：置ける場所の決まり

@@ -1099,6 +1099,9 @@ public:
 	// 作戦の命令をやめて、CPU のふだんの動き（近くの敵を選ぶ）に戻す
 	// 味方だけ通れる門のマスを丸ごと入れ替える（cells と teams は同じ長さ）
 	void set_gate_cells(const std::vector<int> &cells, const std::vector<int> &teams);
+	// 物が弾を止める・守る（#3117・#3118）：マスごとの値を丸ごと入れ替える（どちらも W×H の長さ。違う長さ・全部 0 なら「無し」）。
+	//   block：弾を止める物の高さ（そのマスの地面の高さから上へ。0 = 止めない）。cover：遮蔽の割合 %（0〜100）。
+	void set_shot_grid(const std::vector<uint8_t> &block, const std::vector<uint8_t> &cover);
 	void release_squad(int squad);
 	void finish_setup();
 
@@ -1350,6 +1353,18 @@ private:
 	std::vector<int> gate_team;  // 味方だけ通れる門のマス：通れる陣営（-1 = 門ではない）。区域を分ける壁として数え、敵は入れない
 	bool gate_blocks(const Unit &u, int c) const { return !u.fly && c >= 0 && c < (int)gate_team.size() && gate_team[c] >= 0 && gate_team[c] != u.team; }
 	bool is_gate(int c) const { return c >= 0 && c < (int)gate_team.size() && gate_team[c] >= 0; }
+	// 物が弾を止める・守る（#3117・#3118）。どちらも空なら地図にその物が無い（今までと同じ計算の道を通る）。
+	std::vector<uint8_t> shot_block;   // マスごと：弾を止める物の高さ（地面から上。0 = 止めない）
+	std::vector<uint8_t> shot_cover;   // マスごと：遮蔽の割合 %（0〜100）
+	// 弾の通る線の高さ＝撃つ人・狙う相手の立つマスの高さ＋これ（高さの単位。1 = 画面で 2px）。
+	//   物の側は GDScript（object_shots.gd）が高さを 3 以上にして送るので、同じ高さの平地どうしなら必ず止まる。
+	static constexpr int SHOT_EYE = 2;
+	// 山なりの弾（arc_height のある範囲の技）は、地面からの高さがこれ以上の物（塔・大きな建物）にだけ止められる。
+	static constexpr int ARC_SHOT_CLEARANCE = 20;
+	double shot_block_distance(Vec2 start, Vec2 direction, double length, double from_height, double to_height,
+			int min_height, int end_cell) const;
+	double shot_block_between(Vec2 from, Vec2 to, int end_cell) const;
+	float shot_cover_factor(const Unit &attacker, const Unit &target) const;
 	bool step_ok(const Unit &u, int c, int nc) const { return nc == c || (ok(c, nc, u.mt) && !gate_blocks(u, nc)); }
 	void build_regions();
 	bool same_region(const Unit &a, const Unit &b) const;
@@ -1486,6 +1501,8 @@ private:
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
 	void launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle = 0);
+	float shot_reach(Vec2 from, int target, float distance) const;
+	bool arc_shot_blocked(const ArcShot &shot) const;
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();

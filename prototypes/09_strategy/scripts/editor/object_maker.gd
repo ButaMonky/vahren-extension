@@ -1287,7 +1287,7 @@ func _show_record() -> void:
 		"auto" if not draft.has("reveal") else ("on" if bool(draft.reveal) else "off"), func(v: String):
 			if v == "auto": _drop("reveal")
 			else: _put("reveal", v == "on"))
-	_check("ObjectMakerBlocksShots", "弓や鉄砲の射線をさえぎる（記録だけ。まだゲームでは効きません）", bool(draft.get("blocks_shots", false)), func(b):
+	_check("ObjectMakerBlocksShots", "弓・鉄砲・魔法の弾をさえぎる（壊れると止めない）", bool(draft.get("blocks_shots", false)), func(b):
 		if b: _put("blocks_shots", true)
 		else: _drop("blocks_shots"))
 	_check("ObjectMakerDirectional", "向きがある", bool(draft.get("directional", false)), func(b):
