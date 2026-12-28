@@ -128,7 +128,13 @@ void Battle::make_path(Squad &sq, const Unit &leader) {
 			if (best >= 0) g = best;
 		}
 	}
-	sq.path = find_path_mt(s % W, s / W, g % W, g / W, leader.mt, leader.team);
+	// 橋の上と下（#49）：出発は隊長の立つ面。敵の部隊を狙うときは、その隊長の立つ面を行き先にする
+	int goal_under = -1;
+	if (has_under() && sq.order == ORDER_ATTACK && sq.target_squad >= 0) {
+		const Unit &enemy = units[squads[sq.target_squad].leader];
+		goal_under = enemy.lv == 2 ? 1 : 0;
+	}
+	sq.path = find_path_mt(s % W, s / W, g % W, g / W, leader.mt, leader.team, leader.lv == 2, goal_under);
 	sq.path_i = 0;
 }
 

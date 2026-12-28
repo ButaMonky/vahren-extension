@@ -22,6 +22,7 @@ void Battle::set_traversal(const std::vector<uint8_t> &flags, const std::vector<
 		build_edges(0);
 		build_edges(1);
 		build_regions_mt(0);
+		if (has_under()) build_under();   // 橋の下の面（#49）の道も登れる段差で変わる
 	}
 }
 
@@ -173,6 +174,7 @@ int Battle::region_in(int mt, int c) const {
 
 // a が自分の動き方で b のいるマスまで歩いて行けるか（分からないときは真）
 bool Battle::same_region(const Unit &a, const Unit &b) const {
+	if (a.lv == 2 || b.lv == 2) return true;   // 橋の下（#49）の面には区域の番号が無いので「分からない」
 	int ra = region_in(a.mt, cidx(a.pos)), rb = region_in(a.mt, cidx(b.pos));
 	return ra < 0 || rb < 0 || ra == rb;
 }
@@ -199,6 +201,7 @@ void Battle::set_move_layer(int mt, int max_step, const std::vector<uint8_t> &p_
 	L.speed = p_speed;
 	build_edges(mt);
 	build_regions_mt(mt);
+	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す
 }
 
 void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
@@ -216,6 +219,7 @@ void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::v
 	}
 	build_edges(mt);
 	build_regions_mt(mt);
+	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) {
 			sq.path_tick = -1000;
@@ -239,6 +243,17 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	borders.clear();
 	shot_block.clear();   // 物が弾を止める・守るマス（#3117・#3118）は地図ごとに送り直す
 	shot_cover.clear();
+	under_cells.clear();  // 橋の下の面（#49）も地図ごとに送り直す（build_under は下の a_g などを作り直した後）
+	under_h.clear();
+	under_walk.clear();
+	under_cost.clear();
+	under_speed.clear();
+	under_nm = 0;
+	under_of.clear();
+	under_near.clear();
+	under_edges.clear();
+	under_fall_pending = false;
+	for (Unit &u : units) u.lv = 0;
 	W = w;
 	H = h;
 	hts = heights;
@@ -329,6 +344,7 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 		build_edges(k + 2);
 	}
 	build_regions();
+	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す（下の面そのものは GDScript が送り直す）
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) {
 			sq.path_tick = -1000;   // 次の刻みで道を引き直す

@@ -816,6 +816,9 @@ struct Unit {
 	bool alive = true, fly = false;
 	bool defeat_anchor = false; // この戦場で戦闘不能になった地点が使える。
 	int mt = 0;                           // 動き方の番号（UnitType と同じ）
+	// 橋の上と下（#49、battle_under.cpp）：0 = ふつうの面、1 = 下を通れる橋のマスで橋の上、2 = 橋の下。
+	//   下を通れる橋が地図に無ければいつも 0（今までと同じ）。
+	uint8_t lv = 0;
 	bool fixed = false;                   // 動かない物（城門・家・世界樹など、体力のある建物）。動かず、攻撃もしない
 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
 	int target = -1, next_search = 0, h = 0;
@@ -1102,6 +1105,19 @@ public:
 	// 物が弾を止める・守る（#3117・#3118）：マスごとの値を丸ごと入れ替える（どちらも W×H の長さ。違う長さ・全部 0 なら「無し」）。
 	//   block：弾を止める物の高さ（そのマスの地面の高さから上へ。0 = 止めない）。cover：遮蔽の割合 %（0〜100）。
 	void set_shot_grid(const std::vector<uint8_t> &block, const std::vector<uint8_t> &cover);
+	// 橋の上と下の足場（#49）：下を通れる橋のマスの「下の面」を丸ごと入れ替える（scripts/object_under.gd が作る）。
+	//   cells：マス番号、heights：下の面の高さ、nm：動き方の数（2＋追加の動き方）、
+	//   walk・cost・speed：マス×動き方の並び（マス k・動き方 mt の値は [k * nm + mt]）。
+	//   cells が空なら「無し」で、今までと同じ計算の道を通る。決まりは battle_under.cpp の頭。
+	void set_under_grid(const std::vector<int> &cells, const std::vector<int> &heights, int nm,
+			const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
+	// 橋の下の面のあるマスの数（試験・表示用）と、位置 p のマスの下の面の高さ（無ければ -1）
+	int under_count() const { return (int)under_cells.size(); }
+	int under_height_at(Vec2 p) const {
+		if (under_of.empty() || !(p.x >= 0 && p.y >= 0 && p.x < W && p.y < H)) return -1;
+		const int k = under_of[(int)p.y * W + (int)p.x];
+		return k >= 0 ? under_h[k] : -1;
+	}
 	void release_squad(int squad);
 	void finish_setup();
 
@@ -1365,7 +1381,44 @@ private:
 			int min_height, int end_cell) const;
 	double shot_block_between(Vec2 from, Vec2 to, int end_cell) const;
 	float shot_cover_factor(const Unit &attacker, const Unit &target) const;
-	bool step_ok(const Unit &u, int c, int nc) const { return nc == c || (ok(c, nc, u.mt) && !gate_blocks(u, nc)); }
+	// 橋の上と下の足場（#49、battle_under.cpp）。under_of が空なら地図に無い（今までと同じ計算の道を通る）。
+	//   途中保存に入れるのは元の値（under_cells〜under_speed・under_fall_pending）だけ。ほかは build_under で作り直す。
+	std::vector<int> under_cells;          // 下の面の番号 k → マス番号（昇順）
+	std::vector<int> under_h;              // k → 下の面の高さ
+	int under_nm = 0;                      // 動き方の数（下の walk・cost・speed の並びの幅）
+	std::vector<uint8_t> under_walk;       // [k * under_nm + mt] → 下の面に入れるか
+	std::vector<int> under_cost;           // 同じ並び → 進む重さ（10 が普通）
+	std::vector<float> under_speed;        // 同じ並び → 速さの倍率
+	bool under_fall_pending = false;       // 下の面が変わった（橋が壊れた）。次の刻みの頭で橋の上の兵を落とす
+	std::vector<int> under_of;             // マス → 下の面の番号（-1 = 無し）。空 = 地図に無い
+	std::vector<uint8_t> under_near;       // マス → 下の面から出て来られる（道探しで出口を調べる印）
+	struct UnderEdges {
+		std::vector<int> in_nb, in_cost;           // 下の面 k に8方向から入って来られる面（[k*8+向き]、-1 = 無し）と重さ
+		std::vector<std::array<int, 3>> exits;     // 下の面から外のマスへの出口 {行き先のマス, 出る面, 重さ}（行き先の順）
+	};
+	std::vector<UnderEdges> under_edges;   // 動き方ごと（飛ぶ 1 は空）
+	bool has_under() const { return !under_of.empty(); }
+	int node_cell(int n) const { return n < W * H ? n : under_cells[n - W * H]; }
+	bool under_walk_at(int k, int mt) const { return under_walk[(size_t)k * under_nm + (mt < under_nm ? mt : 0)] != 0; }
+	int under_cost_at(int k, int mt) const { return under_cost[(size_t)k * under_nm + (mt < under_nm ? mt : 0)]; }
+	void build_under();
+	bool node_step(int from, int to, int mt) const;
+	int node_edge_cost(int from, int to, int mt, bool diag) const;
+	int step_layer(const Unit &u, int c, int nc) const;
+	int rise_to(const Unit &u, int c, int nc) const;
+	// c から nc へ1歩進めるなら、進んだ後の lv（0〜2）を返す。進めなければ -1。下を通れる橋が無ければ step_ok と同じ。
+	int try_step(const Unit &u, int c, int nc) const {
+		if (!has_under() || u.fly) return step_ok_plain(u, c, nc) ? 0 : -1;
+		return step_layer(u, c, nc);
+	}
+	void settle_layer(Unit &u, int g, int prev_h);
+	void resolve_under_falls();
+	// ユニットの立つ面の高さ（橋の下なら下の面、ほかは hts）
+	int floor_h(const Unit &u, int c) const { return u.lv == 2 && has_under() && under_of[c] >= 0 ? under_h[under_of[c]] : hts[c]; }
+	// 近接の攻撃・押し合いができない組か（片方が橋の上、もう片方が橋の下）
+	static bool split_layers(const Unit &a, const Unit &b) { return (a.lv | b.lv) == 3; }
+	bool step_ok_plain(const Unit &u, int c, int nc) const { return nc == c || (ok(c, nc, u.mt) && !gate_blocks(u, nc)); }
+	bool step_ok(const Unit &u, int c, int nc) const { return try_step(u, c, nc) >= 0; }
 	void build_regions();
 	bool same_region(const Unit &a, const Unit &b) const;
 	bool melee_walker(const Unit &u) const;
@@ -1380,7 +1433,9 @@ private:
 	bool walkable(int c, int mt) const;
 	int region_in(int mt, int c) const;
 	void build_regions_mt(int mt);
-	std::vector<Vec2> find_path_mt(int sx, int sy, int gx, int gy, int mt, int team = -1);
+	// start_under：出発が橋の下の面か。goal_under：行き先の面（-1 = どちらでも、0 = ふつうの面、1 = 橋の下）。
+	//   どちらも下を通れる橋のある地図でだけ見る（#49）。
+	std::vector<Vec2> find_path_mt(int sx, int sy, int gx, int gy, int mt, int team = -1, bool start_under = false, int goal_under = -1);
 	uint32_t effects_at(Vec2 p, bool fly) const;
 	std::vector<Vec2> formation(int n, int kind = 0) const;
 	Vec2 slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const;

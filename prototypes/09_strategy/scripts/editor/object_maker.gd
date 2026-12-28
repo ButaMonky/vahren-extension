@@ -28,6 +28,7 @@ const Structures := preload("res://scripts/structures.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
 const Check := preload("object_maker_check.gd")
+const ObjectUnder := preload("res://scripts/object_under.gd")   # 下をくぐれる物（#49）
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const Lights := preload("res://scripts/object_lights.gd")
 const BulkImport := preload("object_bulk_import.gd")
@@ -1273,6 +1274,7 @@ func _show_record() -> void:
 	_check("ObjectMakerAdjustable", "置くときに高さを変えられる", bool(draft.get("adjustable", false)), func(b): _put("adjustable", b))
 	_check("ObjectMakerWalkable", "上に乗れる（足場）", bool(draft.get("walkable", false)), func(b): _put("walkable", b))
 	_check("ObjectMakerPassable", "通れる", bool(draft.get("passable", true)), func(b): _put("passable", b))
+	_under_fields()
 	_number("ObjectMakerMoveCost", "進む重さ（平地 10。0 で地形のまま）", float(draft.get("move_cost", 0)), 0, 200, func(v):
 		if int(v) <= 0: _drop("move_cost")
 		else: _put("move_cost", int(v))).tooltip_text = "茂み・瓦礫・浅い柵など、通れるけれど歩きにくい物。地形の重さと比べて重い方を使います（飛ぶユニットには効きません）"
@@ -2193,6 +2195,21 @@ func _line(node_name: String, caption: String, value: String, on_change: Callabl
 	edit.text_changed.connect(on_change)
 	row.add_child(edit)
 	_form.add_child(row)
+
+
+# 橋の上と下（#49）：上に乗れる物の下を、別の兵がくぐれるか（定義の under）。くぐれるときだけ下のすき間の高さを出す
+func _under_fields() -> void:
+	var under: Variant = draft.get("under")
+	var on: bool = under != null and not (under is bool and under == false)
+	_check("ObjectMakerUnder", "下をくぐれる（橋の上と下を別の兵が同時に通れる）", on, func(b):
+		if b: _put("under", {"clearance": ObjectUnder.DEFAULT_CLEARANCE})
+		else: _drop("under")
+		_show_record.call_deferred())
+	if not on: return
+	var clearance := ObjectUnder.clearance_of(under)
+	var row := _number("ObjectMakerUnderClearance", "下のすき間（足場がこれより低いマスはくぐれない。1 で 2px）", float(clearance), 0, 120, func(v):
+		_put("under", {"clearance": int(v)}))
+	row.tooltip_text = "足場の高さがこの値以上のマスだけ、下を兵が通れます（橋の端の坂などは通れません）。下の地形が歩けない（深い川など）ならくぐれません"
 
 
 func _number(node_name: String, caption: String, value: float, lo: float, hi: float, on_change: Callable, step := 1.0) -> Range:

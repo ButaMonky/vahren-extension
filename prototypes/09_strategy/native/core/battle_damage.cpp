@@ -34,12 +34,12 @@ bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool cu
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	if (t.instant_beam.width > 0) return beam_reaches(u, t, o.pos, o.radius);
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
-	const int dh = current_height ? hts[cidx(u.pos)] - hts[cidx(o.pos)] : u.h - o.h;
+	const int dh = current_height ? floor_h(u, cidx(u.pos)) - floor_h(o, cidx(o.pos)) : u.h - o.h;
 	float reach = t.reach + u.m_range + reach_bonus;
 	if (t.ranged) {
 		reach += rules.ranged_range_per_step * (float)std::max(0, dh);
-	} else if (!o.fixed && std::abs(dh) > rules.melee_max_height_diff) {
-		return false;   // 建物（城壁など）は根元を叩けるので、高さの差を見ない
+	} else if (!o.fixed && (std::abs(dh) > rules.melee_max_height_diff || split_layers(u, o))) {
+		return false;   // 建物（城壁など）は根元を叩けるので、高さの差を見ない。橋の上と下（#49）は近接では届かない
 	}
 	return gap <= reach;
 }
