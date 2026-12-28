@@ -23,6 +23,8 @@
 #   召喚（BATTLE-SUMMON-SKILLS §6、段階 S2）：summon_unit{...}。要求ではなくその場で出し、出た番号の配列を返す
 #   （同じ Lua の続きで watch などに渡せる）。後で Lua が誤りで止まっても出た召喚物は残る。1回の実行で4回・24体まで。
 #   戻る直前の Lua では使えない（戻るとユニットが消えるため）。
+#   置いた物（#3120）：set_object_state(名前, 欄, 値)・break_object(名前)（要求。巻き戻しで消える側）・
+#   object_unit(名前)・object_state(名前)（読むだけ）。名前は地図で付けたイベント用の名前。1回の実行で OBJECT_REQUEST_LIMIT 件まで。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
 
@@ -44,6 +46,7 @@ const WATCH_SECONDS_MAX := 3600
 const SHOT_LIMIT := 64
 const FIRE_REQUEST_LIMIT := 16
 const FIRE_PART_LIMIT := 64
+const OBJECT_REQUEST_LIMIT := 32   # 置いた物の要求（#3120。Lua の同じ名前の値と同じ）
 
 const DRIVER := r"""
 local limit = debug.sethook
@@ -73,6 +76,8 @@ local shot_count, fire_requests
 local summon_calls, summon_total, summon_skill_type, summon_limit_requests
 -- 技の持ち方（段階 S5）：skill_grant・skill_remove・skill_copy・transform の要求（書いた順）。
 local skill_change_requests
+-- 置いた物（#3120）：set_object_state・break_object の要求 {"set", 名前, 欄, 値} か {"break", 名前}（書いた順）。
+local object_requests
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -634,6 +639,49 @@ end
 function api.unit_damage(u, amount) request_hp("damage", unit_number(u), amount) end
 function api.unit_heal(u, amount) request_hp("heal", unit_number(u), amount) end
 
+-- 置いた物（#3120）。名前は地図で物に付けたイベント用の名前（event_name）。要求は Lua の後に書いた順に適用する。
+--   1回の実行で OBJECT_REQUEST_LIMIT 件まで（GDScript の同じ名前の定数と同じ値）。
+local OBJECT_REQUEST_LIMIT = 32
+local function object_label(name)
+    if type(name) ~= "string" or #name == 0 or #name > 64 then
+        error("物の名前は1〜64バイトの文字で指定してください", 3)
+    end
+    return name
+end
+local function request_object(row)
+    if #object_requests >= OBJECT_REQUEST_LIMIT then
+        error("一度に出せる物の要求は" .. OBJECT_REQUEST_LIMIT .. "件までです", 3)
+    end
+    object_requests[#object_requests + 1] = row
+end
+-- 欄：stopped（止める）・hide_children（子の物を出さない）は true / false、state は状態の名前（"normal" で戻す）。
+function api.set_object_state(name, key, value)
+    name = object_label(name)
+    if key == "stopped" or key == "hide_children" then
+        if type(value) ~= "boolean" then error(key .. " は true か false で指定してください", 2) end
+    elseif key == "state" then
+        if type(value) ~= "string" or #value == 0 or #value > 32 then
+            error("状態の名前は1〜32バイトの文字で指定してください", 2)
+        end
+    else
+        error("知らない欄「" .. tostring(key) .. "」です（stopped・hide_children・state のどれか）", 2)
+    end
+    request_object({"set", name, key, value})
+end
+function api.break_object(name) request_object({"break", object_label(name)}) end
+-- 体力のある物のユニット番号（watch で「倒れた」を見張れる）。無ければ nil。
+function api.object_unit(name)
+    name = object_label(name)
+    if read == nil then return nil end
+    return read("object_unit", -1, name)
+end
+-- 物の今の状態の名前（normal・damaged・burning・broken・burnt・足せる状態）。無ければ nil。
+function api.object_state(name)
+    name = object_label(name)
+    if read == nil then return nil end
+    return read("object_state", -1, name)
+end
+
 -- 合図（#1539 段階 H1）。要求は Lua の後に書いた順に適用する（巻き戻しでも消えない）。
 local HOOK_IDS = {
     fallen = "fallen", kill = "kill", attacked = "attacked", hit = "hit", summoned = "summoned", level_up = "level_up",
@@ -1014,6 +1062,7 @@ local function begin_run(hit_damage, battle_tick, hit_attacker, hit_target, look
     shot_count, fire_requests = 0, {}
     summon_calls, summon_total, summon_limit_requests = 0, 0, {}
     skill_change_requests = {}
+    object_requests = {}
     seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}
@@ -1040,11 +1089,13 @@ local function finish_run()
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
             timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests}
+            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests,
+            objects = object_requests}
     end
     return {effect = requested or "", problem = "", exp = request_list(), status = status_list(), rewind = rewind,
         timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests}
+            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests,
+            objects = object_requests}
 end
 
 function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_target, lookup, context)
@@ -1157,6 +1208,7 @@ func call_extension(name: String, args: Array) -> Variant:
 #     部品の組は {"parts": [欄の辞書, ...], "links": [[部品, 一覧の番号 0〜5, 行き先...], ...]}。部品・行き先の番号は 0 から、
 #     行き先の文字は「技ID#部品名」。at・target は番号（無ければ −1）。
 #   戻り値の hp：体力の要求 [["damage" か "heal", 番号, 量], ...]（#1468 段階D。書いた順。無ければ欄なし）。
+#   戻り値の objects：置いた物の要求 [["set", 名前, 欄, 値] か ["break", 名前], ...]（#3120。書いた順。無ければ欄なし）。
 func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := -1, target := -1,
 		lookup := Callable(), context := {}) -> Dictionary:
 	if _vm == null:
@@ -1217,6 +1269,10 @@ static func tidy(result: Dictionary, effects: Array) -> Dictionary:
 	result.erase("skill_changes")
 	if not skill_rows.is_empty():
 		result["skill_changes"] = skill_rows
+	var object_rows := _object_rows(result.get("objects"))
+	result.erase("objects")
+	if not object_rows.is_empty():
+		result["objects"] = object_rows
 	var event_name: Variant = result.get("battle_event")
 	result.erase("battle_event")
 	if event_name is String and not event_name.is_empty():
@@ -1292,6 +1348,21 @@ static func _hp_rows(value: Variant) -> Array:
 		if row.size() == 3 and row[0] in ["damage", "heal"] and (row[1] is int or row[1] is float) \
 				and (row[2] is int or row[2] is float):
 			rows.append([row[0], int(row[1]), float(row[2])])
+	return rows
+
+
+# 置いた物の要求（#3120）を ["set", 名前, 欄, 値] か ["break", 名前] の配列に直す（形の崩れた行は捨てる）。
+static func _object_rows(value: Variant) -> Array:
+	var rows: Array = []
+	for row: Array in _requests(value):
+		if rows.size() >= OBJECT_REQUEST_LIMIT:
+			break
+		if row.size() == 2 and row[0] == "break" and row[1] is String:
+			rows.append(["break", String(row[1])])
+		elif row.size() == 4 and row[0] == "set" and row[1] is String and row[2] in ["stopped", "hide_children"] and row[3] is bool:
+			rows.append(["set", String(row[1]), String(row[2]), bool(row[3])])
+		elif row.size() == 4 and row[0] == "set" and row[1] is String and row[2] == "state" and row[3] is String:
+			rows.append(["set", String(row[1]), "state", String(row[3])])
 	return rows
 
 

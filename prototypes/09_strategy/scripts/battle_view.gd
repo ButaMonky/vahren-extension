@@ -2771,6 +2771,14 @@ func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) 
 		_fires.erase(id)
 
 
+# イベント・Lua で「止めている」「子を出さない」が変わった（#3120）：子の物の絵を描き直す。
+#   明かりと子の粒（煙・火）は毎コマ印を読むので、ここでは何もしない
+func on_object_flags(_ob: Dictionary) -> void:
+	if sim.map.child_objects.is_empty(): return
+	if not batch_has_all_objects(): rebuild_batch()
+	else: _add_statics()
+
+
 func _make_fire(ob: Dictionary) -> Array:
 	var def: Dictionary = ob["def"]
 	var p := _object_render_anchor(ob)
