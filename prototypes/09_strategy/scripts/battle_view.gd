@@ -2095,9 +2095,11 @@ func _build_atlas() -> void:
 			images.append([clip.images[frame],frame_foot])
 	# ループする物（旗・火など：定義の anim）のコマも入れておく
 	_loop_clips.clear()
+	var loop_ids: Array[String] = []
 	for def: Dictionary in object_defs.values():
-		var loop_id := String(def.get("anim", ""))
-		if loop_id.is_empty() or _loop_clips.has(loop_id): continue
+		for a in ObjectStates.anim_ids(def):   # ふだん・状態・向きの動き
+			if not a in loop_ids: loop_ids.append(a)
+	for loop_id in loop_ids:
 		var lclip: Dictionary
 		if sim.map.object_loop_clips.has(loop_id):
 			lclip = preload("map_anim_clip.gd").from_art(sim.map.object_loop_clips[loop_id])
@@ -2614,13 +2616,18 @@ func _break_key(clip_id: String, frame: int) -> String:
 
 
 func object_loop_active(ob: Dictionary) -> bool:
-	return ob.def.has("anim") and not ob.def.get("decal", false) \
-		and _loop_clips.has(String(ob.def.anim)) and String(ob.get("state", "")) in ["", "normal"]
+	if _loop_clips.is_empty() or ob.def.get("decal", false): return false
+	return _loop_clips.has(_loop_id(ob))
+
+
+# 置いた物の今の姿の動き（状態・向きの動きがあればそれ。ObjectStates.anim_for）
+func _loop_id(ob: Dictionary) -> String:
+	return ObjectStates.anim_for(ob.def, ObjectStates.art_state(ob), int(ob.get("dir", 0)))
 
 
 # ループする物の、いま見せるコマ（物ごとに少しずらして、そろって揺れないようにする）
 func _loop_frame(ob: Dictionary) -> int:
-	var clip: Dictionary = _loop_clips[String(ob.def.anim)]
+	var clip: Dictionary = _loop_clips[_loop_id(ob)]
 	var phase := float((int(ob.x) * 7 + int(ob.y) * 13) % 17) * 0.137
 	# 物の定義の再生の仕方（anim_mode：loop・once・pingpong。無ければ素材の mode）と速さ（anim_speed）
 	var speed := clampf(float(ob.def.get("anim_speed", 1.0)), 0.05, 8.0)
@@ -2636,8 +2643,11 @@ func ob_key(ob: Dictionary) -> String:
 	if ob.has("_initial_id"):
 		for play in _break_plays:
 			if is_same(play.ob, ob): return _break_key(play.clip_id, play.frame)
+	if ob.get("state", "") == "broken" and ob.def.has("break_anim"):
+		for play in _break_plays:   # 壊れる動きの途中は、壊れた姿の動きより先
+			if is_same(play.ob, ob) and _break_clips.has(String(ob.def.break_anim)): return _break_key(String(ob.def.break_anim), play.frame)
 	if ob.has("x") and object_loop_active(ob):
-		return _loop_key(String(ob.def.anim), _loop_frame(ob))
+		return _loop_key(_loop_id(ob), _loop_frame(ob))
 	if ob.get("state","") == "broken" and ob.def.has("break_anim"):
 		var clip_id := String(ob.def.break_anim)
 		if _break_clips.has(clip_id):

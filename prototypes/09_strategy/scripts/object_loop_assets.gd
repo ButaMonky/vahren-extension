@@ -5,6 +5,7 @@ extends RefCounted
 const Library := preload("res://scripts/library.gd")
 const Sheets := preload("res://scripts/gimmick_sprite_assets.gd")
 const Paths := preload("res://scripts/battle_cutscene.gd")
+const ObjectStates := preload("res://scripts/object_states.gd")
 const FIELD := "object_loop_assets"
 const ORIGIN := "_object_loop_origin"
 
@@ -42,8 +43,8 @@ static func read_map(map: Dictionary, path := "") -> Dictionary:
 		if not _definition_valid(definition):
 			_issue(result, map, id, "", true, "足元や物の定義の形式が正しくありません。")
 			continue
-		var clip_id: String = definition.get("anim", "")
-		if not clip_id.is_empty() and not result.clips.has(clip_id):
+		for clip_id: String in ObjectStates.anim_ids(definition):   # ふだん・状態・向きの動き
+			if result.clips.has(clip_id): continue
 			result.clips[clip_id] = {}
 			var ref: Variant = bundle.clips.get(clip_id)
 			if not ref is Dictionary or not _clip_valid(ref, clip_id):
@@ -108,12 +109,13 @@ static func plan_map(map: Dictionary, path: String, definitions: Dictionary = {}
 			continue
 		if not include_new: continue
 		var def: Dictionary = source_defs.get(id, {})
-		var clip_id: String = def.get("anim", "")
-		if clip_id.is_empty(): continue
-		var clip := _catalog_clip(clips, clip_id, library_root)
-		if clip.is_empty():
-			return _plan_error(map, id, clip_id, "素材台帳でコマ画像を確認してください。")
-		if not _stock_reference(def, clip_id, clip): ids.append(id)
+		for clip_id: String in ObjectStates.anim_ids(def):
+			var clip := _catalog_clip(clips, clip_id, library_root)
+			if clip.is_empty():
+				return _plan_error(map, id, clip_id, "素材台帳でコマ画像を確認してください。")
+			if not _stock_reference(def, clip_id, clip):
+				ids.append(id)
+				break
 	_include_transitions(ids, {}, source_defs)
 
 	var next := {"version": 1, "objects": {}, "clips": {}}
@@ -124,8 +126,8 @@ static func plan_map(map: Dictionary, path: String, definitions: Dictionary = {}
 	for id: String in ids:
 		var def: Dictionary = source_defs.get(id, {})
 		if def.is_empty(): continue
-		var clip_id: String = def.get("anim", "")
-		if not clip_id.is_empty() and not next.clips.has(clip_id):
+		for clip_id: String in ObjectStates.anim_ids(def):
+			if next.clips.has(clip_id): continue
 			var clip := _catalog_clip(clips, clip_id, library_root)
 			if clip.is_empty():
 				return _plan_error(map, id, clip_id, "素材台帳でコマ画像を確認してください。")

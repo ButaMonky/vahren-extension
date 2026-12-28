@@ -124,6 +124,7 @@ static func load_variant_glows(def: Dictionary, folder: String, loader: Callable
 	var all: Variant = def.get("look_variants")
 	if not all is Dictionary: return
 	var out := {}
+	var frame_sets := {}
 	for key: String in all:
 		var v := variant_of(def, key)
 		if v.is_empty() or String(v.get("glow", "")) == "": continue
@@ -131,4 +132,15 @@ static func load_variant_glows(def: Dictionary, folder: String, loader: Callable
 		if not FileAccess.file_exists(path): continue
 		var img: Image = loader.call(path)
 		if img != null and not img.is_empty(): out[key] = img
+		# 動きのある姿の光：コマの絵（そろわなければ使わない）
+		var gf: Variant = v.get("glow_frames")
+		if gf is Array and (gf as Array).size() >= 2:
+			var frames: Array = []
+			for fp: Variant in gf:
+				var p2 := resolve(folder, String(fp))
+				var fi: Image = loader.call(p2) if FileAccess.file_exists(p2) else null
+				if fi == null or fi.is_empty(): break
+				frames.append(fi)
+			if frames.size() == (gf as Array).size(): frame_sets[key] = frames
 	if not out.is_empty(): def["_glow_variants"] = out
+	if not frame_sets.is_empty(): def["_glow_variant_frames"] = frame_sets

@@ -4,7 +4,8 @@
 #   「保存して絵にする」で場面を描き、加算のレイヤーだけを光の絵（glow）、それ以外を物の絵（image）に焼く。
 #   「動きのコマ数」を 2 以上にすると、場面の長さを等分した時刻ごとに描き、物の動き（台帳の anims）と光の絵の動きにする。
 #   「どの姿」で向き（1〜3）・状態（壊れかけ・燃える・壊れた・燃え尽きた・足せる状態）を選ぶと、その姿の場面を作り、
-#   今までの向きの絵（dirs）・状態の絵（states）に焼く（定義の look_variants）。向き・状態の場面は止まった絵だけ。
+#   今までの向きの絵（dirs）・状態の絵（states）に焼く（定義の look_variants）。動きのコマ数を 2 以上にすると、
+#   その向き・状態の動き（dirs[k].anim・states[st].anim）と、その姿の光の絵のコマにする。
 #   カットエディターの部品（cutscene_editor.gd・cutscene_frame_render.gd）は呼ぶだけで、中身には手を入れない。
 extends RefCounted
 
@@ -236,8 +237,7 @@ func open() -> bool:
 		maker.add_child(window)
 	board.edit_shot(scene)
 	window.title = "物の見た目の場面（カットエディター）：" + variant_name(variant)
-	frames_box.set_value_no_signal(int(current_look().get("frames", 0)) if variant == "normal" else 0)
-	frames_box.editable = variant == "normal"   # 向き・状態の場面は止まった絵だけ
+	frames_box.set_value_no_signal(int(current_look().get("frames", 0)))
 	window.popup_centered()
 	return true
 
@@ -258,7 +258,7 @@ func bake() -> bool:
 	var only_glow := {}
 	for t: Variant in scene.get("tracks", []):
 		if t is Dictionary and not String(t.get("id", "")) in glow_ids: only_glow[String(t.id)] = true
-	var count := int(frames_box.value) if frames_box != null and variant == "normal" else 0
+	var count := int(frames_box.value) if frames_box != null else 0
 	if count < 2: count = 1
 	var duration := maxf(0.01, float(scene.get("duration", 1.0)))
 	var bodies: Array[Image] = []
@@ -299,34 +299,16 @@ func bake() -> bool:
 		glow.save_png(glow_path)
 		look["glow"] = _relative(glow_path)
 	var foot := Look.baked_foot(scene, _base_size, _base_foot)
-	if variant != "normal":
-		return _store_variant(look, image_path, foot, body)
-	var anim_id := id + "_look"
+	var anim_id := stem + "_look"
 	if count >= 2:
 		# 動き：物の絵は台帳の anims に、光の絵は look.glow_frames に、同じ速さで並べる
-		var fps := float(count) / duration
-		var seq: Array = []
-		var adir: String = maker.root.path_join(maker.world).path_join("anims").path_join(anim_id)
-		DirAccess.make_dir_recursive_absolute(adir)
-		for i in count:
-			var p: String = adir.path_join("%03d.png" % (i + 1))
-			bodies[i].save_png(p)
-			seq.append(_relative(p))
-		var err := _register_anim(anim_id, {"name": "%s の見た目の場面" % String(maker.draft.get("name", id)), "sequence": seq, "fps": clampf(fps, 1.0, 60.0), "foot": [int(round(foot.x)), int(round(foot.y))]})
+		var err := _write_frames(anim_id, stem, bodies, glows if any_glow else [], foot, duration, look)
 		if err != "":
 			if _status: _status.text = err
 			return false
-		look["frames"] = count
-		look["fps"] = clampf(fps, 1.0, 60.0)
-		if any_glow:
-			var gseq: Array = []
-			var gdir := dir.path_join(id + "_glow")
-			DirAccess.make_dir_recursive_absolute(gdir)
-			for i in count:
-				var p := gdir.path_join("%03d.png" % (i + 1))
-				glows[i].save_png(p)
-				gseq.append(_relative(p))
-			look["glow_frames"] = gseq
+	if variant != "normal":
+		return _store_variant(look, image_path, foot, body, anim_id if count >= 2 else "")
+	if count >= 2:
 		var old := String(maker.draft.get("anim", ""))
 		if old != "" and old != anim_id: look["base_anim"] = old   # 場面を外したときに戻す
 		elif Look.look_of(maker.draft).has("base_anim"): look["base_anim"] = Look.look_of(maker.draft).base_anim
@@ -344,8 +326,37 @@ func bake() -> bool:
 	return true
 
 
-# 向き・状態の場面を焼いた絵を、その向きの絵（dirs）・状態の絵（states）に書く
-func _store_variant(look: Dictionary, image_path: String, foot: Vector2, body: Image) -> bool:
+# 動きのコマを書く：物の絵のコマは台帳の anims（anim_id）、光の絵のコマは objects/<stem>_glow/。look に frames・fps・glow_frames を足す
+func _write_frames(anim_id: String, stem: String, bodies: Array[Image], glows: Array, foot: Vector2, duration: float, look: Dictionary) -> String:
+	var count := bodies.size()
+	var fps := clampf(float(count) / duration, 1.0, 60.0)
+	var seq: Array = []
+	var adir: String = maker.root.path_join(maker.world).path_join("anims").path_join(anim_id)
+	DirAccess.make_dir_recursive_absolute(adir)
+	for i in count:
+		var p: String = adir.path_join("%03d.png" % (i + 1))
+		bodies[i].save_png(p)
+		seq.append(_relative(p))
+	var title := "%s の見た目の場面" % String(maker.draft.get("name", maker.selected_id))
+	if variant != "normal": title += "（%s）" % variant_name(variant)
+	var err := _register_anim(anim_id, {"name": title, "sequence": seq, "fps": fps, "foot": [int(round(foot.x)), int(round(foot.y))]})
+	if err != "": return err
+	look["frames"] = count
+	look["fps"] = fps
+	if not glows.is_empty():
+		var gseq: Array = []
+		var gdir := folder().path_join("objects").path_join(stem + "_glow")
+		DirAccess.make_dir_recursive_absolute(gdir)
+		for i in count:
+			var p := gdir.path_join("%03d.png" % (i + 1))
+			(glows[i] as Image).save_png(p)
+			gseq.append(_relative(p))
+		look["glow_frames"] = gseq
+	return ""
+
+
+# 向き・状態の場面を焼いた絵を、その向きの絵（dirs）・状態の絵（states）に書く。anim_id があれば、その姿の動きにする
+func _store_variant(look: Dictionary, image_path: String, foot: Vector2, body: Image, anim_id := "") -> bool:
 	var prev := current_look()
 	var group := "dirs" if variant.begins_with("dir:") else "states"
 	var key := variant.substr(4) if group == "dirs" else variant.substr(6)
@@ -356,11 +367,15 @@ func _store_variant(look: Dictionary, image_path: String, foot: Vector2, body: I
 		look["had_image"] = e.has("image")
 		if e.has("image"): look["prev_image"] = e.image
 		if e.has("foot"): look["prev_foot"] = e.foot
+		if e.has("anim"): look["prev_anim"] = e.anim
 	else:
-		for k in ["had_image", "prev_image", "prev_foot"]:
+		for k in ["had_image", "prev_image", "prev_foot", "prev_anim"]:
 			if prev.has(k): look[k] = prev[k]
 	e["image"] = _relative(image_path)
 	e["foot"] = [int(round(foot.x)), int(round(foot.y))]
+	if anim_id != "": e["anim"] = anim_id
+	elif look.has("prev_anim"): e["anim"] = look.prev_anim   # 止まった絵に戻した：前の動きに
+	else: e.erase("anim")
 	all[key] = e
 	maker.draft[group] = all
 	_put_variant(variant, look)
@@ -427,6 +442,8 @@ func _remove_variant() -> void:
 	else:
 		e.erase("image")
 		e.erase("foot")
+	if look.has("prev_anim"): e["anim"] = look.prev_anim
+	else: e.erase("anim")
 	if e.is_empty(): all.erase(key)
 	else: all[key] = e
 	if all.is_empty(): maker.draft.erase(group)
