@@ -140,10 +140,37 @@ static func _read_anim(def:Dictionary, world:String, root:String, strict := fals
 		var source:=path.path_join(String(art.get("image","")))
 		if not FileAccess.file_exists(source): return {}
 		art._img=_anim_png(source, strict)
+	if not art.has("sequence") and art._img!=null and int(art.get("columns",1))>1:
+		var n:=_grid_count(art)
+		art._img=split_grid(art._img,int(art.columns),int(art.get("rows",0)),n)
+		if art._img==null: return {}
+		art.frames=n
 	var count:=int(art.get("frames",1))
 	if art._img==null or count<1 or art._img.get_width()<count: return {}
 	art.world=world
 	return art
+
+
+static func _grid_count(art:Dictionary) -> int:
+	var cols:=int(art.get("columns",1))
+	var rows:=int(art.get("rows",0))
+	var n:=int(art.get("frames",0))
+	if rows<=0: rows=ceili(float(maxi(n,cols))/cols)
+	return n if n>0 and n<=cols*rows else cols*rows
+
+
+# 格子のシート（横 columns × 縦 rows）を左上から読む順に並べ、横一列にする。frames が 0 なら全部の升
+static func split_grid(sheet:Image, columns:int, rows:=0, frames:=0) -> Image:
+	if sheet==null or columns<1: return null
+	if rows<=0: rows=ceili(float(maxi(frames,columns))/columns)
+	var cw:=sheet.get_width()/columns
+	var ch:=sheet.get_height()/rows
+	if cw<1 or ch<1: return null
+	var n:=frames if frames>0 and frames<=columns*rows else columns*rows
+	var images:Array[Image]=[]
+	for i in n:
+		images.append(sheet.get_region(Rect2i((i%columns)*cw,(i/columns)*ch,cw,ch)))
+	return join_frames(images)
 
 
 # 従来の画面表示は既定の画像の代替を保ち、書き出しには実際に読めた画像だけを使う。
