@@ -14,6 +14,7 @@ extends Node2D
 
 const SignLayer := preload("res://scripts/object_signs.gd")
 const ObjectChildren := preload("res://scripts/object_children.gd")
+const ObjectEffects := preload("res://scripts/object_effects.gd")
 const CollisionLayer := preload("res://scripts/object_collision_layer.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
@@ -2411,12 +2412,9 @@ func blast(center: Vector2, radius: float) -> void:
 func _make_child_fx(child: Dictionary) -> Array:
 	var parent: Dictionary = child._parent
 	var p := Vector2(float(child.x) + 0.5 + float(child.dx), float(child.y) + 0.5 + float(child.dy))   # 親の置き位置＋ずれ
-	var probe := {"def": {"cells": [[0, 0]]}, "x": p.x - 0.5, "y": p.y - 0.5, "dx": 0.0, "dy": 0.0, "base": float(parent.get("base", 0)) + float(child.lift)}
-	var made := _make_fire(probe)
-	if String(child._effect) == "smoke":
-		(made[0] as Node).queue_free()   # 煙だけ
-		made = [made[1]]
-	return made
+	var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(parent.get("base", 0)) + float(child.lift))
+	# 煙・火・湯気の大きさ・上る速さ・風などは object_effects.gd。並べた物が一斉に揺れないよう、始まりを置き位置でずらす
+	return ObjectEffects.build(self, at, ObjectEffects.settings(child._spec), ObjectEffects.phase_of(p.x, p.y))
 
 
 # 固い物（通れず、足場でもなく、浮かせていない物）の足元の四角 (x0, y0, x1, y1)。当てはまらなければ z が -1。
