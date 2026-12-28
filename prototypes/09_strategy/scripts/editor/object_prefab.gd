@@ -3,7 +3,9 @@
 #   置くとき：[R] 右に回す　[F] 左右を裏返す　[V] 上下を裏返す。クリックした所が組み物の左上になる
 #   形式：{"format": "vahren-prefabs", "version": 1, "prefabs": {ID: {"name", "size": [幅, 奥行き],
 #          "objects": [{id, x, y, h, dir, dx, dy, scale, angle, footprint: [[x, y], ...], footprint_offset: [x, y]}],
-#          "tiles": [[x, y, 地形, 高さ（いちばん低い所からの差）, 岸], ...]（地面を含めたときだけ）}}}
+#          "tiles": [[x, y, 地形, 高さ（いちばん低い所からの差）, 岸], ...]（地面を含めたときだけ）,
+#          "category": 分類（露店・見張り台など。無ければ「分類なし」）}}}
+#   一覧では、物の絵を並べた小さな絵（thumbnail）・分類・名前の絞り込みで選ぶ。
 extends RefCounted
 
 const Clipboard := preload("clipboard.gd")
@@ -18,6 +20,10 @@ var current := ""          # 置く組み物のID
 var with_ground := false   # 置くときに地面の高さも写す
 var clip = null            # 置く形（回転・裏返し済み）
 var _object_defs: Dictionary = {}
+var _thumbs := {}          # ID → 小さな絵（中身が変わったら作り直す）
+
+const NO_CATEGORY := "分類なし"
+const THUMB := Vector2i(64, 48)
 
 
 # 地図の世界のファイルを読む（世界か素材ライブラリが変わったときだけ読み直す）
@@ -61,8 +67,83 @@ func ids() -> Array:
 	return out
 
 
+func category_of(id: String) -> String:
+	var c := String(prefabs.get(id, {}).get("category", "")).strip_edges()
+	return c if c != "" else NO_CATEGORY
+
+
+# 使っている分類（名前順。「分類なし」は最後）
+func categories() -> Array:
+	var seen := {}
+	for id in prefabs: seen[category_of(id)] = true
+	var out := seen.keys()
+	out.sort_custom(func(a, b): return (a != NO_CATEGORY and b == NO_CATEGORY) or (a != NO_CATEGORY and String(a) < String(b)))
+	return out
+
+
+# 分類と言葉で絞った ID（分類 "" はすべて。言葉は名前・分類・中の物の ID のどれかに入っていればよい）
+func filtered(category: String, words: String) -> Array:
+	var w := words.strip_edges().to_lower()
+	return ids().filter(func(id: String) -> bool:
+		if category != "" and category_of(id) != category: return false
+		if w == "": return true
+		var rec: Dictionary = prefabs[id]
+		var text := "%s %s %s" % [String(rec.get("name", "")), category_of(id), " ".join((rec.get("objects", []) as Array).map(func(o): return String(o.get("id", ""))))]
+		return text.to_lower().contains(w))
+
+
+func set_category(id: String, category: String) -> bool:
+	if not prefabs.has(id): return false
+	var c := category.strip_edges()
+	if c == "" or c == NO_CATEGORY: prefabs[id].erase("category")
+	else: prefabs[id]["category"] = c
+	return save()
+
+
+# 組み物の小さな絵：中の物の絵を、地図と同じ斜めの並びで奥から重ね、THUMB に収める。
+# image_of(id) → Image、foot_of(id) → 絵の中の足元の点（エディターの object_image・object_foot）
+func thumbnail(id: String, image_of: Callable, foot_of: Callable) -> Texture2D:
+	var rec: Dictionary = prefabs.get(id, {})
+	var key := "%s|%d" % [id, hash(rec)]
+	if _thumbs.has(key): return _thumbs[key]
+	var parts: Array = []
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	var objects: Array = (rec.get("objects", []) as Array).duplicate()
+	objects.sort_custom(func(a, b): return int(a.get("x", 0)) + int(a.get("y", 0)) < int(b.get("x", 0)) + int(b.get("y", 0)))
+	for o: Dictionary in objects:
+		var oid := String(o.get("id", ""))
+		if not _object_defs.has(oid): continue   # 世界に無い物は描かない
+		var img: Image = image_of.call(oid)
+		if img == null or img.is_empty(): continue
+		var def: Dictionary = _object_defs.get(oid, {})
+		var an: Array = def.get("anchor", [0.5, 0.5]) if def.get("anchor") is Array else [0.5, 0.5]
+		var cx := float(o.get("x", 0)) + float(an[0]) + float(o.get("dx", 0.0))
+		var cy := float(o.get("y", 0)) + float(an[1]) + float(o.get("dy", 0.0))
+		var at := Vector2((cx - cy) * 16.0, (cx + cy) * 8.0 - float(o.get("lift", 0)))
+		var top_left: Vector2 = at - (foot_of.call(oid) as Vector2)
+		parts.append([img, top_left])
+		lo = Vector2(minf(lo.x, top_left.x), minf(lo.y, top_left.y))
+		hi = Vector2(maxf(hi.x, top_left.x + img.get_width()), maxf(hi.y, top_left.y + img.get_height()))
+	if parts.is_empty(): return null
+	var size := Vector2i(maxi(1, int(ceil(hi.x - lo.x))), maxi(1, int(ceil(hi.y - lo.y))))
+	if size.x * size.y > 4096 * 4096: return null   # 大きすぎる組み物は絵を作らない（重くしない）
+	var canvas := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	for p in parts:
+		var img: Image = p[0]
+		if img.get_format() != Image.FORMAT_RGBA8:
+			img = img.duplicate()
+			img.convert(Image.FORMAT_RGBA8)
+		canvas.blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i((p[1] as Vector2) - lo))
+	var s := minf(float(THUMB.x) / size.x, float(THUMB.y) / size.y)
+	canvas.resize(maxi(1, int(size.x * s)), maxi(1, int(size.y * s)), Image.INTERPOLATE_BILINEAR if s < 1.0 else Image.INTERPOLATE_NEAREST)
+	var tex := ImageTexture.create_from_image(canvas)
+	_thumbs[key] = tex
+	return tex
+
+
 # 地図の物（番号の一覧）から組み物を作って保存する。戻り値は新しいID（失敗は ""）
-func make_from(ed, indices: Array, name: String, ground: bool) -> String:
+func make_from(ed, indices: Array, name: String, ground: bool, category := "") -> String:
 	var map = ed.map
 	if indices.is_empty() or name.strip_edges() == "":
 		return ""
@@ -103,6 +184,7 @@ func make_from(ed, indices: Array, name: String, ground: bool) -> String:
 			var t: Array = cb.tiles[p]
 			tiles.append([p.x, p.y, t[0], int(t[1]) - cb.min_height, t[2]])
 		rec.tiles = tiles
+	if category.strip_edges() != "" and category.strip_edges() != NO_CATEGORY: rec["category"] = category.strip_edges()
 	var id := _new_id(name)
 	prefabs[id] = rec
 	if not save():
