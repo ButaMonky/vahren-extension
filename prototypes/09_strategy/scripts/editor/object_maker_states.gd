@@ -3,6 +3,7 @@ extends RefCounted
 #   図：通常 →（壊れかけの割合）→ 壊れかけ →（燃え始めの割合）→ 燃える → 壊れた／燃え尽きた。箱を押すとその状態を下見して直せる。
 #   直せるもの：その状態の絵（取り込む・外す・足元の点）、性質（高さ・通れる・上に乗れる）、占めるマス。
 #   壊れたの性質（通れる・高さ）は前からの「壊れた後」の欄（定義の broken）で決める。決まりは res://scripts/object_states.gd。
+#   足せる状態（定義の custom_states、#3121）：名前と、移る合図（体力の割合・天気・季節・イベント）を決め、姿と性質は同じ欄で直す。
 
 const ObjectStates := preload("res://scripts/object_states.gd")
 const Structures := preload("res://scripts/structures.gd")
@@ -13,6 +14,7 @@ var maker
 var editing := "normal"          # 直している状態
 var graph: StateGraph
 var box := VBoxContainer.new()   # 直す欄（状態を選ぶたびに作り直す）
+var custom_box := VBoxContainer.new()   # 足せる状態の一覧
 var dialog := FileDialog.new()
 var _textures := {}              # 絵のパス → [ImageTexture, 大きさ]
 
@@ -120,10 +122,143 @@ func build(form: VBoxContainer) -> void:
 	graph.name = "ObjectMakerStateGraph"
 	graph.section = self
 	form.add_child(graph)
+	custom_box = VBoxContainer.new()
+	custom_box.name = "ObjectMakerCustomStates"
+	form.add_child(custom_box)
 	box = VBoxContainer.new()
 	box.name = "ObjectMakerStateBox"
 	form.add_child(box)
-	if not graph.shown().has(editing): editing = "normal"
+	if not graph.shown().has(editing) and not _is_custom(editing): editing = "normal"
+	_fill_custom()
+	_fill()
+
+
+func _is_custom(st: String) -> bool:
+	return ObjectStates.custom_states(maker.draft).any(func(c: Dictionary) -> bool: return c.id == st)
+
+
+const WEATHERS := ["rain", "snow", "storm"]
+const WEATHER_NAMES := {"rain": "雨", "snow": "雪", "storm": "嵐"}
+const SEASONS := ["spring", "summer", "autumn", "winter"]
+
+
+# 足せる状態の一覧：名前・移る合図・下見・消す、と「状態を足す」
+func _fill_custom() -> void:
+	for c in custom_box.get_children():
+		custom_box.remove_child(c)
+		c.queue_free()
+	if maker.draft.is_empty(): return
+	custom_box.add_child(maker.editor.make_label("足せる状態（倒木・凍る・溶けるなど）"))
+	var list := ObjectStates.custom_states(maker.draft)
+	for i in list.size():
+		var cs: Dictionary = list[i]
+		var row := HBoxContainer.new()
+		row.name = "CustomState_%s" % cs.id
+		var name := LineEdit.new()
+		name.name = "CustomStateName"
+		name.text = cs.name
+		name.custom_minimum_size.x = 90
+		name.text_submitted.connect(func(t: String) -> void: set_custom(i, "name", t.strip_edges() if t.strip_edges() != "" else cs.id))
+		name.focus_exited.connect(func() -> void:
+			if name.text.strip_edges() != "" and name.text.strip_edges() != cs.name: set_custom(i, "name", name.text.strip_edges()))
+		row.add_child(name)
+		var when := OptionButton.new()
+		when.name = "CustomStateWhen"
+		for w in ObjectStates.CUSTOM_WHEN:
+			when.add_item(ObjectStates.CUSTOM_WHEN_NAMES[w])
+		when.select(ObjectStates.CUSTOM_WHEN.find(cs.when))
+		when.item_selected.connect(func(k: int) -> void: set_custom(i, "when", ObjectStates.CUSTOM_WHEN[k]))
+		row.add_child(when)
+		match String(cs.when):
+			"hp":
+				var below := SpinBox.new()
+				below.name = "CustomStateBelow"
+				below.min_value = 1
+				below.max_value = 99
+				below.suffix = "% 未満"
+				below.custom_minimum_size.x = 110
+				below.value = roundi(float(cs.below))
+				below.value_changed.connect(func(v: float) -> void: set_custom(i, "below", int(v)))
+				row.add_child(below)
+			"weather", "season":
+				var pick := OptionButton.new()
+				pick.name = "CustomStateWhich"
+				var keys: Array = WEATHERS if cs.when == "weather" else SEASONS
+				for k in keys: pick.add_item(WEATHER_NAMES[k] if cs.when == "weather" else ObjectStates.LOOK_NAMES[k])
+				var cur := String(cs.get(cs.when, ""))
+				pick.select(maxi(0, keys.find(cur)))
+				pick.item_selected.connect(func(k: int) -> void: set_custom(i, String(cs.when), keys[k]))
+				row.add_child(pick)
+		var view := Button.new()
+		view.name = "CustomStateView"
+		view.text = "姿を直す"
+		view.pressed.connect(func() -> void: choose(String(cs.id)))
+		row.add_child(view)
+		var del := Button.new()
+		del.name = "CustomStateRemove"
+		del.text = "消す"
+		del.pressed.connect(func() -> void: remove_custom(i))
+		row.add_child(del)
+		custom_box.add_child(row)
+	var add := Button.new()
+	add.name = "ObjectMakerAddState"
+	add.text = "状態を足す"
+	add.tooltip_text = "名前を付けた状態を足します。体力の割合・天気・季節で移るか、イベントから変えます（イベントからの切り替えは #3120 の関数が決まってから効きます）"
+	add.pressed.connect(func() -> void: add_custom())
+	custom_box.add_child(add)
+
+
+# 足せる状態を足す（体力の割合 30% 未満で移る「新しい状態」）。戻り値は id
+func add_custom(when := "hp") -> String:
+	var all: Array = (maker.draft.get("custom_states", []) as Array).duplicate(true) if maker.draft.get("custom_states") is Array else []
+	var n := all.size() + 1
+	var used := {}
+	for c in all: if c is Dictionary: used[String(c.get("id", ""))] = true
+	while used.has("state_%d" % n): n += 1
+	var id := "state_%d" % n
+	var entry := {"id": id, "name": "新しい状態 %d" % n, "when": when}
+	if when == "hp": entry["below"] = 30
+	elif when == "weather": entry["weather"] = "snow"
+	elif when == "season": entry["season"] = "winter"
+	all.append(entry)
+	maker.draft["custom_states"] = all
+	maker._changed("custom_states")
+	_fill_custom()
+	return id
+
+
+func set_custom(i: int, key: String, value: Variant) -> void:
+	var all: Array = (maker.draft.get("custom_states", []) as Array).duplicate(true)
+	if i < 0 or i >= all.size() or not all[i] is Dictionary: return
+	var e: Dictionary = all[i]
+	if e.get(key) == value: return
+	e[key] = value
+	if key == "when":
+		for k in ["below", "weather", "season"]: e.erase(k)
+		if value == "hp": e["below"] = 30
+		elif value == "weather": e["weather"] = "snow"
+		elif value == "season": e["season"] = "winter"
+	maker.draft["custom_states"] = all
+	maker._changed("custom_states.%d.%s" % [i, key])
+	if key == "when": _fill_custom()
+
+
+# 足せる状態を消す（その状態の姿 states[id] も消す）
+func remove_custom(i: int) -> void:
+	var all: Array = (maker.draft.get("custom_states", []) as Array).duplicate(true)
+	if i < 0 or i >= all.size(): return
+	var id := String((all[i] as Dictionary).get("id", "")) if all[i] is Dictionary else ""
+	all.remove_at(i)
+	if all.is_empty(): maker.draft.erase("custom_states")
+	else: maker.draft["custom_states"] = all
+	if id != "" and maker.draft.get("states") is Dictionary:
+		var st: Dictionary = (maker.draft.states as Dictionary).duplicate(true)
+		st.erase(id)
+		if st.is_empty(): maker.draft.erase("states")
+		else: maker.draft["states"] = st
+	maker._changed("custom_states")
+	if editing == id: editing = "normal"
+	_fill_custom()
 	_fill()
 
 
@@ -144,7 +279,7 @@ func _fill() -> void:
 	if editing == "normal" or maker.draft.is_empty(): return
 	var st := editing
 	var e := ObjectStates.extra(maker.draft, st)
-	var name: String = ObjectStates.NAMES[st]
+	var name: String = ObjectStates.name_of(maker.draft, st)
 	var row := HBoxContainer.new()
 	var pick := Button.new()
 	pick.name = "ObjectMakerStateImage"

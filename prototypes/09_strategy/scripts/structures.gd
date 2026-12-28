@@ -22,7 +22,9 @@ var _sim_ref: WeakRef
 var sim:
 	get: return _sim_ref.get_ref() if _sim_ref != null else null
 	set(value): _sim_ref = weakref(value) if value != null else null
-var list: Array = []         # {"ob": 物, "unit": ユニットの番号, "state": "normal"/"damaged"/"burning"/"broken"}
+var list: Array = []         # {"ob": 物, "unit": ユニットの番号, "state": "normal"/"damaged"/"burning"/"broken"/足せる状態}
+var _env_objects: Array = [] # 体力の無い物のうち、天気・季節で決まる足せる状態を持つ物（object_states.gd）
+var _env_key := ""           # 前に見た天気と季節（変わったときだけ体力の無い物を見直す）
 var _type_of := {}           # 通常の物IDまたは守備側の耐久設定 → 兵種の番号
 var swap_teams := false      # 持ち主の 0 と 1 を入れ替える（戦略で守り側が青のとき）
 var fortification_percent := 100
@@ -75,8 +77,12 @@ func add_types(map, types: Array, type_ids: Array) -> void:
 
 # 物ごとに動かないユニットを置く（native.begin の後、finish_setup の前）
 func add_units(map, after_switch := false) -> void:
+	_env_objects.clear()
+	_env_key = ""
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
+		if not def.has("hp") and not def.get("scenery", false) and ObjectStates.has_env_states(def):
+			_env_objects.append(ob)
 		if not def.has("hp") or def.get("scenery", false) or def.get("ghost", false):
 			continue
 		var anchor: Array = def.get("anchor", [0.5, 0.5])
@@ -150,7 +156,7 @@ func checkpoint_valid(rows: Variant, relink := false) -> bool:
 		if not row is Array or row.size() != 3 or not row[0] is int or not row[1] is int \
 				or row[0] <= previous_squad or row[1] <= previous_unit \
 				or (not relink and (row[0] != list[i].squad or row[1] != list[i].unit)) \
-				or row[2] not in CHECKPOINT_STATES:
+				or not (row[2] is String and (row[2] in CHECKPOINT_STATES or ObjectStates.known_state(list[i].ob.def, row[2]))):
 			return false
 		previous_squad = row[0]
 		previous_unit = row[1]
@@ -206,7 +212,7 @@ func apply_rewind_states(names: Array) -> PackedInt32Array:
 	for k in list.size():
 		var s: Dictionary = list[k]
 		var st := String(names[k])
-		if st == s.state or s.state == "broken" or st not in CHECKPOINT_STATES:
+		if st == s.state or s.state == "broken" or not (st in CHECKPOINT_STATES or ObjectStates.known_state(s.ob.def, st)):
 			continue
 		s.state = st
 		var ob: Dictionary = s.ob
@@ -214,6 +220,27 @@ func apply_rewind_states(names: Array) -> PackedInt32Array:
 			ob["state"] = st
 		changed.append(k)
 	return changed
+
+
+# 体力の無い物の、天気・季節で決まる足せる状態（#3121）。天気か季節が変わったときだけ見直す
+func _step_env(changed_cells: Array[Vector2i]) -> void:
+	if _env_objects.is_empty(): return
+	var key := "%s|%s" % [String(sim.weather.kind), String(sim.season)]
+	if key == _env_key: return
+	_env_key = key
+	for ob: Dictionary in _env_objects:
+		var def: Dictionary = ob.def
+		var st := ObjectStates.env_state(def, String(sim.weather.kind), String(sim.season))
+		var now := String(ob.get("state", ""))
+		if now == "broken": continue
+		if (st == "" and (now == "" or now == "normal")) or st == now: continue
+		var before_shape := ObjectStates.changes_shape(def, now) if now != "" else false
+		if before_shape: changed_cells.append_array(sim.map.object_cells(ob))
+		if st == "": ob.erase("state")
+		else: ob["state"] = st
+		sim.view_events.append({"type": "object_state", "ob": ob, "state": st if st != "" else "normal", "map": sim.map})
+		if before_shape or (st != "" and ObjectStates.changes_shape(def, st)):
+			changed_cells.append_array(sim.map.object_cells(ob))
 
 
 # 定義ごとの「壊れかけ」「燃え始め」の体力の割合（0〜1）。書いていなければ決まった値。
@@ -313,6 +340,12 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 			st = "burning"
 		elif ratio < damaged_ratio(def):
 			st = "damaged"
+		if def.has("custom_states"):
+			# 足せる状態（#3121）：体力の割合のもの、体力の状態が通常なら天気・季節のもの
+			st = ObjectStates.hp_state(def, ratio, st, damaged_ratio(def))
+			if st == "normal":
+				var env := ObjectStates.env_state(def, String(sim.weather.kind), String(sim.season))
+				if env != "": st = env
 		if st == s["state"] or (st == "damaged" and s["state"] == "burning"):
 			continue
 		var was_burning: bool = s["state"] == "burning"
@@ -341,6 +374,7 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		sim.view_events.append(event)
 		if st == "broken" or not replacement.is_empty() or ObjectStates.changes_shape(ob.def, st):
 			broken_cells.append_array(sim.map.object_cells(ob))
+	_step_env(broken_cells)
 	if broken_cells.is_empty():
 		return
 	# マスが変わるので、巻き戻しはここより前へ戻れない（#1427 の区切り）

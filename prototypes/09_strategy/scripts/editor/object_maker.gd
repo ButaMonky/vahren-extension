@@ -216,7 +216,7 @@ class ObjectPreview extends Control:
 		var h := int(view.height)
 		var how := "足場" if view.walkable else ("通れる" if view.passable else "通れない")
 		if def.get("ghost", false): how = "触れない（見た目だけ）"
-		var text := "%s：高さ %d（%d px）・%s・占めるマス %d" % [maker.Check.STATE_NAMES.get(state, state), h, h * 2, how, cells.size()]
+		var text := "%s：高さ %d（%d px）・%s・占めるマス %d" % [maker.Check.STATE_NAMES.get(state, ObjectStates.name_of(maker.draft, state)), h, h * 2, how, cells.size()]
 		if view.hidden: text += "・壊れると消える（景観物）"
 		elif view.id != maker.selected_id: text += "・「%s」に差し替え" % def.get("name", view.id)
 		elif state == "burning" and not maker.draft.get("burnable", false): text += "・燃えない物（壊れかけと同じ）"
@@ -1627,12 +1627,15 @@ func _light_fields() -> void:
 	pick.color_changed.connect(func(c: Color): _set_light("color", "#" + c.to_html(false)))
 	row.add_child(pick)
 	_form.add_child(row)
+	_check("ObjectMakerLightStoppable", "「止めている」の物では消す（消した街灯・閉めた店。地図で置いた物ごとに選ぶ）", bool(norm.off_when_stopped), func(b):
+		_set_light("off_when_stopped", true if b else null))
 	_form.add_child(editor.make_note("明かりは、マップギミックの「画面の暗さ」で戦場を暗くしたときに見えます。下見では暗くして表示します。"))
 
 
 func _set_light(key: String, value: Variant) -> void:
 	var light: Dictionary = (draft.get("light", {}) as Dictionary).duplicate() if draft.get("light") is Dictionary else {}
-	light[key] = value
+	if value == null: light.erase(key)
+	else: light[key] = value
 	_put("light", light)
 
 

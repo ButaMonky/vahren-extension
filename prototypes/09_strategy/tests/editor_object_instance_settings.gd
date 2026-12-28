@@ -24,6 +24,10 @@ func _initialize() -> void:
 	sign_def["sign"] = {"text": "宿屋", "offset": [0, -30]}
 	sign_def["children"] = [{"effect": "smoke", "when": "working"}]
 	ed.map.object_defs["test_signboard"] = sign_def
+	var lamp_def: Dictionary = (ed.map.object_defs.get("street_lamp", {}) as Dictionary).duplicate(true)
+	lamp_def["light"] = {"radius": 3, "off_when_stopped": true}
+	lamp_def.erase("children")
+	ed.map.object_defs["test_lamp_off"] = lamp_def
 	ed.map.common_object_defs = ed.map.object_defs
 	ed.set_mode("object")
 	var tool = ed.tools[ed.tool_i]
@@ -31,6 +35,7 @@ func _initialize() -> void:
 	ed.begin_edit()
 	ed.place_object("test_signboard", Vector2i(5, 5))
 	ed.place_object("tree_round", Vector2i(11, 6))
+	ed.place_object("test_lamp_off", Vector2i(14, 9))
 	ed.end_edit("試験の準備")
 	tool.object_selection.keep(ed, [0])
 	tool._update_selection_details()
@@ -49,7 +54,7 @@ func _initialize() -> void:
 		var saved: Dictionary = ed.map_for_save()
 		check("文字のある物だけ保存する", saved.objects[0].get("sign_text") == "酒場\n二階" and not saved.objects[1].has("sign_text"))
 		ed.replace_map(saved, false)
-		check("開き直しても文字が同じ", ed.map.objects.size() == 2 and ed.map.objects[0].get("sign_text", "") == "酒場\n二階")
+		check("開き直しても文字が同じ", ed.map.objects.size() == 3 and ed.map.objects[0].get("sign_text", "") == "酒場\n二階")
 	tool.object_selection.keep(ed, [0])
 	tool._update_selection_details()
 	await process_frame
@@ -74,5 +79,10 @@ func _initialize() -> void:
 	await process_frame
 	check("看板でない物には文字の欄が無い", tool._inspector.find_child("ObjectSignText", true, false) == null)
 	check("子の無い物には子の欄が無い", tool._inspector.find_child("ObjectHideChildren", true, false) == null)
+	tool.object_selection.keep(ed, [2])
+	tool._update_selection_details()
+	await process_frame
+	var lamp_stop: CheckBox = tool._inspector.find_child("ObjectStopped", true, false)
+	check("「止めている物では消す」明かりには「止めている」がある（子を出さないは無い）", lamp_stop != null and lamp_stop.text.contains("明かり") and tool._inspector.find_child("ObjectHideChildren", true, false) == null)
 	print("置いた物ごとの設定：成功 %d、失敗 %d" % [ok, ng])
 	quit(1 if ng > 0 else 0)

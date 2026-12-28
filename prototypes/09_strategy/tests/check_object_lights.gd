@@ -89,5 +89,17 @@ func _battle() -> void:
 	tent.state = "broken"
 	view.object_lights.update_lights(0.8, 0.0)
 	_check(not (rows[1][1] as Sprite2D).visible and (rows[0][1] as Sprite2D).visible, "壊れた天幕の明かりは消え、松明は点いたまま")
+	# 「止めている物では消す」明かり：置いた物の stopped で消える
+	var torch: Dictionary = rows[0][0]
+	var torch_def: Dictionary = (torch.def as Dictionary).duplicate(true)
+	torch_def.light = (torch_def.get("light", {}) as Dictionary).duplicate()
+	torch_def.light["off_when_stopped"] = true
+	torch.def = torch_def
+	torch["stopped"] = true
+	view.object_lights.update_lights(0.8, 0.0)
+	_check(not (rows[0][1] as Sprite2D).visible, "止めている松明の明かりは消える")
+	torch.erase("stopped")
+	view.object_lights.update_lights(0.8, 0.0)
+	_check((rows[0][1] as Sprite2D).visible, "止めるのをやめると点く")
 	main.queue_free()
 	await process_frame

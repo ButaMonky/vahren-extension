@@ -22,6 +22,7 @@ const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const EventRunner := preload("res://scripts/event_runner.gd")
 const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
+const ObjectStates := preload("res://scripts/object_states.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 const SiegeAI := preload("res://scripts/siege_ai.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
@@ -7567,11 +7568,17 @@ func _validate_checkpoint(state: Dictionary) -> bool:
 		var row: Variant = state.objects[i]
 		if not row is Array or row.size() != 3 or not row[0] is String or not map.object_defs.has(row[0]) \
 				or not row[1] is String or not row[2] is String \
-				or (row[2] != "" and row[2] not in Structures.CHECKPOINT_STATES) \
+				or (row[2] != "" and row[2] not in Structures.CHECKPOINT_STATES and not _known_object_state(row)) \
 				or (row[0] if row[1] == "" else row[1]) != _checkpoint_object_ids[i] \
 				or (state.version == 1 and map.object_defs[row[0]].has("hp")):
 			return false
 	return _validate_checkpoint_programs(state) and _validate_checkpoint_events(state)
+
+
+# 途中保存の物の状態が、その物（差し替えた後の物）の足せる状態か（#3121）
+func _known_object_state(row: Array) -> bool:
+	var id := String(row[0]) if String(row[1]) == "" else String(row[1])
+	return map.object_defs.has(id) and ObjectStates.known_state(map.object_defs[id], String(row[2]))
 
 
 func _validate_checkpoint_programs(state: Dictionary) -> bool:
