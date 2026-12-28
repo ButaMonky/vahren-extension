@@ -42,6 +42,8 @@ func _initialize() -> void:
 	check("置く組み物が選ばれている", tool.prefab.current == id)
 	var n: int = tool.place_prefab(Vector2i(20, 10))
 	check("置ける（%d 個）" % n, n == 5 and ed.map.objects.size() == before + 5)
+	var placed_group := String(ed.map.objects[before].get("group", ""))
+	check("置いた組み物は一組になる（%s）" % placed_group, placed_group.begins_with(id) and ed.map.objects.slice(before).all(func(o): return o.get("group", "") == placed_group))
 	var flag_ok := false
 	var stairs_dir := -1
 	for ob in ed.map.objects:

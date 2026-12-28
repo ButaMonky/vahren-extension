@@ -2,6 +2,8 @@
 # どれも一回の「元に戻す」で戻せる。動かせない・置けないときは何も変えずに理由を返す。
 extends RefCounted
 
+const Groups := preload("res://scripts/object_groups.gd")
+
 
 # 置いた物の写し（地図の番号や内部の値を除く）
 static func copy_of(ob: Dictionary) -> Dictionary:
@@ -143,6 +145,8 @@ static func paste(ed, clip: Array, anchor: Vector2i, at: Vector2i) -> Array[int]
 		ed.map.objects.append(ob)
 		placed.append(ed.map.objects.size() - 1)
 		changed.append_array(cells)
+	# 写した一組は、新しい一組にする（元の組と混ざらない）
+	Groups.renew(ed.map.objects, placed.map(func(k: int) -> Dictionary: return ed.map.objects[k]))
 	ed._after_objects(changed)
 	ed.end_edit("物を貼る")
 	return placed

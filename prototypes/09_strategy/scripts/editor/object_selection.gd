@@ -6,6 +6,7 @@ const CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 const HOVER := Color("#86f3ff")
 const SELECTED := Color("#ffd666")
 const CLICK_DISTANCE := 4.0
+const Groups := preload("res://scripts/object_groups.gd")
 const AUTO_ONLY := 4
 
 var partial := false
@@ -327,10 +328,16 @@ func _click(ed, surface, pixel: Vector2, additive := false) -> void:
 		_last_stack.clear()
 		return
 	var index := 0
-	if surface == _last_surface and pixel.distance_to(_last_click) <= CLICK_DISTANCE and hits == _last_stack and not hits.is_empty() and selected.size() == 1:
+	var same_spot: bool = surface == _last_surface and pixel.distance_to(_last_click) <= CLICK_DISTANCE and hits == _last_stack and not hits.is_empty()
+	if same_spot and selected.size() == 1:
 		index = (hits.find(selected[0])+1) % hits.size()
+	# 一組（object_groups.gd）：一打目は組の全部、同じ所でもう一度押すと、その物だけ
+	var picked: Array[int] = []
+	if not hits.is_empty():
+		if is_automatic(): picked.append(hits[index])
+		else: picked = Groups.click(ed.map.objects, hits[index], selected, same_spot)
 	selected.clear()
-	if not hits.is_empty(): selected.append(hits[index])
+	selected.append_array(picked)
 	_last_stack = hits
 	_last_surface = surface
 	_last_click = pixel

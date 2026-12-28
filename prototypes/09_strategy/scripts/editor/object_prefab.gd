@@ -7,6 +7,7 @@
 extends RefCounted
 
 const Clipboard := preload("clipboard.gd")
+const Groups := preload("res://scripts/object_groups.gd")
 const FILE := "prefabs.json"
 const FORMAT := "vahren-prefabs"
 
@@ -247,10 +248,13 @@ func place(ed, at: Vector2i) -> Array:
 	var plan := placement_plan(ed, at)
 	var skipped: int = clip.objects.size() - plan.size()
 	var changed: Array[Vector2i] = []
+	# 置いた組み物は一組にする（まとめて選ぶ・動かす・写す。当たりや壊れ方は物ごとのまま）
+	var group := Groups.new_id(ed.map.objects, current if current != "" else "g")
 	for site in plan:
 		if not site.reason.is_empty():
 			skipped += 1
 			continue
+		if plan.size() > 1: site.object["group"] = group
 		ed.map.objects.append(site.object)
 		changed.append_array(site.cells)
 		placed += 1

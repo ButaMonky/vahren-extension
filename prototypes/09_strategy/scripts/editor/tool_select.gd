@@ -4,6 +4,7 @@ extends "editor_tool.gd"
 var rect := Rect2i()
 var selection_visible := true
 const TERRAIN_CHOICES := ["四角（ドラッグ）","つながる同じ地形","地図全体の同じ地形"]
+const Groups := preload("res://scripts/object_groups.gd")
 var terrain_choice := 0
 var _previous_rect := Rect2i()
 var anchor := Vector2i.ZERO
@@ -293,6 +294,7 @@ func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
 			for c in cells: occupied[c] = true
 	var skipped := 0
 	var repeated := {}
+	var pasted: Array = []
 	var map_bounds := Rect2i(0, 0, editor.map.width, editor.map.height)
 	for item in objects:
 		if not editor.map.object_defs.has(item.id):
@@ -316,6 +318,7 @@ func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
 			skipped += 1
 			continue
 		keep.append(ob)
+		pasted.append(ob)
 		repeated[key_at_height] = true
 		if not editor.map.obj_props(ob).get("walkable", false):
 			for c in cells: occupied[c] = true
@@ -330,6 +333,7 @@ func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
 			changed[editor.map.idx(c)] = true
 	if not affected.is_empty():
 		editor.map.objects.assign(keep)
+		Groups.renew(editor.map.objects, pasted)   # 写した一組は新しい一組にする
 		editor._after_objects(affected)
 
 

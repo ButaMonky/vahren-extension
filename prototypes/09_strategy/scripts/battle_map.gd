@@ -219,6 +219,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 				ob["event_name"] = event_name
 		for flag in ["stopped", "hide_children"]:   # 子の物：止めている・子を出さない（置いた物ごと）
 			if bool(o.get(flag, false)): ob[flag] = true
+		if o.get("group") is String and String(o.group) != "":
+			ob["group"] = String(o.group)   # 一組（object_groups.gd）：まとめて選ぶための印
 		if o.get("sign_text") is String and String(o.sign_text) != "":
 			ob["sign_text"] = String(o.sign_text)   # 置いた看板ごとの文字（定義の sign の文字より先）
 		objects.append(ob)
@@ -1314,6 +1316,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 			o["sign_text"] = ob.sign_text
 		for flag in ["stopped", "hide_children"]:
 			if bool(ob.get(flag, false)): o[flag] = true
+		if String(ob.get("group", "")) != "":
+			o["group"] = ob.group
 		objs.append(o)
 	var pts := {}
 	for k in points:

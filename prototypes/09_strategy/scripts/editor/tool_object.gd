@@ -22,6 +22,7 @@ var _promote_selected: Button
 var _selection_filter: OptionButton
 const Ops := preload("object_edit_ops.gd")
 const ObjectChildren := preload("res://scripts/object_children.gd")
+const Groups := preload("res://scripts/object_groups.gd")
 var _inspector: VBoxContainer          # 選んだ物の性質の欄
 var _inspector_key: Array = []         # 欄を作ったときの選択（変わったら作り直す）
 var object_clipboard: Array = []       # 物だけの写し（Ctrl+C / Ctrl+X）
@@ -717,6 +718,36 @@ func _event_name_field(ob: Dictionary) -> void:
 	_inspector.add_child(row)
 
 
+# 一組（object_groups.gd）：選んだ物を一組にする・ほどく。一組の物は一打目で組ごと選ばれる
+func _group_fields(sel: Array) -> void:
+	var objects: Array = editor.map.objects
+	var whole := Groups.is_whole_group(objects, sel)
+	var any_group := sel.any(func(k: int) -> bool: return String(objects[k].get("group", "")) != "")
+	if not (sel.size() > 1 or any_group): return
+	var row := HBoxContainer.new()
+	if whole:
+		row.add_child(editor.make_label("一組（%d 個）" % sel.size()))
+	if sel.size() > 1 and not whole:
+		var make := Button.new()
+		make.name = "ObjectGroupMake"
+		make.text = "一組にする"
+		make.tooltip_text = "選んだ物を一組にします。一打目で組ごと選ばれ、まとめて動かす・写す・回すことができます。当たりや壊れ方は物ごとのままです"
+		make.pressed.connect(func() -> void:
+			var cur := _sel()
+			if cur.size() < 2: return
+			_after_op(Ops.set_value(editor, cur, "group", Groups.new_id(editor.map.objects), "一組にする"), cur))
+		row.add_child(make)
+	if any_group:
+		var free := Button.new()
+		free.name = "ObjectGroupFree"
+		free.text = "組をほどく"
+		free.pressed.connect(func() -> void:
+			var cur := _sel()
+			_after_op(Ops.set_value(editor, cur, "group", null, "組をほどく"), cur))
+		row.add_child(free)
+	_inspector.add_child(row)
+
+
 # 子の物（煙・明かりなど）を持つ物は、置いた物ごとに子を出さない・止めているを選べる
 func _children_fields(ob: Dictionary) -> void:
 	var specs := [["hide_children", "この物の子（煙・明かりなど）を出さない", "ObjectHideChildren"]]
@@ -784,6 +815,7 @@ func _build_inspector() -> void:
 	for k in sel: objs.append(editor.map.objects[k])
 	var first: Dictionary = objs[0]
 	_inspector.add_child(editor.make_label("選んだ物の性質（%d 個）" % objs.size()))
+	_group_fields(sel)
 	if objs.size() == 1:
 		_event_name_field(first)
 		if first.def.get("sign") is Dictionary: _sign_text_field(first)
