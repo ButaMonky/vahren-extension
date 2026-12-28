@@ -11,9 +11,11 @@ extends VBoxContainer
 const CombatSection := preload("res://scripts/editor/object_maker_combat.gd")
 const Signs := preload("res://scripts/object_signs.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
+const ImageEffects := preload("res://scripts/object_image_effects.gd")
 const SpriteTools := preload("res://scripts/editor/object_maker_sprite.gd")
 const Manage := preload("res://scripts/editor/object_maker_library.gd")
 const ChildrenSection := preload("res://scripts/editor/object_maker_children.gd")
+const EffectsSection := preload("res://scripts/editor/object_maker_effects.gd")
 const SheetTools := preload("res://scripts/editor/object_maker_sheet.gd")
 const RenderCheck := preload("res://scripts/object_render_check.gd")
 const ObjectEffects := preload("res://scripts/object_effects.gd")
@@ -78,6 +80,7 @@ var _last_audit := {}
 var _usage: Variant = null      # 物の ID → 使っている地図（開くたびに作り直す）
 var states_section              # 状態ごとの姿と移り変わりの図（object_maker_states.gd）
 var children_section            # 子の物とエフェクト（object_maker_children.gd）
+var effects_section             # 絵のエフェクト（object_maker_effects.gd）
 var sheet_tools                 # 格子のシートを分けてコマ送りにする（object_maker_sheet.gd）
 var _render_image: Array = [null, null]   # [下見の絵, その Image]（表示の検査用）
 var sprite_tools                # 絵の道具（object_maker_sprite.gd）
@@ -150,6 +153,10 @@ class ObjectPreview extends Control:
 		var tex: Texture2D = view.texture
 		if tex != null:
 			var foot: Vector2 = view.foot
+			# 重ねがけの絵のエフェクト（戦闘と同じ作り方で絵を作り直し、広げた分だけ足元をずらす）
+			var fx: Array = maker.effect_texture(tex)
+			tex = fx[0]
+			foot += Vector2(fx[1])
 			draw_texture_rect(tex, Rect2(anchor - foot * Z, tex.get_size() * Z), false)
 		# 看板の文字
 		var sign_def: Dictionary = maker.Signs.sign_of(def, {"dir": maker.sprite_tools.dir})
@@ -518,6 +525,7 @@ func setup(ed) -> void:
 	add_child(_link_dialog)
 	states_section = StatesSection.new(self)
 	children_section = ChildrenSection.new(self)
+	effects_section = EffectsSection.new(self)
 	sheet_tools = SheetTools.new(self)
 	sheet_tools.build()
 	combat_section = CombatSection.new(self)
@@ -798,6 +806,18 @@ func import_image(source: String) -> bool:
 
 var _loaded_image: Texture2D
 var _loaded_path := ""
+var _effect_textures := {}   # 下見の絵とエフェクトの組 → [Texture2D, 足元のずれ]
+
+
+# 下見の絵に、下書きの重ねがけのエフェクトをかける。戻り値 [Texture2D, 足元に足すずれ]
+func effect_texture(tex: Texture2D) -> Array:
+	if tex == null or not ImageEffects.has_effects(draft): return [tex, Vector2i.ZERO]
+	var key := "%d|%s" % [tex.get_instance_id(), str(draft.get("image_effects"))]
+	if not _effect_textures.has(key):
+		if _effect_textures.size() > 64: _effect_textures.clear()
+		var r: Array = ImageEffects.apply(tex.get_image(), ImageEffects.effects_of(draft))
+		_effect_textures[key] = [ImageTexture.create_from_image(r[0]), r[1]]
+	return _effect_textures[key]
 
 # 下見の絵：取り込んだ絵 → 物の絵（地図の定義）→ 複製元の絵。
 func preview_texture() -> Texture2D:
@@ -1266,6 +1286,7 @@ func _show_record() -> void:
 		if b: _put("above", true)
 		else: _drop("above"))
 	_light_fields()
+	effects_section.build(_form)
 	_link_section()
 	_form.add_child(_heading("体力（0 なら壊れない）"))
 	_number("ObjectMakerHp", "体力", float(draft.get("hp", 0)), 0, 99999, func(v):
