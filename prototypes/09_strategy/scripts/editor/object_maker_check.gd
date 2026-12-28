@@ -89,18 +89,33 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 		var clip := String(draft.get(key, ""))
 		if not clip.is_empty() and not clips.has(clip):
 			out.append(_p("warn", "コマ送り素材「%s」が見つかりません" % clip))
+	var custom := ObjectStates.custom_states(draft)
+	var custom_ids := custom.map(func(c: Dictionary) -> String: return c.id)
+	if draft.get("custom_states") is Array:
+		for v in draft.custom_states:
+			if not v is Dictionary or not String(v.get("id", "")) in custom_ids:
+				out.append(_p("warn", "足せる状態「%s」は読めません（id は小文字の英数字と _、決まった状態の名前と重ねない、合図は 体力の割合・天気・季節・イベント）" % (String(v.get("id", "")) if v is Dictionary else str(v))))
+	for c: Dictionary in custom:
+		if c.when == "hp" and hp <= 0:
+			out.append(_p("warn", "体力が0（壊れない）なので、体力の割合で移る「%s」は戦闘で起きません" % c.name))
+		elif c.when == "event":
+			out.append(_p("info", "「%s」はイベントから変える状態です。イベントの関数が決まるまで（#3120）は記録だけです" % c.name))
+		elif (c.when == "weather" or c.when == "season") and String(c.get(c.when, "")) == "":
+			out.append(_p("warn", "「%s」の%sが空です" % [c.name, "天気" if c.when == "weather" else "季節"]))
 	var states: Variant = draft.get("states", {})
 	if states is Dictionary:
 		for st: String in states:
-			if not st in STATES or st == "normal":
-				out.append(_p("warn", "状態「%s」は戦闘では起きません（壊れかけ・燃える・壊れた・燃え尽きた）" % st))
+			if st in custom_ids:
+				pass
+			elif not st in STATES or st == "normal":
+				out.append(_p("warn", "状態「%s」は戦闘では起きません（壊れかけ・燃える・壊れた・燃え尽きた、または足せる状態）" % st))
 			elif hp <= 0:
 				out.append(_p("warn", "体力が0（壊れない）なので、%sの姿は戦闘で使いません" % STATE_NAMES[st]))
 			elif st in ["burning", "burnt"] and not draft.get("burnable", false):
 				out.append(_p("warn", "燃えない物なので、%sの姿は使いません" % STATE_NAMES[st]))
 			var e: Variant = states[st]
 			if e is Dictionary and (e as Dictionary).has("cells") and ((e as Dictionary).cells as Array).is_empty():
-				out.append(_p("error", "%sの占めるマスが空です" % STATE_NAMES.get(st, st)))
+				out.append(_p("error", "%sの占めるマスが空です" % STATE_NAMES.get(st, ObjectStates.name_of(draft, st))))
 	var kids: Variant = draft.get("children", [])
 	if kids is Array:
 		for spec: Variant in kids:
@@ -155,7 +170,8 @@ static func state_props(draft: Dictionary, id: String, state: String, defs: Dict
 			var t: Dictionary = defs[target]
 			return {"id": target, "def": t, "state": "normal", "passable": bool(t.get("passable", true)),
 				"walkable": bool(t.get("walkable", false)), "height": int(t.get("height", 0)), "hidden": false}
-	if use_state == "normal" or int(draft.get("hp", 0)) <= 0:
+	# 足せる状態（天気・季節・イベント）は体力の無い物にもある
+	if use_state == "normal" or (int(draft.get("hp", 0)) <= 0 and use_state in ObjectStates.STATES):
 		return {"id": id, "def": draft, "state": "normal", "passable": bool(draft.get("passable", true)),
 			"walkable": bool(draft.get("walkable", false)), "height": int(draft.get("height", 0)), "hidden": false}
 	# 状態ごとの姿と性質は戦闘と同じ決まり（object_states.gd）で重ねる

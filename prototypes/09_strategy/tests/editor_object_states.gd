@@ -88,4 +88,35 @@ func _initialize() -> void:
 	maker.select_object("street_lamp")
 	await settle()
 	check("体力の無い物は通常だけ", (maker.find_child("ObjectMakerStateGraph", true, false) as Control).shown() == ["normal"])
+	# 足せる状態（#3121）：体力の無い街灯に「雪で凍る」を足し、姿を直す
+	var add: Button = maker.find_child("ObjectMakerAddState", true, false)
+	check("「状態を足す」がある", add != null)
+	var sid: String = maker.states_section.add_custom("weather")
+	await settle()
+	check("足せる状態が下書きに入る", (maker.draft.custom_states as Array).size() == 1 and maker.draft.custom_states[0].weather == "snow")
+	check("一覧に行が出る", maker.find_child("CustomState_" + sid, true, false) != null)
+	maker.states_section.set_custom(0, "name", "凍る")
+	maker.states_section.choose(sid)
+	await settle()
+	check("姿を直す欄になり、下見もその状態", maker.states_section.editing == sid and maker._preview.state == sid and maker.state_view(sid).state == sid)
+	(maker.find_child("ObjectMakerStateShape", true, false) as CheckBox).button_pressed = true
+	await settle()
+	maker.states_section.set_value(sid, "height", 3)
+	check("足せる状態の高さを変えられる", int(maker.draft.states[sid].height) == 3 and maker.state_view(sid).height == 3)
+	check("足せる状態の姿は検査で「起きません」と言わない", not maker.current_problems().any(func(p): return String(p.text).contains("戦闘では起きません")))
+	maker.states_section.set_custom(0, "when", "hp")
+	check("合図を体力の割合にすると 30% 未満", int(maker.draft.custom_states[0].below) == 30 and not maker.draft.custom_states[0].has("weather"))
+	check("体力の無い物の体力の状態は検査で知らせる", maker.current_problems().any(func(p): return String(p.text).contains("体力が0")))
+	maker.states_section.remove_custom(0)
+	check("消すとその状態の姿も消える", not maker.draft.has("custom_states") and not (maker.draft.get("states", {}) as Dictionary).has(sid))
+	maker.undo()
+	check("元に戻すで戻る", maker.draft.has("custom_states"))
+	# 明かりを「止めている」で消す
+	var stop_light: CheckBox = maker.find_child("ObjectMakerLightStoppable", true, false)
+	check("明かりの「止めている物では消す」がある", stop_light != null)
+	if stop_light != null:
+		stop_light.button_pressed = true
+		check("明かりに off_when_stopped が入る", bool(maker.draft.light.get("off_when_stopped", false)))
+		stop_light.button_pressed = false
+		check("外すと欄が消える", not (maker.draft.light as Dictionary).has("off_when_stopped"))
 	await finish("物の状態ごとの姿")

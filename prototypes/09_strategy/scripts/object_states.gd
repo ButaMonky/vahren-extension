@@ -8,11 +8,91 @@ extends RefCounted
 #   書ける項目：image・foot（絵）、height・passable・walkable・cells・footing・move_cost（性質）、light など定義の項目。
 #   壊れた姿は、前からある broken（性質だけ）を先に重ね、その上に states.broken、燃え尽きたなら states.burnt を重ねる。
 #   燃え尽きたの指定が無ければ、壊れたと同じ姿。状態の絵が無ければ、決まった作り方（暗くする・瓦礫）で作る。
+#   足せる状態（定義の custom_states、#3121）：作る人が名前を付けて足す状態。姿と性質は同じ states[id] に書く。
+#     "custom_states": [{"id": "fallen", "name": "倒木", "when": "hp", "below": 30},
+#                       {"id": "frozen", "name": "凍る", "when": "weather", "weather": "snow"},
+#                       {"id": "melted", "name": "溶ける", "when": "season", "season": "summer"},
+#                       {"id": "open", "name": "開く", "when": "event"}]
+#     hp：体力の割合（%。damaged_at と同じ書き方）が below を下回ったら（壊れかけより低い割合なら、壊れかけより先にこちら）。燃える・壊れたが勝つ。
+#     weather・season：その天気・季節の間（体力の状態が「通常」のときだけ。体力の無い物にも効く）。
+#     event：イベントから変えるときだけ（#3120 で関数が決まるまでは、記録だけ）。
 
 const STATES := ["normal", "damaged", "burning", "broken", "burnt"]
 const NAMES := {"normal": "通常", "damaged": "壊れかけ", "burning": "燃える", "broken": "壊れた", "burnt": "燃え尽きた"}
 const SHAPE_KEYS := ["height", "passable", "walkable", "cells", "footing", "move_cost"]
 const DEFAULT_BROKEN := {"passable": true, "walkable": false, "height": 0}
+const CUSTOM_WHEN := ["hp", "weather", "season", "event"]
+const CUSTOM_WHEN_NAMES := {"hp": "体力の割合", "weather": "天気", "season": "季節", "event": "イベントから"}
+
+
+# 足せる状態の一覧（形の正しいものだけ。id は英数字と _、決まった状態の名前とは重ねない）
+static func custom_states(def: Dictionary) -> Array:
+	var out: Array = []
+	var raw: Variant = def.get("custom_states")
+	if not raw is Array: return out
+	var seen := {}
+	for v in raw:
+		if not v is Dictionary: continue
+		var id := String(v.get("id", ""))
+		if not valid_custom_id(id) or seen.has(id): continue
+		var when := String(v.get("when", "event"))
+		if not when in CUSTOM_WHEN: continue
+		seen[id] = true
+		var c := {"id": id, "name": String(v.get("name", id)) if String(v.get("name", "")) != "" else id, "when": when}
+		match when:
+			"hp": c["below"] = clampf(float(v.get("below", 30)) if (v.get("below") is float or v.get("below") is int) else 30.0, 1.0, 99.0)
+			"weather": c["weather"] = String(v.get("weather", ""))
+			"season": c["season"] = String(v.get("season", ""))
+		out.append(c)
+	return out
+
+
+static func valid_custom_id(id: String) -> bool:
+	if id == "" or id in STATES or id.length() > 32: return false
+	for ch in id:
+		if not (ch == "_" or (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9")): return false
+	return true
+
+
+# 状態の表示の名前（決まった状態か、足せる状態の名前）
+static func name_of(def: Dictionary, st: String) -> String:
+	if NAMES.has(st): return NAMES[st]
+	for c in custom_states(def):
+		if c.id == st: return c.name
+	return st
+
+
+# 保存・巻き戻しで読んでよい状態の名前か（決まった状態か、その物の足せる状態）
+static func known_state(def: Dictionary, st: String) -> bool:
+	if st == "" or st in STATES: return true
+	return custom_states(def).any(func(c: Dictionary) -> bool: return c.id == st)
+
+
+# 体力の割合で決まる状態：今の状態（normal・damaged）より低い割合の足せる状態があれば、いちばん低い割合のもの
+static func hp_state(def: Dictionary, ratio: float, st: String, damaged_at: float) -> String:
+	if st != "normal" and st != "damaged": return st
+	var best := st
+	var best_at := damaged_at if st == "damaged" else 2.0
+	for c in custom_states(def):
+		if c.when != "hp": continue
+		var at: float = float(c.below) / 100.0
+		if ratio < at and at < best_at:
+			best = c.id
+			best_at = at
+	return best
+
+
+# 天気・季節で決まる状態（無ければ ""）。並べた順に最初に合うもの
+static func env_state(def: Dictionary, weather: String, season: String) -> String:
+	for c in custom_states(def):
+		if c.when == "weather" and String(c.weather) != "" and c.weather == weather: return c.id
+		if c.when == "season" and String(c.season) != "" and c.season == season: return c.id
+	return ""
+
+
+# 天気・季節で決まる足せる状態を持つ物か（体力の無い物も戦闘中に見る）
+static func has_env_states(def: Dictionary) -> bool:
+	return custom_states(def).any(func(c: Dictionary) -> bool: return c.when == "weather" or c.when == "season")
 
 
 # 置いた物の今の姿の名前（燃えながら壊れた物は burnt）

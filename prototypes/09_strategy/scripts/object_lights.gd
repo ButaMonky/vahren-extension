@@ -1,5 +1,6 @@
 # 物の明かり（定義の light）。マップギミックの「画面の暗さ」で暗くした戦場で、物のまわりを足し算の光で照らす。
-#   light = {"radius": 照らす半径（マス）, "color": "#ffc870", "strength": 0〜1, "flicker": ゆらぎ 0〜1, "height": 光の高さ（px）}
+#   light = {"radius": 照らす半径（マス）, "color": "#ffc870", "strength": 0〜1, "flicker": ゆらぎ 0〜1, "height": 光の高さ（px）,
+#            "off_when_stopped": true なら、地図で「止めている」にした物の明かりは消える（消した街灯・閉めた店）}
 #   壊れた物の明かりは消える。差し替えで明かりの無い物に変わった時も消える。昼（暗さ 0）は何も描かない。
 # 光は暗さの掛からない層（CanvasLayer 1）に、地図と同じ座標で描く。物ごとに1枚の丸い絵を足すだけなので数百個でも軽い。
 extends Node2D
@@ -22,7 +23,13 @@ static func light_of(def: Dictionary) -> Dictionary:
 	var radius := _num(raw.get("radius"), 3.0, 0.25, 32.0)
 	return {"radius": radius, "color": Color.from_string(str(raw.get("color", "#ffc870")), Color("#ffc870")),
 		"strength": _num(raw.get("strength"), 0.8, 0.0, 1.0), "flicker": _num(raw.get("flicker"), 0.0, 0.0, 1.0),
-		"height": _num(raw.get("height"), 16.0, -256.0, 1024.0)}
+		"height": _num(raw.get("height"), 16.0, -256.0, 1024.0), "off_when_stopped": bool(raw.get("off_when_stopped", false))}
+
+
+# 地図で「止めている」を選べる明かりか
+static func stoppable(def: Dictionary) -> bool:
+	var raw: Variant = def.get("light")
+	return raw is Dictionary and bool((raw as Dictionary).get("off_when_stopped", false))
 
 
 static func _num(value: Variant, fallback: float, lo: float, hi: float) -> float:
@@ -138,6 +145,7 @@ func update_lights(darkness: float, time: float) -> void:
 		var s: Sprite2D = row[1]
 		var light := light_of(ob.def)
 		if light.is_empty() or String(ob.get("state", "")) == "broken" or view.sim.map.hidden_in_editor(ob) \
+				or (bool(light.off_when_stopped) and bool(ob.get("stopped", false))) \
 				or (ob.has("_parent") and not ObjectChildren.visible(ob, darkness)):
 			s.visible = false
 			continue
