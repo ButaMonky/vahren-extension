@@ -33,7 +33,12 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 			spd *= swept;
 		}
 	}
-	if (!u.fly) {
+	// 橋の下（#49）では下の面の重さ・速さを使う（下を通れる橋が無ければ under_k はいつも -1）
+	const int under_k = u.lv == 2 && has_under() ? under_of[c] : -1;
+	if (under_k >= 0 && !u.fly) {
+		const size_t at = (size_t)under_k * under_nm + (u.mt < under_nm ? u.mt : 0);
+		spd *= 10.0f / (float)under_cost[at] * under_speed[at];
+	} else if (!u.fly) {
 		if (const MoveLayer *L = layer(u.mt)) {
 			spd *= 10.0f / (float)L->cost[c] * L->speed[c];
 		} else {
@@ -49,7 +54,8 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	}
 	int nc = cidx(np);
 	if (nc != c && !u.fly) {
-		int up = hts[nc] - hts[c];
+		// 橋の上と下（#49）：下を通れるマスに出入りするときだけ、立つ面の高さの差を使う
+		int up = has_under() && (under_of[c] >= 0 || under_of[nc] >= 0) ? rise_to(u, c, nc) : hts[nc] - hts[c];
 		if (up > 0) {
 			np = u.pos + dir * (step_len * rules.uphill_speed);
 		} else if (up < 0) {
@@ -57,24 +63,31 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 		}
 		nc = cidx(np);
 	}
-	if (step_ok(u, c, nc)) {
+	if (const int lv = try_step(u, c, nc); lv >= 0) {
 		u.pos = np;
+		u.lv = (uint8_t)lv;
 		return;
 	}
 	// 壁沿いに滑る
 	if (std::fabs(dir.x) > 0.2f) {
 		Vec2 ap = u.pos + Vec2(dir.x > 0 ? step_len : -step_len, 0.0f);
 		int ac = cidx(ap);
-		if (in_map(ap) && step_ok(u, c, ac)) {
-			u.pos = ap;
-			return;
+		if (in_map(ap)) {
+			if (const int lv = try_step(u, c, ac); lv >= 0) {
+				u.pos = ap;
+				u.lv = (uint8_t)lv;
+				return;
+			}
 		}
 	}
 	if (std::fabs(dir.y) > 0.2f) {
 		Vec2 ap = u.pos + Vec2(0.0f, dir.y > 0 ? step_len : -step_len);
 		int ac = cidx(ap);
-		if (in_map(ap) && step_ok(u, c, ac)) {
-			u.pos = ap;
+		if (in_map(ap)) {
+			if (const int lv = try_step(u, c, ac); lv >= 0) {
+				u.pos = ap;
+				u.lv = (uint8_t)lv;
+			}
 		}
 	}
 }
@@ -125,8 +138,8 @@ void Battle::separate() {
 }
 
 void Battle::push_pair(Unit &a, Unit &b) {
-	if (a.fly != b.fly || !a.alive || !b.alive || a.fixed || b.fixed) {
-		return;   // 建物は押し合わない（建物のマスはもともと通れない）
+	if (a.fly != b.fly || !a.alive || !b.alive || a.fixed || b.fixed || split_layers(a, b)) {
+		return;   // 建物は押し合わない（建物のマスはもともと通れない）。橋の上と橋の下も押し合わない（#49）
 	}
 	Vec2 d = b.pos - a.pos;
 	// 押し合いは押し合いの半径（#1990。書いていなければ radius）で見る。
@@ -181,8 +194,9 @@ void Battle::try_move(Unit &u, Vec2 p) {
 	}
 	int c = cidx(u.pos);
 	int nc = cidx(p);
-	if (step_ok(u, c, nc)) {
+	if (const int lv = try_step(u, c, nc); lv >= 0) {
 		u.pos = p;
+		u.lv = (uint8_t)lv;
 	}
 }
 

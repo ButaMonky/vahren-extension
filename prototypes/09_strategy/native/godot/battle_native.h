@@ -173,6 +173,25 @@ public:
 		std::vector<uint8_t> c(cover.ptr(), cover.ptr() + cover.size());
 		battle.set_shot_grid(b, c);
 	}
+	// 橋の上と下の足場（#49、scripts/object_under.gd が作る）。cells が空なら「無し」。並びは battle_core.h の set_under_grid。
+	void set_under_grid(const PackedInt32Array &cells, const PackedInt32Array &heights, int nm,
+			const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
+		std::vector<int> c(cells.ptr(), cells.ptr() + cells.size());
+		std::vector<int> h(heights.ptr(), heights.ptr() + heights.size());
+		std::vector<uint8_t> w(walk.ptr(), walk.ptr() + walk.size());
+		std::vector<int> k(cost.ptr(), cost.ptr() + cost.size());
+		std::vector<float> s(speed.ptr(), speed.ptr() + speed.size());
+		battle.set_under_grid(c, h, nm, w, k, s);
+	}
+	int get_under_count() const { return battle.under_count(); }
+	// ユニットごとの lv（0 = ふつう、1 = 下を通れる橋の上、2 = 橋の下。#49）
+	PackedByteArray get_unit_layers() const {
+		PackedByteArray a;
+		a.resize(battle.units.size());
+		uint8_t *w = a.ptrw();
+		for (size_t i = 0; i < battle.units.size(); i++) w[i] = battle.units[i].lv;
+		return a;
+	}
 	void set_gate_cells(const PackedInt32Array &cells, const PackedInt32Array &teams) {
 		std::vector<int> c(cells.size()), t(teams.size());
 		for (int i = 0; i < cells.size(); i++) c[i] = cells[i];

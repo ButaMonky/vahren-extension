@@ -341,6 +341,12 @@ struct BattleCheckpoint {
 		}
 		// 物が弾を止める・守るマス（#3117・#3118）。版35の末尾に足しただけ（版は上げない）。
 		if (io.version >= 35) io(b.shot_block, b.shot_cover);
+		// 橋の上と下の足場（#49）：下の面の元の値とユニットの lv。版35の末尾に足しただけ（版は上げない）。
+		//   道の下ごしらえ（under_of・under_edges）は読んだ後に build_under で作り直す。
+		if (io.version >= 35) {
+			io(b.under_cells, b.under_h, b.under_nm, b.under_walk, b.under_cost, b.under_speed, b.under_fall_pending);
+			for (auto &u : b.units) io(u.lv);
+		}
 	}
 
 	struct Writer {
@@ -499,6 +505,18 @@ struct BattleCheckpoint {
 				|| b.step_limit.size() != b.drop_limit.size()
 				|| b.step_limit.size() > b.extra.size() + 2
 				|| std::any_of(b.move_cost.begin(), b.move_cost.end(), bad_cost)) return false;
+		// 橋の下の面（#49）：マスは昇順で重ならない・並びの長さが合う・lv は 0〜2
+		const size_t under_n = b.under_cells.size();
+		if (b.under_h.size() != under_n || b.under_nm < 0 || b.under_nm > 64
+				|| b.under_walk.size() != under_n * (size_t)b.under_nm || b.under_cost.size() != under_walk_size(b)
+				|| b.under_speed.size() != under_walk_size(b) || (under_n > 0 && b.under_nm < 1)) return false;
+		for (size_t k = 0; k < under_n; k++) {
+			const int c = b.under_cells[k];
+			if (c < 0 || (size_t)c >= cells || (k > 0 && c <= b.under_cells[k - 1]) || bad_height(b.under_h[k])) return false;
+		}
+		if (std::any_of(b.under_cost.begin(), b.under_cost.end(), bad_cost)) return false;
+		for (float v : b.under_speed) if (!std::isfinite(v) || v < 0.0f) return false;
+		for (const Unit &u : b.units) if (u.lv > 2) return false;
 		for (const MoveLayer &layer : b.extra) {
 			if (!grid(layer.walk) || !grid(layer.cost) || !grid(layer.speed)
 					|| std::any_of(layer.cost.begin(), layer.cost.end(), bad_cost)) return false;
@@ -792,7 +810,10 @@ struct BattleCheckpoint {
 		b.a_g.assign(cells, 0);
 		b.a_next.assign(cells, -1);
 		b.a_seen.assign(cells, 0);
+		b.build_under();   // 橋の下の面（#49）の番号・道（無ければ何もしない）
 	}
+
+	static size_t under_walk_size(const Battle &b) { return b.under_cells.size() * (size_t)std::max(0, b.under_nm); }
 };
 
 std::vector<uint8_t> Battle::capture_checkpoint() const {
@@ -903,6 +924,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	}
 	// 物が弾を止める・守るマス（#3117・#3118）がある戦闘も版35で保存し、その欄を書く。
 	if (!shot_block.empty() || !shot_cover.empty()) writer.version = 35;
+	// 橋の上と下の足場（#49）がある戦闘も版35で保存し、その欄を書く。
+	if (!under_cells.empty()) writer.version = 35;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};

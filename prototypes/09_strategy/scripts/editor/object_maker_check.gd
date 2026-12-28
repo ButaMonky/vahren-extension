@@ -5,8 +5,27 @@
 extends RefCounted
 
 const ObjectStates := preload("res://scripts/object_states.gd")
+const ObjectUnder := preload("res://scripts/object_under.gd")   # 下をくぐれる物（#49）
 const STATES := ObjectStates.STATES
 const STATE_NAMES := ObjectStates.NAMES
+
+
+# 下をくぐれる（under、#49）の設定が効くか。足場が無い・どのマスの足場も下のすき間より低いなら知らせる
+static func _check_under(draft: Dictionary, cells: Array, out: Array) -> void:
+	var clearance := ObjectUnder.clearance_of(draft.get("under"))
+	if clearance < 0: return
+	var whole := bool(draft.get("walkable", false))
+	var top := -1
+	var footing: Variant = draft.get("footing", {})
+	for c: Variant in cells:
+		if not c is Array or (c as Array).size() < 2: continue
+		var v: Variant = (footing as Dictionary).get("%d,%d" % [int(c[0]), int(c[1])]) if footing is Dictionary else null
+		if v is int or v is float: top = maxi(top, int(v))
+		elif whole and not v is String: top = maxi(top, int(draft.get("height", 0)))
+	if top < 0:
+		out.append(_p("warn", "上に乗れる足場が無いので、「下をくぐれる」は効きません"))
+	elif top < clearance:
+		out.append(_p("warn", "足場がいちばん高い所でも %d で、下のすき間 %d より低いので、どのマスも下をくぐれません（足場を高くするか、すき間を小さくしてください）" % [top, clearance]))
 
 
 # draft：編集中の定義。id：その ID。defs：ID → 定義（編集中の世界と地図の定義を合わせたもの）。
@@ -82,6 +101,7 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 	if draft.get("walkable", false) and int(draft.get("height", 0)) <= 0 and int(draft.get("lift", 0)) <= 0:
 		# 高さ0の足場は、水など通れない地形の上を歩けるようにする（橋・渡り板）。間違いではないので案内だけ
 		out.append(_p("info", "高さ0の足場は、水など通れない地形の上を歩けるようにします（橋・渡り板）。周りより高い所に乗せるなら高さを上げてください"))
+	_check_under(draft, cells, out)
 	if String(draft.get("gate", "")) == "own":
 		out.append(_p("info", "「味方だけ通れる」門は、地図に置いたときの持ち主（青・赤）で決まります。持ち主がいなければ誰も通れません"))
 	for key in ["anim", "break_anim"]:

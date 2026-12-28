@@ -515,6 +515,8 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	}
 	tick++;
 	double t0 = now_us();
+	// ⓪ 下を通れる橋（#49）が壊れたら、橋の上にいた兵を落とす（battle_under.cpp）
+	if (under_fall_pending) resolve_under_falls();
 	// ① 近くの敵を探すための升目を作り直す（battle_unit.cpp）
 	build_grid();
 	double t1 = now_us();

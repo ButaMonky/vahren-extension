@@ -278,7 +278,7 @@ int SpriteBatcher::bar_capacity() const {
 
 // ユニットの体の真ん中あたりの画面の位置（攻撃の線の端）
 void SpriteBatcher::body_xy(const vx::Unit &u, float &x, float &y) const {
-	float gh = ground_at(u.pos.x, u.pos.y);
+	float gh = unit_ground(u);
 	x = (u.pos.x - u.pos.y) * hw + off_x;
 	y = (u.pos.x + u.pos.y) * hh - gh * step_px + off_y - (u.fly ? 14.0f : 0.0f);
 	int ki = unit_kind[u.type * 2 + (u.team & 1)];
@@ -378,6 +378,15 @@ int SpriteBatcher::fill_minimap(RID mm, Vector2 origin, float k, float scale, Ve
 	rs->multimesh_set_buffer(mm, mini_buf);
 	rs->multimesh_set_visible_instances(mm, count);
 	return count;
+}
+
+// ユニットの足元の高さ。橋の下（#49、lv 2）にいるときは橋の上の面ではなく下の面の高さ（平ら）
+float SpriteBatcher::unit_ground(const vx::Unit &u) const {
+	if (u.lv == 2 && battle.is_valid()) {
+		const int h = battle->core().under_height_at(u.pos);
+		if (h >= 0) return (float)h;
+	}
+	return ground_at(u.pos.x, u.pos.y);
 }
 
 // 描画側（battle_view.gd の renderer.ground_at）と同じ計算：上の角と下の角を結ぶ線で2枚の三角形に分ける
@@ -484,7 +493,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		if (!u.alive && motion_parts.find((int)i) == motion_parts.end()) {
 			continue;
 		}
-		float gh = ground_at(u.pos.x, u.pos.y);
+		float gh = unit_ground(u);
 		px_[i] = (u.pos.x - u.pos.y) * hw + off_x;
 		py_[i] = (u.pos.x + u.pos.y) * hh - gh * step_px + off_y;
 		if (px_[i] < cx0 - 64 || px_[i] > cx1 + 64 || py_[i] < cy0 - 32 || py_[i] > cy1 + 140) {

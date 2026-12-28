@@ -16,6 +16,7 @@ bool Battle::melee_walker(const Unit &u) const {
 
 void Battle::build_grid() {
 	std::fill(head.begin(), head.end(), -1);
+	const bool layered = has_under();   // 下を通れる橋（#49）があるときだけ、橋の上か下かを決め直す
 	for (int i = (int)units.size() - 1; i >= 0; i--) {   // 逆順に入れると、区画の中は id の小さい順に並ぶ
 		Unit &u = units[i];
 		if (!u.alive) {
@@ -24,7 +25,12 @@ void Battle::build_grid() {
 		int g = cidx(u.pos);
 		next[i] = head[g];
 		head[g] = i;
-		u.h = hts[g];
+		if (layered && (under_of[g] >= 0 || u.lv != 0)) {
+			settle_layer(u, g, u.h);
+			u.h = floor_h(u, g);
+		} else {
+			u.h = hts[g];
+		}
 	}
 }
 
@@ -37,7 +43,9 @@ bool Battle::needs_live_target(const Unit &u) const {
 
 // 狙ってよい敵か（nearest_enemy と、動き方 classic の戦場全体の探し方 nearest_enemy_field で同じ決まりを使う）。
 bool Battle::enemy_candidate(const Unit &u, const Unit &o, bool needs_live) const {
+	// 橋の上と橋の下（#49）の敵は、近接の兵は狙わない（届かない）。遠くから撃つ兵は狙える
 	return o.team != u.team && (!needs_live || o.alive) && (!o.fixed || o.auto_target || ordered_target(u, o))
+			&& (!split_layers(u, o) || types[u.type].ranged)
 			&& (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))
 			&& !untargetable(o) && leash_allows(u, o);
 }

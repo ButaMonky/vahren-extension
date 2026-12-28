@@ -68,7 +68,9 @@ std::vector<Vec2> Battle::find_path(int sx, int sy, int gx, int gy, bool fly) {
 }
 
 // 動き方 mt で道を探す（A*。行き先から逆向き）
-std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, int team) {
+// 下を通れる橋（#49）のある地図では、橋の下の面を W×H の後ろの番号の「面」として一緒にたどる
+// （ふつうのマスは今までと同じ下ごしらえ in_nb を使う。下の面とその出入り口だけが battle_under.cpp の表）。
+std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, int team, bool start_under, int goal_under) {
 	std::vector<Vec2> out;
 	if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) {
 		return out;
@@ -76,17 +78,39 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 	const MoveLayer *L = layer(mt);
 	const std::vector<int> &nb = L ? L->in_nb : in_nb[mt == 1 ? 1 : 0];
 	const std::vector<int> &cost = L ? L->in_cost : in_cost[mt == 1 ? 1 : 0];
+	const int WH = W * H;
+	// 下の面を調べるか（地図に下を通れる橋があり、飛ばない動き方のとき）
+	const UnderEdges *under = has_under() && mt != 1 && mt < (int)under_edges.size() ? &under_edges[mt] : nullptr;
 	int si = sy * W + sx;
+	if (under && start_under && under_of[si] >= 0) si = WH + under_of[si];
+	const int sc = node_cell(si);
 	int gi = nearest_open(gy * W + gx, L ? mt : (mt == 1 ? 1 : 0));
 	if (gi<0) return out;
 	a_stamp++;
 	heap.clear();
-	a_seen[gi] = a_stamp;
-	a_g[gi] = 0;
-	a_next[gi] = -1;
-	heap_push(((int64_t)octile(gi, si) << 20) | gi);
+	// 行き先の面（下を通れるマスなら、橋の上・下のどちらか、または両方）を入れる
+	const auto seed = [&](int node) {
+		a_seen[node] = a_stamp;
+		a_g[node] = 0;
+		a_next[node] = -1;
+		heap_push(((int64_t)octile(node_cell(node), sc) << 20) | node);
+	};
+	const int gk = under ? under_of[gy * W + gx] : -1;
+	const bool low_goal = gk >= 0 && goal_under != 0 && under_walk_at(gk, mt);
+	if (!low_goal || goal_under != 1) seed(gi);
+	if (low_goal) seed(WH + gk);
 	int expanded = 0;
 	bool found = false;
+	// from から i へ進む道を、今の i の道に足して覚える
+	const auto relax = [&](int i, int from, int step_cost) {
+		const int ng = a_g[i] + step_cost;
+		if (a_seen[from] != a_stamp || ng < a_g[from]) {
+			a_seen[from] = a_stamp;
+			a_g[from] = ng;
+			a_next[from] = i;
+			heap_push(((int64_t)(ng + octile(node_cell(from), sc)) << 20) | from);
+		}
+	};
 	while (!heap.empty() && expanded < 20000) {
 		int64_t key = heap_pop();
 		int i = (int)(key & 0xFFFFF);
@@ -95,7 +119,15 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 			break;
 		}
 		expanded++;
-		int gcur = a_g[i];
+		if (i >= WH) {
+			// 橋の下の面：入って来られる面（下の面・橋の外のマス）から
+			const int k = i - WH;
+			for (int d = 0; d < 8; d++) {
+				const int from = under->in_nb[(size_t)k * 8 + d];
+				if (from >= 0) relax(i, from, under->in_cost[(size_t)k * 8 + d]);
+			}
+			continue;
+		}
 		for (int k = 0; k < 8; k++) {
 			int from = nb[i * 8 + k];
 			if (from < 0) {
@@ -105,20 +137,20 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 			if (team >= 0 && mt != 1 && is_gate(i) && gate_team[i] != team) {
 				continue;
 			}
-			int ng = gcur + cost[i * 8 + k];
-			if (a_seen[from] != a_stamp || ng < a_g[from]) {
-				a_seen[from] = a_stamp;
-				a_g[from] = ng;
-				a_next[from] = i;
-				heap_push(((int64_t)(ng + octile(from, si)) << 20) | from);
-			}
+			relax(i, from, cost[i * 8 + k]);
+		}
+		if (under && under_near[i] && !(team >= 0 && is_gate(i) && gate_team[i] != team)) {
+			// 橋の下の面から出て来られるマス
+			auto it = std::lower_bound(under->exits.begin(), under->exits.end(), std::array<int, 3>{ i, -1, -1 });
+			for (; it != under->exits.end() && (*it)[0] == i; ++it) relax(i, (*it)[1], (*it)[2]);
 		}
 	}
 	if (!found) {
 		return out;
 	}
 	for (int i = a_next[si]; i >= 0; i = a_next[i]) {
-		out.emplace_back((float)(i % W) + 0.5f, (float)(i / W) + 0.5f);
+		const int c = node_cell(i);
+		out.emplace_back((float)(c % W) + 0.5f, (float)(c / W) + 0.5f);
 	}
 	return out;
 }

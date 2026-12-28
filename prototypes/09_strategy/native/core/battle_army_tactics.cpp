@@ -212,7 +212,7 @@ void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing) {
 		goal.y = std::clamp(goal.y, 0.01f, (float)H - 0.01f);
 		const int s = cidx(u.pos), g = cidx(goal);
 		UnitMoveState &m = u.mv;
-		m.march_path = u.fly ? std::vector<Vec2>{} : find_path_mt(s % W, s / W, g % W, g / W, u.mt, u.team);
+		m.march_path = u.fly ? std::vector<Vec2>{} : find_path_mt(s % W, s / W, g % W, g / W, u.mt, u.team, u.lv == 2);
 		m.march_i = 0;
 		m.march_goal = goal;
 		m.march_waiting = false;
