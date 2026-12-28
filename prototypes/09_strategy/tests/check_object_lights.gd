@@ -119,5 +119,17 @@ func _battle() -> void:
 	view.object_lights.update_lights(0.8, 0.0)
 	_check(not (glows[0][1] as Sprite2D).visible, "壊れると光の絵も消える")
 	torch.erase("state")
+	# 動きのある場面の光：look.fps で光の絵のコマを替える
+	var f2 := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	f2.fill(Color(0.2, 0.4, 1, 1))
+	torch.def["_glow_frames"] = [glow_img, f2]
+	torch.def.look["glow_when"] = "always"
+	torch.def.look["fps"] = 2.0
+	view.object_lights.rebuild()
+	glows = view.object_lights._glows
+	view.object_lights.update_lights(0.0, 0.1)
+	var first: Texture2D = (glows[0][1] as Sprite2D).texture
+	view.object_lights.update_lights(0.0, 0.6)
+	_check((glows[0][1] as Sprite2D).texture != first, "光の絵のコマが時間で替わる")
 	main.queue_free()
 	await process_frame

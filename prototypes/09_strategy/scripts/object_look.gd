@@ -1,7 +1,8 @@
 # 物の「見た目の場面」（定義の look）：物の絵をカットエディター（AviUtl2 のように作った演出の編集画面）の場面に置き、
 # 図形・テキスト・画像のレイヤー、フィルタ効果、合成モードを重ねて見た目を作る。作るのも描くのもカットエディターの部品。
 #   look = {"scene": 場面のファイル（世界のフォルダから）, "base": 元の絵（世界のフォルダから）,
-#           "glow": 加算のレイヤーだけを描いた絵（無ければ省く）, "glow_when": "always"（いつも）か "dark"（暗いときだけ）}
+#           "glow": 加算のレイヤーだけを描いた絵（無ければ省く）, "glow_when": "always"（いつも）か "dark"（暗いときだけ）,
+#           動きのある場面だけ "frames": コマ数, "fps": 速さ, "glow_frames": [光の絵のコマ]（物の絵の動きは台帳の anims の <ID>_look）}
 #   保存のときに場面を一度だけ描いて（cutscene_frame_render.gd）、物の絵（image）と光の絵（glow）にする。
 #   戦闘は焼いた絵を読むだけなので、重さは今までと同じ。加算のレイヤーは明かりと同じ足し算の層で重ねる（object_lights.gd）。
 #   場面の枠は「元の絵の大きさ＋まわりの余白」。元の絵の中央が枠の中央で、足元の点は余白の分だけずれる。
@@ -69,6 +70,7 @@ static func glow_tracks(scene: Dictionary) -> Array:
 
 
 # 読み込み：光の絵を def._glow_img に入れる（Library.prepare_def から）
+# 動きのある場面は、光の絵のコマを def._glow_frames（[Image, ...]）にも入れる（速さは look.fps）
 static func load_glow(def: Dictionary, folder: String, loader: Callable) -> void:
 	var look := look_of(def)
 	if look.is_empty() or String(look.get("glow", "")) == "": return
@@ -76,3 +78,12 @@ static func load_glow(def: Dictionary, folder: String, loader: Callable) -> void
 	if not FileAccess.file_exists(path): return
 	var img: Image = loader.call(path)
 	if img != null and not img.is_empty(): def["_glow_img"] = img
+	var frames: Variant = look.get("glow_frames")
+	if frames is Array and (frames as Array).size() >= 2:
+		var out: Array = []
+		for f: Variant in frames:
+			var p := resolve(folder, String(f))
+			var fi: Image = loader.call(p) if FileAccess.file_exists(p) else null
+			if fi == null or fi.is_empty(): return   # 一枚でも欠けたら止まった光にする
+			out.append(fi)
+		def["_glow_frames"] = out
