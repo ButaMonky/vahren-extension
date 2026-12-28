@@ -43,7 +43,7 @@
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
 | `battle_under.cpp` | 橋の上と下の足場（下を通れる橋、#49）。下を通れるマスだけに「下の面」を持たせ、ユニットの lv（0 ふつう・1 橋の上・2 橋の下）を決める。橋の上と下は直接つながず、押し合い・近接の攻撃もしない。橋が壊れたときの落ち方。下の面の区域の番号（下の面でつながる区域は同じ番号）。立つ面が隊長と違う兵が隊長の面まで歩く道（Ex）。決まりはファイルの頭 | `set_under_grid`・`step_layer`・`build_under`・`build_under_regions`・`follow_leader_face`・`resolve_under_falls` |
-| `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。橋の下の兵は地面の高さから撃ち、橋の上と下の間は橋の板が止める（#49）。CPU の弓が狙いを決めるときに線を1本見る（止まるなら線の通る敵へ）。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`shot_block_distance`・`shot_block_units`・`aim_line_clear`・`shot_cover_factor` |
+| `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。橋の下の兵は地面の高さから撃ち、橋の上と下の間は橋の板が止める（#49。貫通・跳ね返りの弾は撃った時の高さと面を持つ）。CPU の遠くへ撃つ兵（複数の技・原作式の技の兵も）が狙いを決めるときに線を1本見る（止まるなら線の通る敵へ）。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`shot_block_distance`・`shot_block_units`・`aim_lines`・`aim_line_clear`・`shot_cover_factor` |
 | `battle_combat.h`・`battle_combat*.cpp` | **能力の計算の型**（ステータスとダメージの式）。`_ex`＝今の Ex 式、`_vt`＝原作式。本体は型に「ダメージは？」「行動の回か？」と聞く | `Battle::combat` |
 | `battle_damage.cpp` | 攻撃の当たり（`attack`）、原作式の能力の細かい計算（vt_*）、倒れる | `attack`・`vt_damage_of` |
 | `battle_effects.cpp` | 効果（毒・速さ上げなど時間で消える状態） | `apply_effect`・`update_effects` |
