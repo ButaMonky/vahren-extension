@@ -75,11 +75,18 @@ func _initialize() -> void:
 	maker.look_section.frames_box.value = 0
 	await maker.look_section.bake()
 	check("0 コマに戻すと止まった絵（動きを外す）", not maker.draft.has("anim") and not maker.draft.look.has("glow_frames"))
+	# 場面より前から動きのある物：止まった絵に焼くと前の動きを外し、場面を外すと戻す
+	maker.draft["anim"] = "old_loop"
+	maker.look_section.frames_box.value = 0
+	await maker.look_section.bake()
+	check("前の動きがあっても、止まった絵に焼くと動きを外す", not maker.draft.has("anim") and maker.draft.look.get("base_anim") == "old_loop")
 	maker.look_section.close()
 	maker.look_section.set_glow_when("dark")
 	check("光をいつ出すかを変えられる", maker.draft.look.glow_when == "dark")
 	maker.look_section.remove()
 	check("場面を外すと元の絵と足元に戻る", not maker.draft.has("look") and maker.draft.foot == [int(foot_before[0]), int(foot_before[1])] and String(maker.draft.image).ends_with("street_lamp.png"))
+	check("場面を外すと前の動きに戻る", maker.draft.get("anim") == "old_loop")
+	maker.draft.erase("anim")
 	# 向き・状態ごとの場面：壊れた姿の場面を作ると、状態の絵（states.broken）に焼く
 	maker.draft["hp"] = 10
 	maker.draft["directional"] = true

@@ -524,6 +524,9 @@ func _process(delta: float) -> void:
 				Audio.se_classic(String(ev["name"]))
 			"object_sound":
 				Audio.se(String(ev["name"]))   # 物に当たった音（定義の hit_sound）
+			"object_hit":
+				# 当たると光る・揺れる（定義の hit_flash・hit_shake）
+				if ev.get("map", sim.map) == sim.map: view.on_object_hit(sim.structures.list[int(ev["index"])]["ob"])
 			"object_blast":
 				view.blast(ev["center"], float(ev["radius"]))   # 物の爆発（定義の break_blast）
 				Audio.se(String(ev["sound"]) if String(ev.get("sound", "")) != "" else "collapse")

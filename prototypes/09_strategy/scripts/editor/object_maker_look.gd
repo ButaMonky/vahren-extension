@@ -308,13 +308,12 @@ func bake() -> bool:
 			return false
 	if variant != "normal":
 		return _store_variant(look, image_path, foot, body, anim_id if count >= 2 else "")
-	if count >= 2:
-		var old := String(maker.draft.get("anim", ""))
-		if old != "" and old != anim_id: look["base_anim"] = old   # 場面を外したときに戻す
-		elif Look.look_of(maker.draft).has("base_anim"): look["base_anim"] = Look.look_of(maker.draft).base_anim
-		maker.draft["anim"] = anim_id
-	elif String(maker.draft.get("anim", "")) == anim_id:
-		maker.draft.erase("anim")   # 前に動きにしていた場面を、止まった絵に戻した
+	# 場面より前の動きは、場面を外したときに戻す（base_anim）。焼いた絵の上に前の動きが出ないよう、止まった絵なら動きを外す
+	var old := String(maker.draft.get("anim", ""))
+	if old != "" and old != anim_id: look["base_anim"] = old
+	elif Look.look_of(maker.draft).has("base_anim"): look["base_anim"] = Look.look_of(maker.draft).base_anim
+	if count >= 2: maker.draft["anim"] = anim_id
+	else: maker.draft.erase("anim")
 	maker.draft.erase("atlas")
 	maker.draft["image"] = image_path
 	maker.draft["foot"] = [int(round(foot.x)), int(round(foot.y))]
@@ -374,8 +373,7 @@ func _store_variant(look: Dictionary, image_path: String, foot: Vector2, body: I
 	e["image"] = _relative(image_path)
 	e["foot"] = [int(round(foot.x)), int(round(foot.y))]
 	if anim_id != "": e["anim"] = anim_id
-	elif look.has("prev_anim"): e["anim"] = look.prev_anim   # 止まった絵に戻した：前の動きに
-	else: e.erase("anim")
+	else: e.erase("anim")   # 止まった絵の場面：前の動きは場面を外したときに戻す（prev_anim）
 	all[key] = e
 	maker.draft[group] = all
 	_put_variant(variant, look)
@@ -402,7 +400,8 @@ func remove() -> void:
 	maker.draft["image"] = Look.resolve(folder(), String(look.base))
 	var f: Array = look.get("base_foot", maker.draft.get("foot", [0, 0]))
 	maker.draft["foot"] = [int(f[0]), int(f[1])]
-	if String(maker.draft.get("anim", "")) == maker.selected_id + "_look":
+	var now := String(maker.draft.get("anim", ""))
+	if now == "" or now == maker.selected_id + "_look":
 		if look.has("base_anim"): maker.draft["anim"] = look.base_anim
 		else: maker.draft.erase("anim")
 	maker.draft.erase("look")

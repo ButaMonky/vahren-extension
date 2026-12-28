@@ -1,5 +1,5 @@
 extends RefCounted
-# 「物を作る」の戦いの欄（材質・当たった音・壊れる音・爆発・遮蔽・火の広がり）と看板の文字の欄。
+# 「物を作る」の戦いの欄（材質・当たった音・当たると光る・揺れる・壊れる音・爆発・遮蔽・火の広がり）と看板の文字の欄。
 #   材質は記録で、「材質に合わせる」を押すと燃えるか・固さを材質の目安にそろえる。
 #   遮蔽（cover）は記録だけで、まだゲームでは効かない（検査で知らせる）。火の広がり（fire_spread）は燃え移りに効く（#3119）。
 
@@ -38,6 +38,13 @@ func build(form: VBoxContainer) -> void:
 	row.add_child(apply)
 	form.add_child(row)
 	_text("ObjectMakerHitSound", "当たった音（音の ID）", "hit_sound")
+	# 当たると光る（hit_flash：強さ %）・壊れかけで揺れる（hit_shake：幅 px。壊れかけ・燃えている間に当たると揺れる）
+	maker._number("ObjectMakerHitFlash", "当たると光る強さ（%。0 で光らない）", float(maker.draft.get("hit_flash", 0)), 0, 100, func(v: float):
+		if int(v) <= 0: maker._drop("hit_flash")
+		else: maker._put("hit_flash", int(v)))
+	maker._number("ObjectMakerHitShake", "壊れかけで当たると揺れる幅（px。0 で揺れない）", float(maker.draft.get("hit_shake", 0)), 0, 8, func(v: float):
+		if int(v) <= 0: maker._drop("hit_shake")
+		else: maker._put("hit_shake", int(v)))
 	_text("ObjectMakerBreakSound", "壊れる音（音の ID。空なら大きさで決める）", "break_sound")
 	var blast: Dictionary = maker.draft.get("break_blast", {}) if maker.draft.get("break_blast") is Dictionary else {}
 	maker._number("ObjectMakerBlastRadius", "壊れたときの爆発の広さ（マス。0 で爆発しない）", float(blast.get("radius", 0)), 0, 12,

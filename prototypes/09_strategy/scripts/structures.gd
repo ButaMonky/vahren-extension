@@ -356,6 +356,11 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		if def.has("hit_sound") and now_hp < float(s.get("last_hp", now_hp)) - 0.01 and int(sim.tick) - int(s.get("hit_at", -1000)) >= int(int(sim.rules.get("tick_rate", 30)) * 0.3):
 			s["hit_at"] = int(sim.tick)
 			sim.view_events.append({"type": "object_sound", "name": String(def.hit_sound)})
+		# 当たると光る・揺れる（定義の hit_flash・hit_shake）：見た目だけの知らせ。同じ物は 0.1 秒に 1 回まで
+		if (def.has("hit_flash") or def.has("hit_shake")) and now_hp < float(s.get("last_hp", now_hp)) - 0.01 \
+				and int(sim.tick) - int(s.get("flash_at", -1000)) >= maxi(1, int(int(sim.rules.get("tick_rate", 30)) * 0.1)):
+			s["flash_at"] = int(sim.tick)
+			sim.view_events.append({"type": "object_hit", "index": k, "map": sim.map})
 		s["last_hp"] = now_hp
 		var ratio: float = sim.hp[u] / maxf(1.0, sim.max_hp[u])
 		var st := "normal"
