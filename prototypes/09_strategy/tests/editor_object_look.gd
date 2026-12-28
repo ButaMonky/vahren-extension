@@ -4,6 +4,7 @@ extends "res://tests/editor_split_overlays.gd"
 
 const Look := preload("res://scripts/object_look.gd")
 const Library := preload("res://scripts/library.gd")
+const ObjectStates := preload("res://scripts/object_states.gd")
 
 
 func _initialize() -> void:
@@ -109,6 +110,23 @@ func _initialize() -> void:
 	await settle()
 	var okd: bool = await maker.look_section.bake()
 	check("向き 2 の絵に焼く", okd and String(maker.draft.get("dirs", {}).get("2", {}).get("image", "")).ends_with("street_lamp_dir_2_look.png"))
+	# 向き 2 の場面を 3 コマの動きにする：その向きの動き（dirs.2.anim）と光の絵のコマ
+	maker.look_section.open()
+	await settle()
+	var db = maker.look_section.board
+	db._add_at_layer("figure", 2, 0.0)
+	await settle()
+	var dc: Dictionary = db.shot.tracks.filter(func(t): return t.id != Look.BASE_ID)[0]
+	dc["blend"] = "add"
+	dc.properties["figure_size"] = 8.0
+	maker.look_section.frames_box.value = 3
+	var okm: bool = await maker.look_section.bake()
+	var lib_m: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
+	var dseq: Array = lib_m.get("anims", {}).get("street_lamp_dir_2_look", {}).get("sequence", [])
+	check("向き 2 の動きを台帳に書き、向きの動きにする", okm and dseq.size() == 3 and maker.draft.dirs["2"].get("anim") == "street_lamp_dir_2_look")
+	check("向き 2 の光の絵のコマ", (maker.draft.look_variants["dir:2"].get("glow_frames", []) as Array).size() == 3)
+	check("ふだんの動きはそのまま", not maker.draft.has("anim"))
+	check("向き 2 の動きを選ぶ", ObjectStates.anim_for(maker.draft, "normal", 2) == "street_lamp_dir_2_look" and ObjectStates.anim_for(maker.draft, "normal", 1) == "" and ObjectStates.anim_for(maker.draft, "broken", 2) == "")
 	maker.look_section.close()
 	check("保存できる（向き・状態）", maker.save_current())
 	var saved3: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(lib.path_join("共通/library.json")))
@@ -116,7 +134,15 @@ func _initialize() -> void:
 	Library.prepare_def(def3, "street_lamp", "共通", null, lib)
 	check("読み込むと壊れた姿の光の絵がある", def3.get("_glow_variants", {}).get("state:broken") is Image)
 	check("壊れた物は壊れた姿の光、燃え尽きても同じ", Look.glow_key(def3, "broken", 0, false) == "state:broken" and Look.glow_key(def3, "burnt", 0, false) == "state:broken")
-	check("向き 2 の物は（光の絵の無い向きの場面なので）光を出さない", Look.glow_key(def3, "normal", 2, true) == "")
+	check("向き 2 の物は向き 2 の光（コマあり）", Look.glow_key(def3, "normal", 2, true) == "dir:2" and (def3.get("_glow_variant_frames", {}).get("dir:2", []) as Array).size() == 3)
+	# 止まった絵に戻すと、向きの動きを外す
+	maker.look_section.variant = "dir:2"
+	maker.look_section.open()
+	await settle()
+	maker.look_section.frames_box.value = 0
+	await maker.look_section.bake()
+	maker.look_section.close()
+	check("0 コマに戻すと向きの動きを外す", not maker.draft.dirs["2"].has("anim") and not maker.draft.look_variants["dir:2"].has("glow_frames"))
 	check("向き 1（向きの絵なし）はふだんの光", Look.glow_key(def3, "normal", 1, false) == ("normal" if def3.get("_glow_img") is Image else ""))
 	maker.look_section.variant = "state:broken"
 	maker.look_section.remove()

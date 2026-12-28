@@ -35,7 +35,7 @@ func _update_glows(darkness: float, time := 0.0) -> void:
 	for row: Array in _glows:
 		var ob: Dictionary = row[0]
 		var g: Sprite2D = row[1]
-		var frames: Array = row[2]
+		var frames: Dictionary = row[2]
 		var textures: Dictionary = row[3]
 		var def: Dictionary = ob.def
 		var st := ObjectStates.art_state(ob)
@@ -48,9 +48,10 @@ func _update_glows(darkness: float, time := 0.0) -> void:
 		g.visible = not hide and a > 0.005
 		if not g.visible: continue
 		g.texture = textures[key]
-		if key == "normal" and frames.size() >= 2:
+		if frames.has(key):
+			var list: Array = frames[key]
 			var fps := float(look.get("fps", 6.0))
-			g.texture = frames[int(floor(time * fps)) % frames.size()]
+			g.texture = list[int(floor(time * fps)) % list.size()]
 		# 足元の点：その姿の絵の足元（状態・向きの絵は、その絵の foot）
 		var foot: Array = def.get("foot", [0, 0])
 		if key.begins_with("state:"): foot = ObjectStates.extra(def, key.substr(6)).get("foot", foot)
@@ -142,13 +143,17 @@ func rebuild() -> void:
 		g.use_parent_material = true
 		g.visible = false
 		add_child(g)
-		# 動きのある場面の光：コマの絵（ふだんの姿だけ）
-		var frames: Array = []
-		var gf: Variant = odef.get("_glow_frames")
-		if gf is Array:
-			for fi: Variant in gf:
+		# 動きのある場面の光：姿ごとのコマの絵（"normal" はふだんの姿）
+		var frames := {}
+		var sets := {}
+		if odef.get("_glow_frames") is Array: sets["normal"] = odef._glow_frames
+		if odef.get("_glow_variant_frames") is Dictionary: sets.merge(odef._glow_variant_frames)
+		for key: String in sets:
+			var list: Array = []
+			for fi: Variant in sets[key]:
 				if not glow_textures.has(fi): glow_textures[fi] = ImageTexture.create_from_image(fi)
-				frames.append(glow_textures[fi])
+				list.append(glow_textures[fi])
+			if list.size() >= 2: frames[key] = list
 		_glows.append([ob, g, frames, textures])
 	for ob: Dictionary in view.sim.map.objects + view.sim.map.child_objects:
 		if not _may_light(ob.def, defs): continue

@@ -160,6 +160,38 @@ static func dir_extra(def: Dictionary, dir: int) -> Dictionary:
 	return v if v is Dictionary else {}
 
 
+# 今の姿の動き（台帳の anims の id）。状態の動き（states[st].anim）→ 向きの動き（dirs[k].anim）→ ふだんの動き（anim）。
+#   状態や向きに絵だけあって動きが無ければ止まった絵（""）。燃え尽きた絵が無い物は、壊れた姿の動きを使う
+static func anim_for(def: Dictionary, state: String, dir: int) -> String:
+	if state != "" and state != "normal":
+		var e := extra(def, state)
+		if e.get("anim") is String and String(e.anim) != "": return String(e.anim)
+		if state == "burnt" and not e.has("image"):
+			var b := extra(def, "broken")
+			if b.get("anim") is String: return String(b.anim)
+		return ""
+	if posmod(dir, 4) != 0:
+		var de := dir_extra(def, dir)
+		if de.get("anim") is String and String(de.anim) != "": return String(de.anim)
+		if de.has("image"): return ""
+	return String(def.get("anim", "")) if def.get("anim") is String else ""
+
+
+# 定義が使う動きの id（ふだん・状態・向き）。重なりは一つ
+static func anim_ids(def: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	if def.get("anim") is String and String(def.anim) != "": out.append(String(def.anim))
+	for group in ["states", "dirs"]:
+		var all: Variant = def.get(group)
+		if not all is Dictionary: continue
+		for k: Variant in all:
+			var e: Variant = (all as Dictionary)[k]
+			if e is Dictionary and (e as Dictionary).get("anim") is String:
+				var a := String(e.anim)
+				if a != "" and not a in out: out.append(a)
+	return out
+
+
 # 向きの絵：[Image, 足元] か空
 static func dir_art(def: Dictionary, dir: int) -> Array:
 	var e := dir_extra(def, dir)
