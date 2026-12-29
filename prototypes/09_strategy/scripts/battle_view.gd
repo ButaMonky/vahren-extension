@@ -2442,10 +2442,17 @@ func _add_statics() -> void:
 		if def.get("scenery", false) and ob.get("state", "") == "broken": continue
 		var scale_factor := float(ob.get("scale", 1.0))
 		var angle := float(ob.get("angle", 0.0))
+		# 下を通れる板（#49）は深度の絵に手前の角 x1 + y1 まで書くので、自分の絵がその値に隠れないよう、
+		# 隠れる比べの奥行きを上げる（余裕は C++ で 4 までに切られる）。描く順は今までの奥行きのまま
+		var under := under_mark and ObjectUnder.has_under_cell(sim.map, ob)
+		var cells_rect := _cells_rect(ob) if under else Rect2i()
+		var hide_depth := maxf(depth, float(cells_rect.end.x + cells_rect.end.y) - minf(margin, 4.0)) if under else depth
 		if scale_factor == 1.0 and angle == 0.0:
-			batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
+			batcher.add_static(_kind_of[_obj_slot[key]], at, hide_depth, margin)
 		else:
-			batcher.add_transformed_static(_kind_of[_obj_slot[key]], at + foot, depth, margin, scale_factor, angle)
+			batcher.add_transformed_static(_kind_of[_obj_slot[key]], at + foot, hide_depth, margin, scale_factor, angle)
+		if hide_depth != depth and batcher.has_method("set_last_static_order"):
+			batcher.set_last_static_order(depth)
 		# 固い物（家・岩など）は奥の角の順番で先に描き、ユニットや木との前後は画素ごとの奥行きで決める
 		var box := solid_box(ob)
 		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
@@ -2457,9 +2464,8 @@ func _add_statics() -> void:
 			batcher.set_last_static_order(minf(depth, deck_depth - 0.1))
 		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵より手前の板の所だけが影絵になる（sprite_batch.cpp の sort_under）。
 		# 深度の絵には draw_object_depth が画素ごとの奥行きで書く。いちばん手前は占めるマスの手前の角 x1 + y1
-		if under_mark and ObjectUnder.has_under_cell(sim.map, ob):
+		if under:
 			_has_under_deck = true
-			var cells_rect := _cells_rect(ob)
 			batcher.set_last_static_under(cells_rect, float(cells_rect.end.x + cells_rect.end.y))
 		_add_sign_static(ob, p, depth, margin)
 	_glints.end_batch()
@@ -3049,12 +3055,46 @@ func _under_deck_depth_color(ob: Dictionary, p: Vector2) -> Variant:
 			top = int(e[2]) if not has_walk else maxi(top, int(e[2]))
 			has_walk = true
 	if not has_walk: top = sim.map.object_height(ob)
-	var height := renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(top)
+	return _deck_plane_color(x1, y1, renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(top), 128)
+
+
+# 「板」の書き方の色（mode 128）と「マス」の書き方の色（mode 0）。手前の角 x1・y1 と上の面の高さ。書けない大きさなら null
+func _deck_plane_color(x1: int, y1: int, height: float, mode: int) -> Variant:
 	var steps := roundi(height * float(step) / (ts.tile_h / 2.0) * 8.0)   # 上の面の x + y のずれ（c）の 8 倍
 	if x1 < 0 or y1 < 0 or x1 >= 1024 or y1 >= 1024 or steps < 0 or steps >= 1024:
 		return null
-	var hi := 128 + (x1 >> 8) + ((y1 >> 8) << 2) + ((steps >> 7) << 4)
+	var hi := mode + (x1 >> 8) + ((y1 >> 8) << 2) + ((steps >> 7) << 4)
 	return Color((x1 & 255) / 255.0, (y1 & 255) / 255.0, (steps & 127) / 255.0, hi / 255.0)
+
+
+# マスごとに足場の高さが違う下を通れる板（反り橋など）：マスごとの [「マス」の書き方の色, 書く所（絵の中の四角）]、奥のマスから順。
+# 物を「板」の書き方（いちばん高い上の面）で書いたあとに重ねて書き、低いマスの所を本当の上の面の奥行きに直す。
+# 上の面がどこも同じ高さなら空（今までどおり物ごとに1回だけ書く）。書けない大きさのマスがあっても空（今までの値のまま）
+func _under_deck_cells(ob: Dictionary, p: Vector2, at: Vector2, size: Vector2) -> Array:
+	var foot: Array = sim.map.object_footprint(ob)
+	var top := -1
+	var flat := true
+	for e: Array in foot:
+		if String(e[1]) != "walk": continue
+		if top >= 0 and int(e[2]) != top: flat = false
+		top = maxi(top, int(e[2]))
+	if flat: return []
+	var base := renderer.ground_at(p.x, p.y) + float(ob["base"])
+	var out: Array = []
+	for e: Array in foot:
+		var c: Vector2i = e[0]
+		var h := base + float(int(e[2]) if String(e[1]) == "walk" else top)   # 足場でないマスは今までどおりいちばん高い上の面
+		var col: Variant = _deck_plane_color(c.x + 1, c.y + 1, h, 0)
+		if col == null: return []
+		# マスの柱（上の面と、その下の手前の面）が画面に出る所：横はマスの幅、縦は上の面の奥の角から絵の下まで（1画素の余裕）
+		var back := world(c.x, c.y, h) - at
+		var x0 := clampf(floorf(back.x - ts.tile_w / 2.0) - 1.0, 0.0, size.x)
+		var x1 := clampf(ceilf(back.x + ts.tile_w / 2.0) + 1.0, 0.0, size.x)
+		var y0 := clampf(floorf(back.y) - 1.0, 0.0, size.y)
+		if x1 > x0 and size.y > y0:
+			out.append([c.x + c.y, col, Rect2(x0, y0, x1 - x0, size.y - y0)])
+	out.sort_custom(func(a, b): return a[0] < b[0])
+	return out
 
 
 # 固い物（通れない物・足場の物）の形を、深度の絵に書く。奥の物から順に、物の土台の奥行きで塗る
@@ -3079,7 +3119,8 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 			continue
 		# 下を通れる板（下の面のあるマスがある物。橋下の描画順と同じ判定、#3174）だけ画素ごとの奥行きで書く
 		var plane: Variant = _under_deck_depth_color(ob, p) if ObjectUnder.has_under_cell(sim.map, ob) else null
-		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob), ob, plane])
+		var cells: Array = _under_deck_cells(ob, p, at, r.size) if plane != null else []
+		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob), ob, plane, cells])
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
@@ -3094,6 +3135,9 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var box: Vector4 = it[4]
 		if it[6] != null:
 			canvas.draw_texture(_obj_tex[key], it[3], it[6])   # 下を通れる橋の板：画素ごとの奥行き
+			for cell: Array in it[7]:   # 反り橋など：マスごとの本当の上の面の高さで重ねて書く
+				var src: Rect2 = cell[2]
+				canvas.draw_texture_rect_region(_obj_tex[key], Rect2(it[3] + src.position, src.size), src, cell[1])
 			_bridge_rail.draw(canvas, it[2], it[3], it[5])   # 手前の欄干（#3171）は板より手前の奥行きで上に書く
 		elif box.z >= 0.0 and box.w >= 0.0:
 			# 手前の面の角。RとGに各座標の下位8ビット、Bに上位各3ビット。

@@ -7,6 +7,9 @@
 //   R・G = 手前の角 x1・y1 の下位8ビット、B = 上の面の高さの段（c × 8）の下位7ビット、
 //   A = 128 + x1 の上位2ビット + y1 の上位2ビット × 4 + 段の上位3ビット × 16。
 //   c = 上の面の高さ × 高さ1段の画素 ÷ マスの縦の半分（上の面の画素の位置から x + y を求めるときに足す値）。
+// マスごとに上の面の高さが違う板（反り橋など）は、物を上の書き方で書いたあと、マスごとに「マス」の書き方で重ねて書く
+// （A が 128 より小さい。並びは板と同じで、x1・y1 はそのマスの手前の角）。そのマスの上の面と、その下の手前の面の所だけを書き、
+// ほかの画素は捨てる（奥のマスから順に書くので、手前のマスが後で上書きする）。
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 
@@ -31,13 +34,20 @@ void fragment() {
 		discard;
 	}
 	if (packed.b < 0.5) {
-		float hi = floor(packed.a * 255.0 + 0.5) - 128.0;
+		float hi = floor(packed.a * 255.0 + 0.5);
+		bool one_cell = hi < 128.0;
+		hi -= one_cell ? 0.0 : 128.0;
 		float x1 = floor(packed.r * 255.0 + 0.5) + mod(hi, 4.0) * 256.0;
 		float y1 = floor(packed.g * 255.0 + 0.5) + mod(floor(hi / 4.0), 4.0) * 256.0;
 		float c = (floor(hi / 16.0) * 128.0 + floor(packed.b * 255.0 + 0.5)) / 8.0;
 		float u = (world_pos.x - off.x) / hw;          // = 地図の x - y
 		float v = (world_pos.y - off.y) / hh + c;      // 上の面のこの画素の地図の x + y
-		float d = min(v, min(u + 2.0 * y1, 2.0 * x1 - u)) + bias;
+		float front = min(u + 2.0 * y1, 2.0 * x1 - u);
+		// マスの書き方：マスの横の幅（x - y が x1 - y1 ± 1）の外と、上の面の奥の角より上（上の面より奥）は捨てる
+		if (one_cell && (abs(u - (x1 - y1)) > 1.0 || v < max(2.0 * x1 - 2.0 - u, u + 2.0 * y1 - 2.0))) {
+			discard;
+		}
+		float d = min(v, front) + bias;
 		COLOR = pack_battle_depth(d);
 	} else if (packed.b < 0.75) {
 		float hi = floor(packed.b * 255.0 + 0.5) - 128.0;
