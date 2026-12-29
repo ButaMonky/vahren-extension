@@ -2328,7 +2328,35 @@ func _object_render_anchor(ob: Dictionary) -> Vector2:
 	return Vector2(float(ob.x) + float(anchor[0]) + float(ob.dx), float(ob.y) + float(anchor[1]) + float(ob.dy))
 
 
+# 広い一枚絵の歩行床は、手前の画像基準点で比較すると上の兵まで隠す。
+# 実際の占有マスの奥端を、描画順と遮蔽判定に共通で使う。単独マスは従来どおり。
+func _deck_depth(ob: Dictionary, props: Dictionary, anchor_depth: float) -> float:
+	if not props.get("walkable", false) or props.get("above", false) or sim.map.object_lift(ob) > 0:
+		return anchor_depth
+	# 通常の足場では座標配列の生成を省く。変形・欠損・向き別の足場は地図側で解決する。
+	if not ob.has("prefab_pose") and not ob.has("holes231") and not props.has("dirs") and not props.has("states"):
+		var offsets: Array = props.get("cells", [])
+		if offsets.size() < 2: return anchor_depth
+		var first := 1 << 30
+		for c in offsets:
+			first = mini(first, int(c[0]) + int(c[1]))
+		return minf(anchor_depth, float(ob.x + ob.y + first))
+	var cells: Array[Vector2i] = sim.map.object_cells(ob)
+	if cells.size() < 2: return anchor_depth
+	var back := anchor_depth
+	for cell in cells:
+		back = minf(back, float(cell.x + cell.y))
+	return back
+
+
+# 橋下がある地図の足場でだけ、同じ描画中の全兵の層を一度取得。
+var _has_under_deck := false
+var _foot_layers := PackedByteArray()
+var _foot_tick := -1
+
 func _add_statics() -> void:
+	_has_under_deck = false
+	_foot_tick = -1
 	_glints.begin_batch()
 	if _festival != null: _festival.sites.clear()
 	_leaf_bins.clear()
@@ -2351,6 +2379,10 @@ func _add_statics() -> void:
 			at = rect.position
 		else:
 			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
+		# 地面の自動装飾を、先に描かれる橋板の上に生やさない。
+		var tile := Vector2i(floori(p.x), floori(p.y))
+		if sim.map.in_bounds(tile) and sim.map.obj_walk[sim.map.idx(tile)] != 0:
+			continue
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	var under_mark: bool = batcher.has_method("set_last_static_under")
 	for ob in sim.map.objects:
@@ -2414,10 +2446,16 @@ func _add_statics() -> void:
 		var box := solid_box(ob)
 		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
 			batcher.set_last_static_order(box.x + box.y - 0.6)
+		var deck_depth := p.x + p.y
+		if def.get("walkable", false) or def.has("states"):
+			deck_depth = _deck_depth(ob, sim.map.obj_props(ob), deck_depth)
+		if deck_depth < p.x + p.y and batcher.has_method("set_last_static_order"):
+			batcher.set_last_static_order(minf(depth, deck_depth - 0.1))
 		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵に掛かる所だけが影絵になる（sprite_batch.cpp の sort_under）。
-		# 深度の絵には draw_object_depth が物の土台の奥行き p.x + p.y で書くので、同じ値を渡す
+		# 深度の絵には draw_object_depth が床の奥行きで書くので、橋下の判定にも同じ値を渡す
 		if under_mark and ObjectUnder.object_clearance(ob) >= 0:
-			batcher.set_last_static_under(_cells_rect(ob), p.x + p.y)
+			_has_under_deck = true
+			batcher.set_last_static_under(_cells_rect(ob), deck_depth)
 		_add_sign_static(ob, p, depth, margin)
 	_glints.end_batch()
 	_add_child_statics()
@@ -3011,7 +3049,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
 			continue
-		items.append([p.x + p.y, key, img, at, solid_box(ob)])
+		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob)])
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
@@ -3539,6 +3577,19 @@ func foot_of(i: int) -> Vector2:
 # 発射済みの演出も、発射地点からユニットと同じ高さで投影する。
 func project_foot(p: Vector2, i: int) -> Vector2:
 	var lift := 14.0 if sim.fly[i] == 1 else 0.0
+	# 兵本体の ground_corners と同じ床に選択印・状態表示を置く。
+	var cell := Vector2i(floori(p.x), floori(p.y))
+	var m = sim.map
+	if m.in_bounds(cell):
+		var at: int = m.idx(cell)
+		if at < m.obj_add.size() and m.obj_add[at] > 0:
+			if _has_under_deck:
+				if _foot_tick != sim.tick or _foot_layers.size() != sim.pos.size():
+					_foot_layers = sim.native.get_unit_layers()
+					_foot_tick = sim.tick
+				if i < _foot_layers.size() and _foot_layers[i] == 2:
+					return world(p.x, p.y, m.heights[at]) - Vector2(0, lift)
+			return world(p.x, p.y, m.surface_at(at)) - Vector2(0, lift)
 	return world(p.x, p.y, renderer.ground_at(p.x, p.y)) - Vector2(0, lift)
 
 
