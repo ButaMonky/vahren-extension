@@ -11,6 +11,10 @@
 # 兵より手前の板（画面で兵と目の間にある板）の所だけが影絵で、兵の横や奥の板・板の外はふつうの色（見本とそっくり同じ）。
 # どの画素が「手前の板」かは、試験の中で箱の形から求める（見本は、動かない物を消し、深度の絵からも物を消して描き直した同じ兵）。
 # 兵の前へ回した板どうしの前後も崩れないこと（物は奥から手前の逆順に置く。兵のまわりの板が、兵のいない所の板と同じ見え方）。
+# 反り橋（7×3マスの1つの物。マスごとの足場の高さが東西の両端 4・真ん中 10。下を通れる高さ 4）の下の兵（西の低い端・高い真ん中・下がる側の東の低い端）：
+# 深度の絵の板の奥行きはマスごとの本当の上の面の高さで書くので、低い所の板が手前として扱われず、
+# 幅の広い橋と同じく、兵より手前の板の所だけが影絵で、横や奥の板・板の外はふつうの色（どの画素が手前かは箱の形から求める）。
+# 大きな板の絵が、自分が深度の絵に書いた奥行きに隠れず、手前の下の方まで描かれること。
 # 環境変数 SHOT を付けると画面を /tmp/bridge_under_look_<種類>.png に保存する。
 # LOOK_VARIANT=plain を付けると、同じ橋から under を外した地図を描くだけ（前後の画素比べ用。確かめはしない）。
 extends SceneTree
@@ -34,6 +38,13 @@ const WY1 := 25
 const WIDE_H := 6
 # 幅の広い橋の下の兵：[x, 目的地の y, 名前]。南から歩かせると目的地の 0.3 マスほど手前（南）で止まる
 const WIDE_UNITS := [[6, 22.25, "奥の列"], [11, 23.2, "真ん中"], [16, 24.2, "手前の列"], [20, 24.55, "手前の端からはみ出しかけ"]]
+# 反り橋：x = AX0〜AX0+6、y = AY0〜AY0+2 のマスの1つの物。東西の列ごとの足場の高さ（土台から）
+const AX0 := 23
+const AY0 := 21
+const ARCH_H := [4, 6, 8, 10, 8, 6, 4]
+const ARCH_DEEP := 3
+# 反り橋の下の兵：[x, 目的地の y, 名前]。南（y = 26）から歩かせる。画面で兵どうしの数える範囲（横 80 画素）が重ならないよう離す
+const ARCH_UNITS := [[23, 22.0, "西の低い端"], [26, 22.0, "高い真ん中"], [29, 21.05, "下がる側の東の低い端（奥の列）"]]
 
 var ok := 0
 var ng := 0
@@ -156,6 +167,45 @@ static func wide_deck_png() -> Array:
 	return [path, foot]
 
 
+# 反り橋の絵：マスごとの箱（上の面・手前の2つの面、地面まで）を奥のマスから順に描く。足元の点は最初のマスのひし形の中心。[絵の場所, 足元の点]
+static func arch_deck_png() -> Array:
+	var top_h: int = ARCH_H.max()
+	var zt := top_h * 2
+	var cols := ARCH_H.size()
+	var foot := Vector2i(ARCH_DEEP * 16 + 1, zt + 9)
+	var img := Image.create_empty(foot.x + cols * 16 + 2, foot.y + (cols + ARCH_DEEP) * 8 - 8 + 4, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var cells: Array[Vector2i] = []
+	for i in cols:
+		for j in ARCH_DEEP: cells.append(Vector2i(i, j))
+	cells.sort_custom(func(p: Vector2i, q: Vector2i) -> bool: return p.x + p.y < q.x + q.y)
+	for iy in img.get_height():
+		for ix in img.get_width():
+			var sx := ix + 0.5 - foot.x
+			var sy := iy + 0.5 - foot.y
+			var a := sx / 16.0
+			for c in cells:
+				var h: float = ARCH_H[c.x]
+				var b := (sy + 8.0 + 2.0 * h) / 8.0
+				var x := (a + b) / 2.0
+				var y := (b - a) / 2.0
+				if x >= c.x and x <= c.x + 1 and y >= c.y and y <= c.y + 1:
+					img.set_pixel(ix, iy, Color("#b8894e"))
+					continue
+				x = c.y + 1 + a
+				var z := ((x + c.y + 1) * 8.0 - 8.0 - sy) / 2.0
+				if x >= c.x and x <= c.x + 1 and z >= 0.0 and z <= h:
+					img.set_pixel(ix, iy, Color("#7a5530"))
+					continue
+				y = c.x + 1 - a
+				z = ((c.x + 1 + y) * 8.0 - 8.0 - sy) / 2.0
+				if y >= c.y and y <= c.y + 1 and z >= 0.0 and z <= h:
+					img.set_pixel(ix, iy, Color("#6a4828"))
+	var path := "user://_test_arch_deck.png"
+	img.save_png(path)
+	return [path, foot]
+
+
 func _initialize() -> void:
 	var plain := OS.get_environment("LOOK_VARIANT") == "plain"
 	var m := BattleMap.blank_dict(W, H)
@@ -175,7 +225,19 @@ func _initialize() -> void:
 	var wide := {"name": "試しの幅の広い橋", "category": "道", "height": WIDE_H, "walkable": true, "passable": false,
 		"image": wide_art[0], "foot": [wide_art[1].x, wide_art[1].y], "cells": [[0, 0], [0, 1], [0, 2]]}
 	if not plain: wide["under"] = {"clearance": 4}
+	# 反り橋：7×3マスの1つの物。足場の高さはマスごと（footing）
+	var arch_art := arch_deck_png()
+	var arch_cells: Array = []
+	var arch_footing := {}
+	for i in ARCH_H.size():
+		for j in ARCH_DEEP:
+			arch_cells.append([i, j])
+			arch_footing["%d,%d" % [i, j]] = ARCH_H[i]
+	var arch := {"name": "試しの反り橋", "category": "道", "height": ARCH_H.max(), "walkable": true, "passable": false,
+		"image": arch_art[0], "foot": [arch_art[1].x, arch_art[1].y], "cells": arch_cells, "footing": arch_footing}
+	if not plain: arch["under"] = {"clearance": 4}
 	var objects: Array = []
+	objects.append({"id": "test_arch_bridge", "x": AX0, "y": AY0})
 	for x in range(WX1 - 1, WX0 - 1, -1):   # 手前（東）から奥へ逆順に置く（前へ回した板どうしの前後の確かめ）
 		objects.append({"id": "test_wide_bridge", "x": x, "y": WY0})
 	for x in range(4, 24):
@@ -186,7 +248,7 @@ func _initialize() -> void:
 		objects.append({"id": "test_red_post", "x": c.x, "y": c.y})
 	m["objects"] = objects
 	m["_object_trial"] = true
-	m["_preview_objects"] = {"test_box_bridge": def, "test_low_bridge": low, "test_red_post": post, "test_wide_bridge": wide}
+	m["_preview_objects"] = {"test_box_bridge": def, "test_low_bridge": low, "test_red_post": post, "test_wide_bridge": wide, "test_arch_bridge": arch}
 	var path := "res://data/maps/_test_bridge_under_look.json"
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(JSON.stringify(m))
@@ -211,6 +273,9 @@ func _initialize() -> void:
 	# 8〜：南から幅の広い橋の下へ歩かせる兵
 	for e in WIDE_UNITS:
 		squads.append({"team": 0, "leader": "knight", "troops": [], "x": int(e[0]), "y": H - 2, "facing": [0, -1], "hold": true})
+	# 8 + WIDE_UNITS.size() 〜：南から反り橋の下へ歩かせる兵
+	for e in ARCH_UNITS:
+		squads.append({"team": 0, "leader": "knight", "troops": [], "x": int(e[0]), "y": 26, "facing": [0, -1], "hold": true})
 	root.get_node("Bridge").battle_request = {"stage": {"_seed": 1, "id": "t", "name": "t", "map": "maps/_test_bridge_under_look.json", "squads": squads}}
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
@@ -245,6 +310,11 @@ func _initialize() -> void:
 		var sq: int = sim.stage_squad_ids[8 + k]
 		wide_u.append(sim.squad_leader[sq])
 		sim.order_move(sq, Vector2(float(WIDE_UNITS[k][0]) + 0.5, float(WIDE_UNITS[k][1])))
+	var arch_u: Array[int] = []
+	for k in ARCH_UNITS.size():
+		var sq: int = sim.stage_squad_ids[8 + WIDE_UNITS.size() + k]
+		arch_u.append(sim.squad_leader[sq])
+		sim.order_move(sq, Vector2(float(ARCH_UNITS[k][0]) + 0.5, float(ARCH_UNITS[k][1])))
 	for t in 600:
 		sim.step()
 		if (sim.pos[under_u] as Vector2).distance_to(target) < 0.15 and (sim.pos[low_u] as Vector2).distance_to(low_target) < 0.15: break
@@ -456,6 +526,79 @@ func _initialize() -> void:
 				if c != cr: order.x += 1
 	print("幅の広い橋：兵のまわりの板と2マス西の板の違う画素（違う / 比べた）", order)
 	check("兵の前へ回した板どうしの前後が崩れない（兵のまわりの板が、2マス西の板と同じ見え方）", order.y > 2000 and order.x == 0)
+	# ---- 反り橋 ----
+	# 画面の画素 q に見える反り橋の面の奥行き（地図の x + y）。橋が無ければ -1。手前のマスの箱から順に、上の面・手前の2つの面を見る
+	var arch_depth := func(q: Vector2) -> float:
+		var c: Vector2 = inv * q - view.off
+		var u := c.x / hw
+		var row := c.y / hh + g0 * px / hh
+		for s in range(ARCH_H.size() + ARCH_DEEP - 2, -1, -1):
+			for i in ARCH_H.size():
+				var j := s - i
+				if j < 0 or j >= ARCH_DEEP: continue
+				var x0 := float(AX0 + i)
+				var y0 := float(AY0 + j)
+				var h: float = ARCH_H[i]
+				var v := row + h * px / hh
+				var x := (v + u) / 2.0
+				var y := (v - u) / 2.0
+				if x >= x0 and x <= x0 + 1.0 and y >= y0 and y <= y0 + 1.0: return v
+				x = u + y0 + 1.0
+				var z := (x + y0 + 1.0 - row) * hh / px
+				if x >= x0 and x <= x0 + 1.0 and z >= 0.0 and z <= h: return u + 2.0 * (y0 + 1.0)
+				y = x0 + 1.0 - u
+				z = (x0 + 1.0 + y - row) * hh / px
+				if y >= y0 and y <= y0 + 1.0 and z >= 0.0 and z <= h: return 2.0 * (x0 + 1.0) - u
+		return -1.0
+	var arch_kind := func(q: Vector2, ud: float) -> int:
+		var d: float = arch_depth.call(q)
+		if d < 0.0: return 0
+		if d > ud + 0.5 + 0.2: return 2
+		if d < ud + 0.5 - 0.2: return 1
+		return -1
+	for k in arch_u.size():
+		var wp: Vector2 = sim.pos[arch_u[k]]
+		var ud := wp.x + wp.y
+		var wat: Vector2 = xf * view.world(wp.x, wp.y, view.renderer.ground_at(wp.x, wp.y))
+		var n := {"front": 0, "front_ng": 0, "beside": 0, "beside_ng": 0, "out": 0, "out_ng": 0}
+		for d: Vector2i in mask_of(clean, bare, wat):
+			var q := Vector2i(wat.round()) + d
+			var center := Vector2(q) + Vector2(0.5, 0.5)
+			var kind: int = arch_kind.call(center, ud)
+			if kind < 0: continue
+			var edge := false
+			for o in [Vector2(3, 0), Vector2(-3, 0), Vector2(0, 3), Vector2(0, -3)]:
+				if arch_kind.call(center + o, ud) != kind: edge = true
+			if edge: continue
+			var c := img.get_pixel(q.x, q.y)
+			var want := clean.get_pixel(q.x, q.y)
+			if kind == 2:
+				n.front += 1
+				if c == want or is_blue(c): n.front_ng += 1
+			elif kind == 1:
+				n.beside += 1
+				if c != want: n.beside_ng += 1
+			else:
+				n.out += 1
+				if c != want: n.out_ng += 1
+		var name: String = ARCH_UNITS[k][2]
+		print("反り橋の下の兵（%s）：位置 %s　lv %d　%s" % [name, wp, lv[arch_u[k]], n])
+		check("反り橋の下の兵（%s）は lv 2" % name, lv[arch_u[k]] == 2 and wp.y > AY0 and wp.y < AY0 + ARCH_DEEP)
+		# 東の端は板が低い（高さ 4）ので、手前の板が掛かる所は少ない
+		check("反り橋の下の兵（%s）：手前の板の所は影絵（%d 画素中 違う %d）" % [name, n.front, n.front_ng], n.front > (20 if k == 2 else 60) and n.front_ng == 0)
+		check("反り橋の下の兵（%s）：横や奥の板の所はふつうの色（%d 画素中 違う %d）" % [name, n.beside, n.beside_ng], n.beside > 30 and n.beside_ng == 0)
+		check("反り橋の下の兵（%s）：板の外（足元の地面も）はふつうの色（%d 画素中 違う %d）" % [name, n.out, n.out_ng], n.out_ng == 0)
+	# 反り橋の絵が、自分が深度の絵に書いた板の奥行きに隠れず、手前の下の方まで描かれる（大きな物は余裕 4 を超える）。
+	# 兵の掛からない手前の面の3か所：[x, y, 高さ, 面の色]
+	var faces_ok := 0
+	for e in [[AX0 + 1.5, AY0 + ARCH_DEEP, 2.0, Color("#7a5530")], [AX0 + 2.5, AY0 + ARCH_DEEP, 3.0, Color("#7a5530")],
+			[AX0 + ARCH_H.size(), AY0 + ARCH_DEEP - 0.5, 1.5, Color("#6a4828")]]:
+		var q := Vector2i((xf * view.world(e[0], e[1], g0 + e[2])).round())
+		var c := img.get_pixel(q.x, q.y)
+		var want: Color = e[3]
+		if absf(c.r - want.r) < 0.01 and absf(c.g - want.g) < 0.01 and absf(c.b - want.b) < 0.01: faces_ok += 1
+	check("反り橋の手前の下の方も描かれる（手前の面 %d / 3 か所）" % faces_ok, faces_ok == 3)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://_test_wide_deck.png"))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://_test_arch_deck.png"))
 	print("橋の下の兵の見え方：成功 %d、失敗 %d" % [ok, ng])
 	quit(int(ng != 0))
