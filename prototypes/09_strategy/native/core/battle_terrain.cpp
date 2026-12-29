@@ -244,6 +244,8 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	borders.clear();
 	shot_block.clear();   // 物が弾を止める・守るマス（#3117・#3118）は地図ごとに送り直す
 	shot_owner.clear();   // 止められた弾が当たる物（#3117 の続き）も地図ごとに送り直す
+	rubble_hp.clear();    // 瓦礫の体力（#3117 の続き）も地図ごとに入れ直す
+	rubble_armor.clear();
 	shot_cover.clear();
 	under_cells.clear();  // 橋の下の面（#49）も地図ごとに送り直す（build_under は下の a_g などを作り直した後）
 	under_h.clear();
@@ -408,7 +410,13 @@ bool Battle::hazard_hits(const Hazard &hz, const Unit &u, Vec2 *flow_dir) const 
 		return flow_contains(hz, u.pos, tick, rules.tick_rate, flow_dir);
 	}
 	if (hz.shape == 0) {
-		return (u.pos - Vec2(hz.cx, hz.cy)).length_sq() <= hz.r * hz.r;
+		if ((u.pos - Vec2(hz.cx, hz.cy)).length_sq() > hz.r * hz.r) return false;
+		// 物の爆発（break_blast）は壁を越えない（#3117 の続き）。止める物も下を通れる橋も無い地図では見ない。
+		if (hz.walls && shot_lines_matter()) {
+			const Vec2 center(hz.cx, hz.cy);
+			return blast_reaches(center, blast_layer(center, 0), u);
+		}
+		return true;
 	}
 	int x = (int)std::floor(u.pos.x), y = (int)std::floor(u.pos.y);
 	return x >= hz.x0 && x <= hz.x1 && y >= hz.y0 && y <= hz.y1;

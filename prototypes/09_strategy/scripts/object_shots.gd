@@ -7,7 +7,10 @@
 # ・地図に置いた物（map.objects）だけを見る。草木の自動配置の物は対象外。地面に描く物・浮かせた物・触れない物も対象外。
 # ・止められた弾が当たる物（#3117 の続き）：弾を止めるマスに体力のある物（耐久物 structures.gd）があれば、止められた弾は
 #   その物に当たる（爆発する弾はそこで爆発する）。マスごとの耐久物のユニットの番号を、番号が決まった後（link_units の後）に送る。
-# ・弾の線の高さ・山なりの弾・遮蔽の向き・止められた弾の決まりは native/core/battle_shot_block.cpp の頭に書いてある。
+# ・瓦礫の体力（#3117 の続き）：壊れた後も弾を止める瓦礫に rubble_hp（定義の broken・states の broken／burnt。守りは同じ所の armor、
+#   書かなければ 0）を書くと、止めた弾で削れる。削れきった物には rubble_cleared が付き、弾を止めない（絵はそのまま）。
+#   削るのは C++（battle_shot_block.cpp）、印を付けて送り直すのは structures.gd。
+# ・弾の線の高さ・山なりの弾・遮蔽の向き・止められた弾・爆風が壁を越えない決まりは native/core/battle_shot_block.cpp の頭に書いてある。
 extends RefCounted
 
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -25,14 +28,31 @@ static func values(ob: Dictionary) -> Array:
 		return [false, 0]
 	var st := "normal" if bool(ob.get("_shape_pending", false)) else ObjectStates.art_state(ob)
 	if st == "broken" or st == "burnt":
-		var over := {}
-		var b: Variant = def.get("broken")
-		if b is Dictionary: over.merge(b, true)
-		over.merge(ObjectStates.extra(def, "broken"), true)
-		if st == "burnt": over.merge(ObjectStates.extra(def, "burnt"), true)
-		return [bool(over.get("blocks_shots", false)), _percent(over.get("cover", 0))]
+		var over := broken_over(def, st == "burnt")
+		var stops := bool(over.get("blocks_shots", false)) and not bool(ob.get("rubble_cleared", false))   # 削れきった瓦礫は止めない
+		return [stops, _percent(over.get("cover", 0))]
 	var p: Dictionary = BattleMap.obj_props(ob)
 	return [bool(p.get("blocks_shots", false)), _percent(p.get("cover", 0))]
+
+
+# 壊れた・燃え尽きた物の性質：定義の broken に states の broken（燃え尽きたなら burnt も）を重ねたもの（定義そのものの欄は入れない）
+static func broken_over(def: Dictionary, burnt: bool) -> Dictionary:
+	var over := {}
+	var b: Variant = def.get("broken")
+	if b is Dictionary: over.merge(b, true)
+	over.merge(ObjectStates.extra(def, "broken"), true)
+	if burnt: over.merge(ObjectStates.extra(def, "burnt"), true)
+	return over
+
+
+# 瓦礫の [体力, 守り]：壊れた後も弾を止める瓦礫に rubble_hp（1 以上）を書いたときだけ。無ければ空（今までどおり削れない）。
+static func rubble_of(def: Dictionary, burnt: bool) -> Array:
+	if not def.has("broken") and not def.has("states"): return []
+	var over := broken_over(def, burnt)
+	var hp: Variant = over.get("rubble_hp")
+	if not bool(over.get("blocks_shots", false)) or not (hp is int or hp is float) or float(hp) <= 0.0: return []
+	var armor: Variant = over.get("armor", 0)
+	return [float(hp), maxf(0.0, float(armor)) if (armor is int or armor is float) else 0.0]
 
 
 # 遮蔽の値を 0〜100 の整数にそろえる（数でなければ 0）

@@ -14,6 +14,7 @@ extends RefCounted
 const MapAnimClip := preload("res://scripts/map_anim_clip.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
 const Transitions := preload("object_transitions.gd")
+const ObjectShots := preload("res://scripts/object_shots.gd")   # 瓦礫の体力（#3117 の続き）
 
 const DAMAGED := 0.6         # これより体力の割合が下がると「傷」
 const CHECKPOINT_STATES := ["normal", "damaged", "burning", "broken"]
@@ -42,6 +43,7 @@ var _fire_targets: Array = []  # {"ref": 番号, "near": 近くの燃える物�
 var _lua_flags := {}         # イベント・Lua で印を変えた置いた物の番号 → 変える前の印（途中保存に入れる。#3120）
 var _lua_warned := {}        # 見つからない名前の警告を1回だけにする
 var _pending_cells: Array[Vector2i] = []   # イベントで形が変わった体力の無い物のマス（次の step で地図に入れる）
+var _rubble := 0             # 削れる途中の瓦礫（list の "rubble" の印）の数。0 なら刻みごとに見ない（#3117 の続き）
 
 
 func configure_fortification(value: Variant) -> void:
@@ -92,6 +94,7 @@ func add_types(map, types: Array, type_ids: Array) -> void:
 # 物ごとに動かないユニットを置く（native.begin の後、finish_setup の前）
 func add_units(map, after_switch := false) -> void:
 	_fire_built = false
+	_rubble = 0
 	_env_objects.clear()
 	_env_key = ""
 	for ob in map.objects:
@@ -129,6 +132,7 @@ func retire_at_switch() -> bool:
 	sim.siege.plans.clear()
 	list.clear()
 	_fire_built = false
+	_rubble = 0
 	return true
 
 
@@ -308,8 +312,9 @@ func _blast(ob: Dictionary, def: Dictionary) -> void:
 	center /= maxf(1.0, float(cells.size()))
 	var rate := int(sim.rules.get("tick_rate", 30))
 	var dur := maxi(1, roundi(0.2 * rate))
+	# walls：爆風は壁（弾を止める物・橋の板）を越えない（#3117 の続き。止める物も下を通れる橋も無い地図では今までと同じ）
 	var h := {"shape": "circle", "center": center, "radius": float(b.radius), "t0": int(sim.tick), "t1": int(sim.tick) + dur,
-		"dps": float(b.damage) / (float(dur) / rate), "hit_fly": true}
+		"dps": float(b.damage) / (float(dur) / rate), "hit_fly": true, "walls": true}
 	var native_h := h.duplicate()
 	native_h.t0 = int(h.t0) - int(sim._rewound_ticks)
 	native_h.t1 = int(h.t1) - int(sim._rewound_ticks)
@@ -317,6 +322,40 @@ func _blast(ob: Dictionary, def: Dictionary) -> void:
 	sim.scenery.add_hazard(h)
 	sim.view_events.append({"type": "object_blast", "center": center, "radius": float(b.radius), "sound": String(def.get("blast_sound", ""))})
 	sim.rewind_cut("物の爆発")
+
+
+# 瓦礫の体力（#3117 の続き、定義の broken の rubble_hp）。壊れた後も弾を止める瓦礫に書いてあれば、C++ に体力と守りを入れる
+func _start_rubble(s: Dictionary) -> void:
+	var r := ObjectShots.rubble_of(s.ob.def, bool((s.ob as Dictionary).get("_burnt", false)))
+	if r.is_empty() or sim.native == null or not sim.native.has_method("set_rubble"): return
+	sim.native.set_rubble(int(s.unit), float(r[0]), float(r[1]))
+	s["rubble"] = true
+	_rubble += 1
+
+
+# C++ が削りきった瓦礫に rubble_cleared を付け、物の値を送り直す（そのマスを弾が通る。絵はそのまま）
+func _step_rubble() -> void:
+	var cleared := false
+	for s: Dictionary in list:
+		if not s.get("rubble", false) or float(sim.native.rubble_left(int(s.unit))) != 0.0: continue
+		s.erase("rubble")
+		_rubble -= 1
+		(s.ob as Dictionary)["rubble_cleared"] = true
+		cleared = true
+	if cleared:
+		ObjectShots.send(sim)
+		sim.rewind_cut("瓦礫が削れた")
+
+
+# 途中保存から戻した後：削れる途中の瓦礫の印を、C++ の残りの体力から作り直す
+func relink_rubble() -> void:
+	_rubble = 0
+	for s: Dictionary in list:
+		s.erase("rubble")
+		if String(s.state) != "broken" or sim.native == null or not sim.native.has_method("rubble_left"): continue
+		if float(sim.native.rubble_left(int(s.unit))) > 0.0:
+			s["rubble"] = true
+			_rubble += 1
 
 
 # 壊れる動きの何コマ目で占めるマス・通り方を壊れた姿に変えるか（定義の footprint_change_index）。その秒数（0 ならすぐ）
@@ -340,6 +379,7 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		_pending_cells.clear()
 	if not _fire_built: _build_fire()
 	if not _fire_targets.is_empty(): _step_fire()
+	if _rubble > 0: _step_rubble()
 	for k in list.size():
 		var s: Dictionary = list[k]
 		if s.has("shape_due") and int(sim.tick) >= int(s.shape_due):
@@ -392,6 +432,7 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		var replacement := Transitions.replacement(sim.map, ob, st)
 		if replacement.is_empty():
 			ob["state"] = st
+			if st == "broken": _start_rubble(s)
 			var delay := shape_delay(def) if st == "broken" else 0.0
 			if delay > 0.0:
 				ob["_shape_pending"] = true   # 壊れる動きの途中までは、前の占めるマス・通り方のまま

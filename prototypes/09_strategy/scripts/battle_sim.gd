@@ -6787,6 +6787,12 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.awakenings = _lasting_awakenings
 	if not _battle_signals.is_empty():
 		payload.battle_signals = battle_signals()
+	# 削れきった瓦礫（#3117 の続き）の置いた物の番号：あるときだけ。版は上げない（#1482 の保存の方針）。
+	var cleared_rubble: Array = []
+	for i in map.objects.size():
+		if bool(map.objects[i].get("rubble_cleared", false)): cleared_rubble.append(i)
+	if not cleared_rubble.is_empty():
+		payload.rubble_cleared = cleared_rubble
 	# イベント・Lua で変えた置いた物の印（#3120）：あるときだけ。版は上げない（#1482 の保存の方針）。
 	var object_flags := structures.lua_flag_rows()
 	if not object_flags.is_empty():
@@ -7195,12 +7201,17 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		ob.def = map.object_defs[ob.id]
 		ob.erase("_initial_id")
 		ob.erase("state")
+		ob.erase("rubble_cleared")
 		if saved[1] != "": ob["_initial_id"] = saved[1]
 		if saved[2] != "": ob.state = saved[2]
+	for i: Variant in state.get("rubble_cleared", []):   # 削れきった瓦礫（#3117 の続き、欄が無ければ無し）
+		if (i is int or i is float) and int(i) >= 0 and int(i) < map.objects.size():
+			map.objects[int(i)]["rubble_cleared"] = true
 	if state.version >= 2:
 		structures.restore_checkpoint(state.structures)
 		scenery.restore_checkpoint(state.scenery)
 	structures.restore_lua_flags(state.get("object_flags", []))
+	structures.relink_rubble()   # 削れる途中の瓦礫の印（C++ の残りの体力から）
 	map.rebuild_objects()
 	map._edges.clear()
 	for i in map.terrain.size():

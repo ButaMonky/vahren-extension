@@ -1347,6 +1347,7 @@ func _show_record() -> void:
 	_check("ObjectMakerBrokenPassable", "通れる", bool(broken.get("passable", true)), func(b): _set_broken("passable", b))
 	_check("ObjectMakerBrokenWalkable", "上に乗れる", bool(broken.get("walkable", false)), func(b): _set_broken("walkable", b))
 	_number("ObjectMakerBrokenHeight", "高さ", float(broken.get("height", 0)), 0, 120, func(v): _set_broken("height", int(v)))
+	combat_section.rubble_field()   # 瓦礫の体力（#3117 の続き）
 	var rubble_row := HBoxContainer.new()
 	rubble_row.add_child(editor.make_label("瓦礫の色（燃えない物）"))
 	var rubble := ColorPickerButton.new()

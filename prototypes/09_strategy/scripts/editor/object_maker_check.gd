@@ -6,6 +6,7 @@ extends RefCounted
 
 const ObjectStates := preload("res://scripts/object_states.gd")
 const ObjectUnder := preload("res://scripts/object_under.gd")   # 下をくぐれる物（#49）
+const ObjectShots := preload("res://scripts/object_shots.gd")   # 瓦礫の体力（#3117 の続き）
 const STATES := ObjectStates.STATES
 const STATE_NAMES := ObjectStates.NAMES
 
@@ -90,6 +91,12 @@ static func problems(draft: Dictionary, id: String, defs: Dictionary, clips: Dic
 	if int(draft.get("footprint_change_index", 0)) > 0 and String(draft.get("break_anim", "")) == "":
 		out.append(_p("warn", "壊れる動きが無いので、占めるマスが変わるコマは効きません（すぐ変わります）"))
 	# 射線（blocks_shots、#3117）・遮蔽（cover、#3118）・火の広がり（fire_spread、#3119）は、どれも戦闘で効く
+	# 瓦礫の体力（broken の rubble_hp、#3117 の続き）：壊れた後も弾を止めるのに無ければ案内、止めないのに書いてあれば効かない
+	var over := ObjectShots.broken_over(draft, false)
+	if hp > 0 and bool(over.get("blocks_shots", false)) and not over.has("rubble_hp"):
+		out.append(_p("info", "壊れた後も弾を止めます。瓦礫の体力が無いので、壊れた後はずっと止め続けます（削れて通れるようにするなら瓦礫の体力を入れてください）"))
+	elif over.has("rubble_hp") and not bool(over.get("blocks_shots", false)):
+		out.append(_p("warn", "壊れた後に弾を止めないので、瓦礫の体力は効きません"))
 	if draft.get("light") is Dictionary and float((draft.light as Dictionary).get("strength", 0.8)) <= 0.0:
 		out.append(_p("warn", "明かりの強さが0なので、明かりは見えません"))
 	var footing: Variant = draft.get("footing", {})

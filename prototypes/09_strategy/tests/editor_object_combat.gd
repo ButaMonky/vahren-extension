@@ -61,4 +61,24 @@ func _initialize() -> void:
 	check("ふだんの動きの再生と速さ", maker.draft.anim_mode == "pingpong" and float(maker.draft.anim_speed) == 2.0)
 	(maker.find_child("ObjectMakerFootprintChange", true, false) as Range).value = 0
 	check("保存できる", maker.save_current())
+	# 瓦礫の体力（壊れた後の欄、broken.rubble_hp。#3117 の続き）
+	await settle()
+	var rubble_hp: Range = maker.find_child("ObjectMakerRubbleHp", true, false)
+	check("壊れた後の欄に瓦礫の体力がある（はじめは 0）", rubble_hp != null and rubble_hp.value == 0)
+	rubble_hp.value = 120
+	check("瓦礫の体力を broken に入れる", int(maker.draft.broken.rubble_hp) == 120 and maker.draft.broken.has("height"))
+	check("壊れた後に弾を止めないと、瓦礫の体力は効かないと知らせる",
+		maker.current_problems().any(func(p): return String(p.text).contains("瓦礫の体力は効きません")))
+	maker._set_broken("blocks_shots", true)
+	check("壊れた後も弾を止めれば知らせない", not maker.current_problems().any(func(p): return String(p.text).contains("瓦礫の体力")))
+	check("瓦礫の体力を保存できる", maker.save_current())
+	maker.draft.broken.erase("rubble_hp")   # 保存した定義から読み直すことを確かめる（下書きを崩してから選び直す）
+	maker.select_object("town_house_red")
+	await settle()
+	var loaded: Range = maker.find_child("ObjectMakerRubbleHp", true, false)
+	check("読み直しても瓦礫の体力が出る", loaded != null and loaded.value == 120 and int(maker.draft.broken.rubble_hp) == 120)
+	loaded.value = 0
+	check("0 で瓦礫の体力の欄を消す（壊れた後のほかの欄は残る）", not maker.draft.broken.has("rubble_hp") and maker.draft.broken.has("height"))
+	check("壊れた後も弾を止めるのに瓦礫の体力が無ければ案内（info）", maker.current_problems().any(func(p):
+		return String(p.level) == "info" and String(p.text).contains("ずっと止め続けます")))
 	await finish("物の戦いの欄と看板")
