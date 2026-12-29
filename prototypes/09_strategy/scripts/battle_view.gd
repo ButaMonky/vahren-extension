@@ -1564,6 +1564,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	off = Vector2((sim.map.height + 2 * R) * ts.tile_w / 2, 2 * R * ts.tile_h / 2 + (maxh + headroom) * step + 16)
 	var bg_size := _bg_size(R)
 	_terrain_windowed = windowed_terrain and maxi(bg_size.x, bg_size.y) > FULL_SURFACE_LIMIT
+	_last_focus = Vector2.INF
+	_surface_tiles = [{}, {}]
 	_terrain_window = Rect2() if _terrain_windowed else Rect2(Vector2.ZERO, Vector2(bg_size))
 	renderer.windowed_chunks = _terrain_windowed
 	renderer.surface_height_ceiling = maxh
@@ -1819,20 +1821,48 @@ func _make_depth(size: Vector2i) -> void:
 
 
 # 色と奥行きを同じ世界座標の整数位置に置く。パンで余白を越えるまで絵を使い回す。
+var _last_focus := Vector2.INF
+var _last_pan := Vector2.ZERO
+
+
 func _update_terrain_window() -> void:
 	if not _terrain_windowed:
 		return
 	var area := cull_rect
 	if area.size.x > 100000.0 or area.size.y > 100000.0:
 		area = get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
+	var motion := area.get_center() - _last_focus if _last_focus.is_finite() else Vector2.ZERO
+	var continuous := motion.dot(_last_pan) > 0.0 and motion.length() <= SURFACE_PAD
+	_last_pan = motion
+	_last_focus = area.get_center()
 	if _terrain_window.encloses(area):
+		if continuous and _terrain_window.get_area() <= 6291456.0:
+			_prefetch_strip(area, motion)
 		return
-	var padded := area.grow(SURFACE_PAD)
-	var size := (padded.size / SURFACE_ALIGN).ceil() * SURFACE_ALIGN
-	var origin := (padded.get_center() - size * 0.5).floor()
+	# 横長の画面では横方向の短い往復を一窓に収める。大きな縮小表示では追加確保しない。
+	var size := (area.grow(SURFACE_PAD).size / SURFACE_ALIGN).ceil() * SURFACE_ALIGN
+	if size.x * size.y <= 5242880.0 and area.size.x > area.size.y:
+		size.x = maxf(size.x, ceilf((area.size.x + minf(area.size.x * 0.375, 768.0)) / SURFACE_ALIGN) * SURFACE_ALIGN)
+	var origin := (area.get_center() - size * 0.5).floor()
+	if continuous and _terrain_window.size == size:
+		# 境界を越えた軸だけ進める。斜め移動で両方の帯を毎回作り直さない。
+		for axis in 2:
+			if area.position[axis] >= _terrain_window.position[axis] and area.end[axis] <= _terrain_window.end[axis]:
+				origin[axis] = _terrain_window.position[axis]
+			else:
+				var lead := (size[axis] - area.size[axis]) * 0.5 - 64.0
+				var step_pixels := size[axis] / 4.0
+				var snapped := _terrain_window.position[axis] + signf(motion[axis]) * step_pixels
+				if lead > 0 and snapped <= area.position[axis] and snapped + size[axis] >= area.end[axis]:
+					origin[axis] = snapped
+				else:
+					origin[axis] += signf(motion[axis]) * floorf(lead)
+	var first_window := not _terrain_window.has_area()
 	_terrain_window = Rect2(origin, size)
 	renderer.prepare_surface(_terrain_window, off)
-	_add_statics()
+	# 一括登録した地図では、描画先の選別はバッチ側に任せる。地形変更・破壊・状態変更時は従来通り再登録。
+	if first_window or not renderer.fixed_decos:
+		_add_statics(true)
 	_bg_display.position = origin
 	_bg_full.position = -origin
 	_depth_full.position = -origin
@@ -1857,13 +1887,87 @@ func _update_terrain_window() -> void:
 	_redraw_surface()
 
 
+# 窓を動かしても重なった部分の三角形を再送しない。色と深度を同じ整数境界で区切る。
+# 物の深度はこの層に含めず、従来どおり ObjDepthDrawer が後から合成する。
+class TerrainTile extends RefCounted:
+	var clip := RenderingServer.canvas_item_create()
+	var mesh := RenderingServer.canvas_item_create()
+	var revision := -1
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE:
+			RenderingServer.free_rid(mesh)
+			RenderingServer.free_rid(clip)
+
+
+var _surface_tiles := [{}, {}]
+
+
+# 進行方向で最初に余白が尽きる辺を選ぶ。窓の外に毎フレーム最大一組だけ用意する。
+func _prefetch_strip(area: Rect2, motion: Vector2) -> void:
+	var margin := _terrain_window.end - area.end
+	var next := INF
+	var axis := -1
+	for i in 2:
+		if motion[i] == 0.0: continue
+		if motion[i] < 0.0: margin[i] = area.position[i] - _terrain_window.position[i]
+		var frames := margin[i] / absf(motion[i])
+		if frames < next:
+			next = frames
+			axis = i
+	if axis < 0 or next > 12.0: return
+	var size := _terrain_window.size / 4.0
+	if size[axis] > _terrain_window.size[axis] - area.size[axis]: return
+	for j in 4:
+		var cell := Vector2.ZERO
+		cell[axis] = 4.0 if motion[axis] > 0.0 else -1.0
+		cell[1 - axis] = j
+		var rect := Rect2(_terrain_window.position + size * cell, size)
+		var tile: TerrainTile = _surface_tiles[0].get(rect)
+		if tile != null and tile.revision == renderer.surface_revision: continue
+		if renderer.ready_for_tile(rect, off):
+			_prepare_tile(_bg_full, false, rect)
+			_prepare_tile(_depth_full, true, rect)
+		return
+
+
+func _draw_window_tiles(canvas: CanvasItem, depth: bool) -> void:
+	var tiles: Dictionary = _surface_tiles[int(depth)]
+	var size := _terrain_window.size / 4.0
+	for key: Rect2 in tiles.keys():
+		if key.size != size or not _terrain_window.encloses(key) or (key.position - _terrain_window.position).posmodv(size) != Vector2.ZERO:
+			tiles.erase(key)
+	for y in 4:
+		for x in 4:
+			_prepare_tile(canvas, depth, Rect2(_terrain_window.position + Vector2(x, y) * size, size))
+
+
+func _prepare_tile(canvas: CanvasItem, depth: bool, rect: Rect2) -> void:
+	var tiles: Dictionary = _surface_tiles[int(depth)]
+	var tile: TerrainTile = tiles.get(rect)
+	if tile == null:
+		tile = TerrainTile.new()
+		tiles[rect] = tile
+		RenderingServer.canvas_item_set_parent(tile.clip, canvas.get_canvas_item())
+		RenderingServer.canvas_item_set_z_index(tile.clip, -1)
+		RenderingServer.canvas_item_set_clip(tile.clip, true)
+		RenderingServer.canvas_item_set_custom_rect(tile.clip, true, rect)
+		RenderingServer.canvas_item_set_parent(tile.mesh, tile.clip)
+		RenderingServer.canvas_item_set_default_texture_repeat(tile.mesh, RenderingServer.CANVAS_ITEM_TEXTURE_REPEAT_ENABLED)
+		if depth: RenderingServer.canvas_item_set_material(tile.mesh, canvas.material.get_rid())
+	if tile.revision == renderer.surface_revision: return
+	tile.revision = renderer.surface_revision
+	RenderingServer.canvas_item_clear(tile.mesh)
+	renderer.native.draw_rect(tile.mesh, rect, off, depth)
+
+
 func draw_surface(canvas: CanvasItem, depth: bool) -> void:
 	if canvas != (_depth_full if depth else _bg_full):
 		return
 	if _terrain_windowed:
 		if not _terrain_window.has_area():
 			return
-		draw_patch(canvas, _terrain_window, depth)
+		_draw_window_tiles(canvas, depth)
 	else:
 		renderer.draw_all(canvas, off, depth)
 	if DisplayServer.get_name() == "headless":
@@ -2368,7 +2472,7 @@ var _has_under_deck := false
 var _foot_layers := PackedByteArray()
 var _foot_tick := -1
 
-func _add_statics() -> void:
+func _add_statics(pan_only := false) -> void:
 	_has_under_deck = false
 	_foot_tick = -1
 	_glints.begin_batch()
@@ -2378,24 +2482,26 @@ func _add_statics() -> void:
 	_has_looks = -1
 	_look_sig = _current_look_sig()   # この絵の選び方で描いた
 	batcher.clear_statics()
-	for d in renderer.decos:
-		var info: Dictionary = ts.decos[d["id"]]
+	var walk: PackedByteArray = sim.map.obj_walk
+	var stride: int = sim.map.width
+	for d: Dictionary in renderer.decos:
 		var p: Vector2 = d["pos"]
 		var at: Vector2
 		if _terrain_windowed:
 			# 地面の角と素材が同じ飾りは、窓が移るたびに投影し直さない。
 			if not d.has("screen_rect"):
+				var info: Dictionary = ts.decos[d["id"]]
 				var top_left: Vector2 = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
 				d["screen_rect"] = Rect2(top_left, Vector2(info.image.get_size()))
 			var rect: Rect2 = d["screen_rect"]
-			if not _terrain_window.intersects(rect):
+			if not renderer.fixed_decos and not _terrain_window.intersects(rect):
 				continue
 			at = rect.position
 		else:
-			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
+			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - ts.decos[d["id"]]["foot"]
 		# 地面の自動装飾を、先に描かれる橋板の上に生やさない。
-		var tile := Vector2i(floori(p.x), floori(p.y))
-		if sim.map.in_bounds(tile) and sim.map.obj_walk[sim.map.idx(tile)] != 0:
+		# 散布点は地図内のセルの内側。ループ内で毎回マップを引き直さない。
+		if walk[floori(p.y) * stride + floori(p.x)] != 0:
 			continue
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	var under_mark: bool = batcher.has_method("set_last_static_under")
@@ -2480,7 +2586,9 @@ func _add_statics() -> void:
 		_add_sign_static(ob, p, depth, margin)
 	_glints.end_batch()
 	_add_child_statics()
-	_send_no_reveal()
+	# clear_statics は種類別の遮蔽設定を消さない。カメラだけなら全定義の再走査は不要。
+	if not pan_only:
+		_send_no_reveal()
 
 
 # 看板の文字：物のすぐ後に、物と同じ奥行きで描く（奥の家の看板は手前の家に隠れる）。壊れた物には出さない

@@ -52,6 +52,8 @@ var _prepared_chunks := Rect2i()
 var _uniform_images := {}
 var _decorated_cells := Rect2i()
 var _decoration_guard := 0
+var fixed_decos := false
+var surface_revision := 0
 
 
 func _render_flags(i: int) -> int:
@@ -63,6 +65,9 @@ func proj(cx: float, cy: float, h: float) -> Vector2:
 
 func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_map = p_map
+	# 草の位置だけはテクスチャより小さい。保有量を制限し、それ以上は従来の窓方式で扱う。
+	fixed_decos = windowed_chunks and _map.width * _map.height <= 262144
+	surface_revision += 1
 	_ts = p_ts
 	terrain_blend.setup(_map,_ts)
 	_blend_images.clear()
@@ -162,13 +167,23 @@ func _load_chunk_texture(kind: int, k: int) -> void:
 	_chunk_tex[Vector2i(kind, k)] = texture
 
 
-# 画面の四隅を地面と高い場所へ逆投影する。斜めの縁のため隣の区画も少し保持する。
-func prepare_surface(area: Rect2, off: Vector2) -> bool:
-	if not windowed_chunks:
-		return false
+# 先読みの三角形から使う全テクスチャが揃うまで描画命令を作らない。
+func ready_for_tile(area: Rect2, off: Vector2) -> bool:
 	var span: Vector2i = native.chunk_size() / Vector2i(_ts.tile_w, _ts.tile_h)
-	var size := Vector2i(_map.width, _map.height)
-	var chunks := Vector2i(ceili(float(size.x) / span.x), ceili(float(size.y) / span.y))
+	var needed := _surface_chunks(area, off, span, Vector2i(_map.width, _map.height))
+	var across := ceili(float(_map.width) / span.x)
+	for y in range(needed.position.y, needed.end.y):
+		for x in range(needed.position.x, needed.end.x):
+			var k := y * across + x
+			if not _blend_images.has(k):
+				_load_chunk(k)
+				_bind_textures()
+				return false
+	return true
+
+
+# 画面の四隅を地面と高い場所へ逆投影する。
+func _surface_chunks(area: Rect2, off: Vector2, span: Vector2i, size: Vector2i) -> Rect2i:
 	var lo := Vector2i.MAX
 	var hi := Vector2i.MIN
 	for p: Vector2 in [area.position, area.end, Vector2(area.position.x, area.end.y), Vector2(area.end.x, area.position.y)]:
@@ -184,6 +199,20 @@ func prepare_surface(area: Rect2, off: Vector2) -> bool:
 	if tiles.has_area():
 		var first := tiles.position / span
 		needed = Rect2i(first, (tiles.end - Vector2i.ONE) / span - first + Vector2i.ONE)
+	return needed
+
+
+
+func prepare_surface(area: Rect2, off: Vector2) -> bool:
+	if not windowed_chunks:
+		return false
+	var span: Vector2i = native.chunk_size() / Vector2i(_ts.tile_w, _ts.tile_h)
+	var size := Vector2i(_map.width, _map.height)
+	var chunks := Vector2i(ceili(float(size.x) / span.x), ceili(float(size.y) / span.y))
+	var needed := _surface_chunks(area, off, span, size)
+	if fixed_decos:
+		if not _decorated_cells.has_area():
+			_move_decorated_area(Rect2i(Vector2i.ZERO, size))
 	if needed == _prepared_chunks:
 		return false
 	_prepared_chunks = needed
@@ -202,10 +231,11 @@ func prepare_surface(area: Rect2, off: Vector2) -> bool:
 			if not _blend_images.has(k):
 				_load_chunk(k)
 	_bind_textures()
-	var decoration := Rect2i(needed.position * span, needed.size * span)
-	if decoration.has_area():
-		decoration = decoration.grow(_decoration_guard).intersection(Rect2i(Vector2i.ZERO, size))
-	_move_decorated_area(decoration)
+	if not fixed_decos:
+		var decoration := Rect2i(needed.position * span, needed.size * span)
+		if decoration.has_area():
+			decoration = decoration.grow(_decoration_guard).intersection(Rect2i(Vector2i.ZERO, size))
+		_move_decorated_area(decoration)
 	return true
 
 
@@ -312,6 +342,7 @@ func _uniform_chunk(rect: Rect2i, span: Vector2i, tile: Vector2i, sz: Vector2i) 
 
 # 地面の色だけを更新する。角の高さ・側面・深度はそのまま使う。
 func set_blend_enabled(enabled: bool) -> void:
+	surface_revision += 1
 	if _blend_enabled == enabled: return
 	_blend_enabled = enabled
 	for k: int in _blend_images:
@@ -320,6 +351,7 @@ func set_blend_enabled(enabled: bool) -> void:
 
 # 種の変更は全域、固定の変更はそのマスと縁を含む区画だけに反映する。
 func refresh_tile_variants(rect: Rect2i) -> void:
+	surface_revision += 1
 	var size := Vector2i(_map.width,_map.height)
 	var all := Rect2i(Vector2i.ZERO,size)
 	var dirty := rect.grow(1).intersection(all) if rect.has_area() else all
@@ -345,6 +377,7 @@ func refresh_tile_variants(rect: Rect2i) -> void:
 # ---------- 地形が途中で変わったとき ----------
 # 変わったマスを C++ に渡し、まわりを作り直してもらう。戻り値：見た目が変わり得るマスの範囲
 func update_cells(cells: Array) -> Rect2i:
+	surface_revision += 1
 	if cells.is_empty():
 		return Rect2i()
 	var idx := PackedInt32Array()
@@ -501,7 +534,11 @@ func _scatter_decos(r: Rect2i) -> void:
 func _move_decorated_area(area: Rect2i) -> void:
 	var overlap := _decorated_cells.intersection(area)
 	_decorated_cells = area
-	var keep := decos.filter(func(d: Dictionary): return overlap.has_point(Vector2i(Vector2(d.pos).floor())))
+	var keep := []
+	if overlap.has_area():
+		for d: Dictionary in decos:
+			var pos: Vector2 = d.pos
+			if overlap.has_point(Vector2i(pos.floor())): keep.append(d)
 	decos = _merge_decos(keep, _scatter_in(area, overlap))
 
 
@@ -527,37 +564,76 @@ func _merge_decos(keep: Array, added: Array) -> Array:
 	return merged
 
 
+func _scatter_bands(list: Array, decorations: Dictionary) -> Array:
+	var acc := 0.0
+	var bands := []
+	var last := 0
+	var ceiling := 0.0
+	for e in list:
+		acc += float(e["chance"])
+		var object := bool(decorations.get(e.deco, {}).get("object", false))
+		bands.append([acc, null if object else String(e.deco)])
+		if not object:
+			last = bands.size()
+			ceiling = maxf(ceiling, acc)
+	bands.resize(last)
+	return [bands,ceiling]
+
+
 func _scatter_in(r: Rect2i, except := Rect2i()) -> Array:
 	var found := []
+	if not r.has_area() or except.encloses(r): return found
 	_object_cells.clear()
 	for ob in _map.objects:
 		for cc in _map.object_cells(ob):
 			_object_cells[cc] = true
+	var width: int = _map.width
+	var terrain: Array[String] = _map.terrain
+	var cover: Dictionary = _map.cover
+	var covered := not cover.is_empty()
+	var blocked: PackedByteArray = _map.blocked
+	var scatter: Dictionary = _ts.scatter
+	var decorations: Dictionary = _ts.decos
 	var skip_overlap := except.has_area()
+	# この呼出中に使う地形だけ準備する。素材の変更は次の散布で反映する。
+	var tables := {}
+	var last_id := ""
+	var bands := []
+	var limit := 0.0
 	for y in range(r.position.y, r.end.y):
 		var x := r.position.x
+		var row := y * width
 		var overlap_left := except.position.x if skip_overlap and y >= except.position.y and y < except.end.y else r.end.x
+		var salt := (y * 19349663) ^ 83492791
 		while x < r.end.x:
 			if x == overlap_left:
 				x = except.end.x
 				continue
-			var c := Vector2i(x, y)
+			var cx := x
 			x += 1
-			if _map.blocked[_map.idx(c)] == 1 or _object_cells.has(c):
-				continue
-			var tid: String = _map.effective_terrain_at(c)
-			var list: Array = _ts.scatter.get(tid, [])
-			if list.is_empty():
-				continue
-			var roll := _hash01(c.x, y, 1)
-			var acc := 0.0
-			for e in list:
-				acc += float(e["chance"])
-				if roll < acc:
-					if _ts.decos.get(e.deco, {}).get("object", false): break
-					var jx := 0.25 + _hash01(c.x, y, 2) * 0.5
-					var jy := 0.25 + _hash01(c.x, y, 3) * 0.5
-					found.append({"id": String(e["deco"]), "pos": Vector2(c.x + jx, y + jy)})
+			var index := row + cx
+			if blocked[index] == 1: continue
+			var tid: String = cover.get(index, terrain[index]) if covered else terrain[index]
+			if tid != last_id or tables.is_empty():
+				last_id = tid
+				if not tables.has(tid):
+					tables[tid] = _scatter_bands(scatter.get(tid, []), decorations)
+				var table: Array = tables[tid]
+				bands = table[0]
+				limit = table[1]
+			if bands.is_empty(): continue
+			# _hash01(cx, y, 1) の行ごとに共通の部分はループの外で計算する。
+			var hv := (cx * 73856093) ^ salt
+			hv = (hv ^ (hv >> 13)) * 1274126177
+			hv = hv ^ (hv >> 16)
+			var roll := float(hv & 0xFFFF) / 65535.0
+			if roll >= limit or _object_cells.has(Vector2i(cx, y)): continue
+			for band: Array in bands:
+				if roll < band[0]:
+					if band[1] == null: break
+					var jx := 0.25 + _hash01(cx, y, 2) * 0.5
+					var jy := 0.25 + _hash01(cx, y, 3) * 0.5
+					found.append({"id": band[1], "pos": Vector2(cx + jx, y + jy)})
 					break
 	return found
 
