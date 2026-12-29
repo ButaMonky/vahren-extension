@@ -1898,7 +1898,11 @@ func inherit_batch_assets(previous) -> void:
 	_loop_clips = previous._loop_clips.duplicate()
 	_rig_view.inherit_atlas(previous._rig_view)
 
+var _bridge_rail := preload("res://scripts/bridge_rail.gd").new()
+
+
 func _build_batch() -> void:
+	_bridge_rail.clear()
 	_build_batch_sprites()
 	_sync_object_lights()
 
@@ -3049,7 +3053,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
 			continue
-		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob)])
+		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob), ob])
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
@@ -3071,6 +3075,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 			var d: float = it[0] + renderer.DEPTH_BIAS
 			var whole := floori(d)
 			canvas.draw_texture(_obj_tex[key], it[3], Color((whole & 255) / 255.0, d - whole, 1.0 - (whole >> 8) / 255.0))
+			_bridge_rail.draw(canvas, it[2], it[3], it[5])
 func batcher_foot(key: String, def: Dictionary) -> Vector2:
 	if _obj_foot.has(key):
 		return _obj_foot[key]
