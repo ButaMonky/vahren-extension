@@ -399,20 +399,20 @@ float SpriteBatcher::unit_ground(const vx::Unit &u) const {
 	return ground_at(u.pos.x, u.pos.y);
 }
 
-// 橋の下の兵（lv 2）の見せ方（#49）。城壁・家の奥の兵と同じ「影絵」をそのまま使い、橋の板が掛かる所だけを影絵にする：
+// 橋の下の兵（lv 2）の見せ方（#49）。城壁・家の奥の兵と同じ「影絵」をそのまま使い、兵より手前の板の所だけを影絵にする：
 //  ・影絵は「物より後に描かれ、画素ごとの奥行き（深度の絵）で物の方が手前」の所に出る（sprite_batch.gdshader の種類 0）。
-//    板の絵は深度の絵に、物の土台の奥行き（x + y）で平らに書かれている（battle_view.gd の draw_object_depth）。
-//  ・兵ごとに、兵に掛かる板（兵のマスか、それより手前のマスを含み、画面で兵の絵と重なる板）を探し、
-//    その板の奥行きのいちばん小さい値を「しきい値」にする。兵はしきい値より少し奥として比べるので、
-//    掛かる板の絵の上だけが影絵になり、板の外（奥の板・地面）にはみ出した所はふつうの色で描かれる。
-//  ・描く順：兵は自分のマスの奥の角の少し前に置き、掛かる板の絵だけを兵の前へ回す。
-//    兵より手前の兵・木・橋の上の兵は今までどおり兵の後に描かれるので、影絵が上に重ならない。
+//  ・下を通れる板は、深度の絵に画素ごとの奥行きで書かれている（battle_view.gd の draw_object_depth、object_depth.gdshader の
+//    「板」の書き方）：その画素に見える板の上の面の地図の x + y。板の手前の横の面の所は、その面の奥行き。
+//    そのため兵はふつうの兵と同じく自分の奥行き（x + y、余裕 0.5）で比べるだけで、兵より手前の板の所だけが影絵になり、
+//    兵の横や奥の板・板の外（地面）にはみ出した所はふつうの色で描かれる。
+//  ・描く順：兵は自分のマスの奥の角の少し前に置き、兵に掛かる板の絵（兵のマスか、それより手前か真横のマスを含み、
+//    画面で兵の絵と重なる板）だけを兵の前へ回す。兵より手前の兵・木・橋の上の兵は今までどおり兵の後に描かれるので、
+//    影絵が上に重ならない。
 //  ・前へ回した板より後になった橋の上の兵（lv 1、今まではその板に足元を少し塗られていた）は、
 //    その板より手前として比べる（足元が影絵にならず、ふつうの色で板の上に立つ）。
 //  ・lv 2 の兵がいないとき（下を通れる橋の無い地図も）は、この関数は呼ばれず、何も変わらない。
 void SpriteBatcher::sort_under(uint32_t ns, size_t first_unit) {
 	const vx::Battle &b = battle->core();
-	const float none = std::numeric_limits<float>::infinity();
 	for (UnderUnit &uu : under_units_) {
 		const vx::Unit &u = b.units[uu.unit];
 		const int cx = (int)std::floor(u.pos.x), cy = (int)std::floor(u.pos.y);
@@ -421,17 +421,20 @@ void SpriteBatcher::sort_under(uint32_t ns, size_t first_unit) {
 		// 兵の描く順：自分のマスの奥の角の1つ前（同じマスに立つ橋の上の兵より必ず先）
 		const uint64_t cell = (uint64_t)std::max(0.0f, (float)(cx + cy) * 64.0f);
 		const uint64_t q = cell > 0 ? cell - 1 : 0;
-		float t = none;
+		bool covered = false;
 		for (const UnderKey &k : under_keys_) {
 			const UnderDeck &d = under_decks[k.deck];
-			if (d.x1 <= cx || d.y1 <= cy) continue;   // 兵より奥か横にだけある板は掛からない
+			if (d.x1 < cx || d.y1 < cy) continue;   // 兵より奥にだけある板は、もともと兵より先に描かれる
 			if (k.x1 <= r[0] || k.x0 >= r[2] || k.y1 <= r[1] || k.y0 >= r[3]) continue;   // 画面で重ならない
-			t = std::min(t, d.value);
+			covered = true;
 			uint64_t &key = keys[k.pos];
 			if ((key >> 24) > q) key = (q << 24) | (key & 0xFFFFFF);   // 板は兵より先に描く（同じ値なら動かない物が先）
 		}
-		uu.threshold = t;
-		if (t < none) keys[uu.pos] = (q << 24) | (uint64_t)(ns + uu.unit);
+		uu.covered = covered;
+		if (covered) {
+			keys[uu.pos] = (q << 24) | (uint64_t)(ns + uu.unit);
+			under_qs_.push_back(q);
+		}
 	}
 	// 前へ回した板と、その板より後になった橋の上の兵（lv 1）で、画面で重なるもの
 	under_lifts_.clear();
@@ -449,6 +452,31 @@ void SpriteBatcher::sort_under(uint32_t ns, size_t first_unit) {
 			if (k.x1 <= r[0] || k.x0 >= r[2] || k.y1 <= r[1] || k.y0 >= r[3]) continue;
 			under_lifts_.push_back({ i - ns, under_decks[k.deck].value });
 		}
+	}
+}
+
+// 兵の前へ回した板は、どれも同じ描く順（兵のマスの奥の角の1つ前）になり、そのままでは物の並び（地図に置いた順）で描かれる。
+// 幅の広い橋をいくつもの物で作ったとき、手前の板が奥の板より先に描かれて奥の板の横の面に塗られないよう、
+// その順の中だけを元の描く順（奥から）に並べ直す。兵は板の後のまま。並べた後の keys に対して呼ぶ（板を回したときだけ）。
+void SpriteBatcher::order_moved_decks(uint32_t ns) {
+	std::sort(under_qs_.begin(), under_qs_.end());
+	under_qs_.erase(std::unique(under_qs_.begin(), under_qs_.end()), under_qs_.end());
+	under_orig_.assign(under_decks.size(), 0);
+	for (const UnderKey &k : under_keys_) under_orig_[k.deck] = k.q;
+	auto rank = [&](uint64_t key) -> uint64_t {
+		const uint32_t i = (uint32_t)(key & 0xFFFFFF);
+		if (i >= ns) return std::numeric_limits<uint64_t>::max();   // 兵（同じ順の兵は板の後）
+		const int32_t d = i < under_of_static.size() ? under_of_static[i] : -1;
+		return d >= 0 ? std::max(under_orig_[d], key >> 24) : (key >> 24);
+	};
+	for (uint64_t q : under_qs_) {
+		auto lo = std::lower_bound(keys.begin(), keys.end(), q << 24);
+		auto hi = std::lower_bound(lo, keys.end(), (q + 1) << 24);
+		if (hi - lo < 3) continue;   // 板1枚と兵だけなら並びは変わらない
+		std::sort(lo, hi, [&](uint64_t a, uint64_t c) {
+			const uint64_t ra = rank(a), rc = rank(c);
+			return ra != rc ? ra < rc : a < c;
+		});
 	}
 }
 
@@ -620,14 +648,18 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 			continue;   // 建物のユニットは絵を持たない（物の絵が表示される）。体力バーだけ出す
 		}
 		if (u.lv == 2 && track_under) {
-			under_units_.push_back({ keys.size(), (uint32_t)i, 0.0f });   // 橋の下の兵（#49）。順と比べる奥行きは sort_under で決める
+			under_units_.push_back({ keys.size(), (uint32_t)i, false });   // 橋の下の兵（#49）。順と比べる奥行きは sort_under で決める
 		}
 		keys.push_back(((uint64_t)((u.pos.x + u.pos.y) * 64.0f) << 24) | (uint64_t)(ns + i));
 	}
+	under_qs_.clear();
 	if (!under_units_.empty() && !under_keys_.empty()) {
 		sort_under(ns, first_unit);
 	}
 	std::sort(keys.begin(), keys.end());
+	if (!under_qs_.empty()) {
+		order_moved_decks(ns);
+	}
 
 	// ---- 絵の四角 ----
 	int cap = capacity();
@@ -659,9 +691,8 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		}
 		if (u.lv == 2) {
 			for (const UnderUnit &uu : under_units_) {
-				if (uu.unit == ui && uu.threshold < std::numeric_limits<float>::infinity()) {
-					// 掛かる板の奥行き（しきい値）より少し奥として比べる（余裕 0.5 を足して しきい値 - 0.25）。足元の影は描かない
-					depth = body_depth = uu.threshold - 0.75f;
+				// 板が掛かる兵は足元の影を描かない（橋の下は暗い）。比べる奥行きはふつうの兵と同じ（板の奥行きは画素ごと）
+				if (uu.unit == ui && uu.covered) {
 					under = true;
 					break;
 				}

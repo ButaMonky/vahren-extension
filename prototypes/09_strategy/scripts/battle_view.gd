@@ -2400,10 +2400,11 @@ func _add_statics() -> void:
 		var box := solid_box(ob)
 		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
 			batcher.set_last_static_order(box.x + box.y - 0.6)
-		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵に掛かる所だけが影絵になる（sprite_batch.cpp の sort_under）。
-		# 深度の絵には draw_object_depth が物の土台の奥行き p.x + p.y で書くので、同じ値を渡す
+		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵より手前の板の所だけが影絵になる（sprite_batch.cpp の sort_under）。
+		# 深度の絵には draw_object_depth が画素ごとの奥行きで書く。いちばん手前は占めるマスの手前の角 x1 + y1
 		if under_mark and ObjectUnder.object_clearance(ob) >= 0:
-			batcher.set_last_static_under(_cells_rect(ob), p.x + p.y)
+			var cells_rect := _cells_rect(ob)
+			batcher.set_last_static_under(cells_rect, float(cells_rect.end.x + cells_rect.end.y))
 		_add_sign_static(ob, p, depth, margin)
 	_glints.end_batch()
 	_add_child_statics()
@@ -2976,6 +2977,29 @@ func _make_fire(ob: Dictionary) -> Array:
 	return pair
 
 
+# 下を通れる橋の板（#49）を深度の絵に書くときの値（object_depth.gdshader の「板」の書き方）。
+# 画素ごとに、そこに見える板の上の面の地図の x + y を書く（手前の横の面の所はその面の奥行き）。
+# 橋の下の兵は、兵より手前の板の所だけが影絵になる（横や奥の板の所はふつうの色）。
+# 返り値の色：R・G = 手前の角の下位8ビット、B・A = 上の面の高さの段と上位ビット。書けない大きさなら null（今までの平らな奥行き）
+func _under_deck_depth_color(ob: Dictionary, p: Vector2) -> Variant:
+	var r := _cells_rect(ob)
+	var x1 := r.end.x
+	var y1 := r.end.y
+	var top := 0
+	var has_walk := false
+	for e: Array in sim.map.object_footprint(ob):
+		if String(e[1]) == "walk":
+			top = int(e[2]) if not has_walk else maxi(top, int(e[2]))
+			has_walk = true
+	if not has_walk: top = sim.map.object_height(ob)
+	var height := renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(top)
+	var steps := roundi(height * float(step) / (ts.tile_h / 2.0) * 8.0)   # 上の面の x + y のずれ（c）の 8 倍
+	if x1 < 0 or y1 < 0 or x1 >= 1024 or y1 >= 1024 or steps < 0 or steps >= 1024:
+		return null
+	var hi := 128 + (x1 >> 8) + ((y1 >> 8) << 2) + ((steps >> 7) << 4)
+	return Color((x1 & 255) / 255.0, (y1 & 255) / 255.0, (steps & 127) / 255.0, hi / 255.0)
+
+
 # 固い物（通れない物・足場の物）の形を、深度の絵に書く。奥の物から順に、物の土台の奥行きで塗る
 func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 	var items: Array = []
@@ -2996,19 +3020,23 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
 			continue
-		items.append([p.x + p.y, key, img, at, solid_box(ob)])
+		var plane: Variant = _under_deck_depth_color(ob, p) if ObjectUnder.object_clearance(ob) >= 0 else null
+		items.append([p.x + p.y, key, img, at, solid_box(ob), plane])
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
 		dm.set_shader_parameter("off", off - _terrain_window.position)
 		dm.set_shader_parameter("hw", ts.tile_w / 2.0)
+		dm.set_shader_parameter("hh", ts.tile_h / 2.0)
 		dm.set_shader_parameter("bias", renderer.DEPTH_BIAS)
 	for it in items:
 		var key: String = it[1]
 		if not _obj_tex.has(key):
 			_obj_tex[key] = ImageTexture.create_from_image(it[2])
 		var box: Vector4 = it[4]
-		if box.z >= 0.0 and box.w >= 0.0:
+		if it[5] != null:
+			canvas.draw_texture(_obj_tex[key], it[3], it[5])   # 下を通れる橋の板：画素ごとの奥行き
+		elif box.z >= 0.0 and box.w >= 0.0:
 			# 手前の面の角。RとGに各座標の下位8ビット、Bに上位各3ビット。
 			var x := int(box.z)
 			var y := int(box.w)
