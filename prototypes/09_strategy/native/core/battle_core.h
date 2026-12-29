@@ -1405,6 +1405,10 @@ private:
 	int nearest_clear_enemy(const Unit &u, float r, int lines) const;
 	// 撃った時の面が layer の弾が、相手 o に当たらないか（橋の下から撃った弾は橋の上の兵に、橋の上からは橋の下の兵に当たらない）
 	static bool deck_between(int layer, const Unit &o) { return (layer | o.lv) == 3; }
+	// 原作式の弾（classic_core.cpp）も物・橋の板に止められる（battle_shot_block.cpp。止める物の無い地図では呼ばない）。
+	int classic_shot_line(const ClassicShot &shot, const ClassicPart &part) const;   // AIM_LINE_STRAIGHT・AIM_LINE_ARC・0（見ない）
+	void classic_shot_launch(ClassicShot &shot) const;   // 出た弾の線の高さと面（shot.eye・shot.layer）を決める
+	bool classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from_px);   // このコマの動きで止められたか
 	static constexpr int AIM_LINE_TRIES = 5;   // 線の通る敵を探すとき、近い順に線を見る人数（一番近い敵を含む）
 	int nearest_enemies(const Unit &u, float r, int *out, int n) const;
 	int shots_blocked = 0;   // 物・橋の板に止められた弾の数（数えるだけ。計算・照合値・途中保存には使わない）

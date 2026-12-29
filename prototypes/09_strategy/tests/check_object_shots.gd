@@ -7,7 +7,10 @@
 # ・CPU の弓の狙い：一番近い敵が壁の向こうなら、線の通る敵を撃つ。線の通る敵がいなければ、攻めて行く弓は
 #   壁の切れ目を回って進み、壁に撃ち続けない（止められた弾の数 get_shots_blocked で数える）。
 # ・複数の技を持つ兵（近接＋弓）・原作式の技の兵も同じ（狙いを決めるとき、線を見る技をまとめて見る）。
-#   原作式の弾そのものは物に止められないので、壁の向こうの敵に当たった回数で数える。
+#   狙いの試験では、壁の向こうの敵に当たった回数も数える。
+# ・原作式の弾そのもの：原作の動き（move_style classic、線を見ずに一番近い敵を狙う）の原作式の矢の兵が、
+#   blocks_shots の壁の向こうの敵を撃っても矢は壁で消える（当たらない・止められた弾に数える）。
+#   原作式の山なりの弾（throw）は高さ 12 の壁を越えて当たり、高さ 25 の塔には止められる。
 extends SceneTree
 
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -45,6 +48,7 @@ func _initialize() -> void:
 		"土嚢の前で撃っている側（青）は減らない（%.2f）" % cover.blue_first)
 	_check_aim()
 	_check_aim_skills()
+	_check_classic_bullets()
 	print("物が弾を止める・守る：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
@@ -56,6 +60,7 @@ func _defs() -> Dictionary:
 	defs.test_shot_wall = {"name": "矢を止める壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true}
 	defs.test_shot_wall_hp = {"name": "壊れる壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true, "hp": 50}
 	defs.test_sandbag = {"name": "土嚢", "cells": [[0, 0]], "passable": true, "cover": 50}
+	defs.test_shot_tower = {"name": "矢を止める塔", "cells": [[0, 0]], "passable": false, "height": 25, "blocks_shots": true}
 	return defs
 
 
@@ -158,6 +163,34 @@ func _check_aim_skills() -> void:
 		], 900)
 		_check(walk.hits_on[1] > 0 and walk.blocked <= 2 and walk.through_wall == 0,
 			"攻めて行く%s は壁を回って進み、線が通ってから撃つ（当てた %d 回・止められた弾 %d・壁越しに当たった %d）" % [c[0], walk.hits_on[1], walk.blocked, walk.through_wall])
+
+
+# 原作式の弾そのものが物に止められる。青は原作の動き（線を見ずに一番近い敵を狙う）の原作式の技の兵、赤は x=5 の壁の向こうの弓兵
+#   （今の動きなので線の止まる青は狙わない）。青の弾が赤に当たった回数と、止められた弾の数で確かめる。
+func _check_classic_bullets() -> void:
+	var straight := {"func": "missile", "str": {"type": "attack", "pct": 50}, "check": 600, "speed": 6, "w": 8, "h": 8, "range": 600}
+	var thrown := straight.duplicate()
+	thrown.movetype = "throw"
+	var skills := {"px_classic": {"name": "原作式の矢", "kind": "classic", "entry": "p", "parts": {"p": straight}},
+		"px_throw": {"name": "原作式の投げ石", "kind": "classic", "entry": "p", "parts": {"p": thrown}}}
+	var cases := [
+		# [名前, 技, 物, 当たるはずか]
+		["原作式の矢・物なし", "px_classic", [], true],
+		["原作式の矢・blocks_shots の壁", "px_classic", _wall("test_shot_wall"), false],
+		["原作式の山なりの弾・高さ 12 の壁", "px_throw", _wall("test_shot_wall"), true],
+		["原作式の山なりの弾・高さ 25 の塔", "px_throw", _wall("test_shot_tower"), false],
+	]
+	for c: Array in cases:
+		var shooter := {"team": 0, "leader": "archer", "x": BLUE.x, "y": BLUE.y, "facing": [1, 0], "troops": [], "hold": true,
+			"move_style": "classic"}
+		SquadAuthoring.apply_person(shooter, {"battle_skill": c[1]}, skills, {}, {})
+		var r := _run_aim(c[2], [shooter,
+			{"team": 1, "leader": "archer", "x": RED.x, "y": RED.y, "facing": [-1, 0], "troops": [], "hold": true},
+		], 150)
+		if c[3]:
+			_check(r.hits_on[1] > 0 and r.blocked == 0, "%s：当たる（%d 回・止められた弾 %d）" % [c[0], r.hits_on[1], r.blocked])
+		else:
+			_check(r.hits_on[1] == 0 and r.blocked > 0, "%s：弾は物で消えて当たらない（%d 回・止められた弾 %d）" % [c[0], r.hits_on[1], r.blocked])
 
 
 # 戦闘を ticks 刻み回し、ユニットごとの当てられた回数と、止められた弾の数を返す。

@@ -63,7 +63,10 @@ Vec2 Battle::classic_hitbox_axis(const ClassicShot &shot) const {
 
 struct Battle::ClassicBridge : ClassicWorld {
 	Battle &b;
-	explicit ClassicBridge(Battle &p_b) : b(p_b) {}
+	// 物（blocks_shots）・下を通れる橋がある地図だけ、弾が止められるかを調べる（#3117・#49。無い地図は今までと同じ道）
+	explicit ClassicBridge(Battle &p_b) : b(p_b) { shot_lines = b.shot_lines_matter(); }
+	void launched(ClassicShot &shot) override { b.classic_shot_launch(shot); }
+	bool shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from) override { return b.classic_shot_stopped(shot, part, from); }
 	bool unit_alive(int unit) const override {
 		return unit >= 0 && unit < (int)b.units.size() && b.units[unit].alive;
 	}
@@ -117,6 +120,21 @@ struct Battle::ClassicBridge : ClassicWorld {
 	// 当たる相手（#1892、原作 0x4E58A0〜0x4E5A72 の attack_us の分かれ道）。
 	//   1＝敵ではなく味方の側、2＝もう片方の側にも、4＝自分にも。7 は自分だけ（原作は 7 のとき側の判定を飛ばして自分だけ見る）。
 	void victims(const ClassicShot &shot, const ClassicPart &part, bool first, std::vector<int> &out) const override {
+		// 橋の上と下（#49）：橋の下から撃ったまっすぐ飛ぶ弾は橋の上の兵に、橋の上から撃った弾は橋の下の兵に当たらない（板が間にある）。
+		//   下を通れる橋がある地図の、橋の上か下で出た弾だけ（ほかは今までと同じ道）。
+		if (shot_lines && shot.layer > 0 && b.has_under() && b.classic_shot_line(shot, part) == Battle::AIM_LINE_STRAIGHT) {
+			std::vector<int> all;
+			collect_victims(shot, part, false, all);
+			for (int victim : all) {
+				if (Battle::deck_between(shot.layer, b.units[victim])) continue;
+				out.push_back(victim);
+				if (first) return;
+			}
+			return;
+		}
+		collect_victims(shot, part, first, out);
+	}
+	void collect_victims(const ClassicShot &shot, const ClassicPart &part, bool first, std::vector<int> &out) const {
 		const int us = part.attack_us;
 		// 混乱（#1894、原作 0x4E58A0 の前段）：撃ち手の混乱の値が負なら、乱数 0〜99 が confusion_miss 未満のとき狙う側を入れかえる。
 		bool flip = false;

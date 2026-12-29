@@ -263,6 +263,11 @@ struct ClassicShot {
 	// 倒れたときの技（原作の break、#2244）から出た弾とその後続：持ち主が倒れていても召喚の注文ができる。
 	// 原作の JOKER の break → joker_resummon のように、倒れた後に呼ぶ技がある（研究 REF_UNIT_EXP_SUMMON §18.7）。
 	bool death_line = false;
+	// 物（blocks_shots）・下を通れる橋の板に止められる線（#3117・#49）。弾が出たときに戦闘の側（ClassicWorld::launched）が決める。
+	//   eye：線の高さ（Ex の高さの単位。1＝2px）、layer：撃った人の立つ面（lv。0 ふつう・1 橋の上・2 橋の下）、−1＝まだ決めていない。
+	//   止める物も下を通れる橋も無い地図では使わない（途中保存にも書かない）。
+	float eye = 0;
+	int layer = -1;
 };
 
 // 召喚の光の飛ぶ速さ（px/コマ）。部品の speed が 0 のときの原作の既定（0x62A198 の 8.0）。
@@ -305,6 +310,13 @@ public:
 	virtual Vec2 unit_facing(int) const { return Vec2(1, 0); }
 	virtual void turn_unit(int, Vec2) {}
 	virtual void turn_unit_preserving_sprite(int unit, Vec2 dir) { turn_unit(unit, dir); }   // 撃ち手を弾の向きへ向ける（start_degree_turnunit、#1915）
+	// 物・橋の板が弾を止める地図か（#3117・#49）。戦闘の側が決める。false なら下の2つは呼ばない（今までと同じ道・同じ重さ）。
+	bool shot_lines = false;
+	// 弾が出た（shot_lines のときだけ）。線の高さと面（shot.eye・shot.layer）を決める。
+	virtual void launched(ClassicShot &) {}
+	// このコマに from（px）から今の位置まで動いた弾が、物・橋の板に止められたか（shot_lines のときだけ）。
+	//   true なら弾はそこで消える（当たらない・次の部品も出さない。地図の外へ出た弾と同じ終わり方）。
+	virtual bool shot_stopped(ClassicShot &, const ClassicPart &, Vec2) { return false; }
 };
 
 // 弾の係。1コマずつ進める。
