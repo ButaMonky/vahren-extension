@@ -46,6 +46,8 @@ var anim_time := 0.0
 
 const Glint = preload("res://scripts/glint_effect.gd")
 var _glints: Glint
+const Festival = preload("res://scripts/festival_fireworks.gd")
+var _festival: Festival
 
 
 # 光は通常絵の明るい面だけに載せ、反射・影の入力画像には加えない。
@@ -1600,6 +1602,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_glints = Glint.new()
 	_glints.z_index = 1
 	add_child(_glints)
+	_festival = null
+	if sim.map.name == "河川敷の花火大会・双葉川大橋" and sim.map.objects.any(Festival.is_site):
+		_festival = Festival.new()
+		_festival.z_index = 2
+		add_child(_festival)
 	_falls_root = Node2D.new()
 	add_child(_falls_root)
 	_fall_nodes.clear()
@@ -2323,6 +2330,7 @@ func _object_render_anchor(ob: Dictionary) -> Vector2:
 
 func _add_statics() -> void:
 	_glints.begin_batch()
+	if _festival != null: _festival.sites.clear()
 	_leaf_bins.clear()
 	_leaf_extent = Vector2.ZERO
 	_has_looks = -1
@@ -2349,6 +2357,12 @@ func _add_statics() -> void:
 		if ob.def.get("decal", false): continue
 		if sim.map.hidden_in_editor(ob): continue   # エディターで隠している種類
 		var leaf_id := String(ob.id)
+		if _festival != null:
+			if Festival.placeholder(leaf_id): continue
+			if Festival.launcher(leaf_id) and not sim.map.hidden_in_editor(ob):
+				var origin := _object_render_anchor(ob)
+				var level := renderer.ground_at(origin.x, origin.y) + float(ob.base) + float(sim.map.object_lift(ob))
+				_festival.register_site(ob, world(origin.x, origin.y, level) - Vector2(0, float(ob.def.get("height", 8))))
 		if LeafFall.old_overlay(leaf_id): continue
 		var leaf_kind := LeafFall.species(leaf_id)
 		if leaf_kind != 0: _leaf_index(ob, leaf_kind)
@@ -2730,6 +2744,7 @@ func _break_key(clip_id: String, frame: int) -> String:
 
 
 func object_loop_active(ob: Dictionary) -> bool:
+	if _festival != null and Festival.placeholder(str(ob.get("id", ""))): return false
 	var leaf_id := String(ob.get("id", ""))
 	if LeafFall.old_overlay(leaf_id): return false
 	if leaf_id.begins_with("tr171_maple171_") and LeafFall.species(leaf_id) == 2 and _loop_id(ob) == "maple_fall_" + leaf_id: return false
@@ -3449,6 +3464,9 @@ func advance(delta: float) -> void:
 	_sync_effect_wind()
 	_leaf_update(delta)
 	_glints.advance(delta)
+	if _festival != null:
+		_festival.area = cull_rect
+		_festival.advance(0.0 if get_parent() != null and get_parent().get("paused") == true else delta, _effect_wind)
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	if object_lights != null: object_lights.update_lights(darkness, anim_time)
