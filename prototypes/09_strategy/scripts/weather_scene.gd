@@ -5,7 +5,17 @@ const ClimateTypes := preload("res://scripts/weather_catalog.gd")
 var field
 var drops := MultiMeshInstance2D.new()
 var view
-var rebuild := true
+# 地形・物の変更通知は、途中まで作った屋根も無効にする。
+var rebuild := true:
+	set(value):
+		rebuild = value
+		_roof_cursor = 0
+		_pending_roofs = PackedInt32Array()
+		_pending_impacts = PackedByteArray()
+
+var _roof_cursor := 0
+var _pending_roofs := PackedInt32Array()
+var _pending_impacts := PackedByteArray()
 var base_level := 0.0
 var stamp := -1
 var arrows := []
@@ -90,11 +100,23 @@ func _impact_cells(m) -> PackedByteArray:
 
 # 屋根と足場の高さを地面の種類と一緒に登録する。
 func prepare(_mask: Image) -> void:
+	rebuild = true
+	_prepare_step(true)
+
+
+# 降水前は少しずつ、開始時は残りを順番どおり完成させてから公開する。
+func _prepare_step(finish: bool) -> void:
 	var start := Time.get_ticks_usec()
 	var m = view.sim.map
-	var roofs := PackedInt32Array()
-	var impacts := _impact_cells(m)
-	for ob in m.objects:
+	if _pending_impacts.is_empty():
+		preparation_us = 0
+		_pending_impacts = _impact_cells(m)
+	while _roof_cursor < m.objects.size():
+		if not finish and Time.get_ticks_usec() - start >= 900:
+			preparation_us += Time.get_ticks_usec() - start
+			return
+		var ob: Dictionary = m.objects[_roof_cursor]
+		_roof_cursor += 1
 		var props: Dictionary = m.obj_props(ob)
 		var h: int = m.object_height(ob)
 		if h < 3 or props.get("walkable",false) or props.get("ghost",false) or m.is_decal(ob): continue
@@ -110,17 +132,17 @@ func prepare(_mask: Image) -> void:
 			var u := ((Vector2(c)+Vector2(0.5,0.5)-center)/half).abs()
 			var edge := u.x if half.x<half.y else u.y
 			var roof := h-roundi(minf(h*0.26,minf(half.x,half.y)*4.0)*edge)
-			impacts[i*2] = DECK
-			roofs.append(i)
-			roofs.append(int(m.heights[i])+int(ob.get("base",0))+roof)
-	field.prepare(m.width,m.heights,m.obj_add,impacts,roofs)
-	impact_map = Image.create_from_data(m.width,m.height,false,Image.FORMAT_RG8,impacts)
+			_pending_impacts[i*2] = DECK
+			_pending_roofs.append(i)
+			_pending_roofs.append(int(m.heights[i])+int(ob.get("base",0))+roof)
+	field.prepare(m.width,m.heights,m.obj_add,_pending_impacts,_pending_roofs)
+	impact_map = Image.create_from_data(m.width,m.height,false,Image.FORMAT_RG8,_pending_impacts)
 	if impact_tex==null or impact_tex.get_size()!=Vector2(m.width,m.height):
 		impact_tex = ImageTexture.create_from_image(impact_map)
 		drops.material.set_shader_parameter("impacts",impact_tex)
 	else: impact_tex.update(impact_map)
 	rebuild = false
-	preparation_us = Time.get_ticks_usec()-start
+	preparation_us += Time.get_ticks_usec()-start
 
 # 戦場と時計が変化したときだけ表示用データを作り直す。
 func update_field(area: Rect2, clock: float, kind: int, strength: float, tint: Color, mask: Image) -> void:
@@ -129,12 +151,13 @@ func update_field(area: Rect2, clock: float, kind: int, strength: float, tint: C
 	var active := kind in ClimateTypes.PARTICLES and strength>0.001
 	drops.visible = active
 	if not active:
+		if rebuild: _prepare_step(false)
 		generated = 0
 		emission_us = 0
 		_last_emission.clear()
 	else:
 		if rebuild:
-			prepare(mask)
+			_prepare_step(true)
 			_last_emission.clear()
 		var mat = drops.material
 		mat.set_shader_parameter("variant_id",kind)
