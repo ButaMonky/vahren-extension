@@ -161,6 +161,9 @@ var _rewind: BattleRewind = null      # 巻き戻しの保存の係。技の Lua
 var _rewind_loaded_used := 0          # 途中保存から読んだ巻き戻しの回数
 var _timers := BattleTimers.new()      # 時限の印の係（#1468 段階B）。巻き戻しで戻らない。途中保存の版8に入る
 # 天気の種類と強さ（#1558。battle_weather.gd）。物語の時計で進むので巻き戻しで戻らない。途中保存では版を上げずに欄 weather を足す。
+# 編成画面・シナリオから渡された表示設定。戦闘計算には使わない。
+var field_light := "day"
+var fog_density := 1.0
 var weather := BattleWeather.new()
 var season := ""   # 季節の id（spring・summer・autumn・winter。戦略の戦闘が渡す。無ければ地図の season）
 var _weather_start := {}              # 戦闘の始めの天気（途中保存に欄 weather が無いときに使う）
@@ -1102,6 +1105,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	#   地形の Lua（terrain_lua.gd）と同じ決め方。空は晴れ（clear）。
 	weather = BattleWeather.new()
 	weather.setup(String(stage.get("weather", map.weather)))
+	field_light = str(stage.get("initial_light","day"))
+	fog_density = clampf(float(stage.get("fog_density",1.0)),0.,2.)
 	season = String(stage.get("season", map.season))   # 物の季節の見た目（定義の looks）に使う
 	_weather_start = weather.to_dict()
 	_objective_marks.clear()

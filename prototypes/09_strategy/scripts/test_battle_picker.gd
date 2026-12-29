@@ -49,6 +49,7 @@ var _icon_cursor := 0
 var _start_button := Button.new()
 
 var _font: Font
+var _environment := preload("res://scripts/field_environment_picker.gd").new()
 var _stage_pick := OptionButton.new()
 var _search := LineEdit.new()
 var _sort_field := OptionButton.new()
@@ -98,6 +99,7 @@ func _ready() -> void:
 	if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 		_preloading_battle = ResourceLoader.load_threaded_request(BATTLE_SCENE) == OK
 	_build()
+	if saved.get("environment") is Dictionary: _environment.restore(saved.environment)
 	if saved.get("teams") is Array and saved.get("stage_file") == stage_file:
 		_pending_teams = saved.teams
 	if saved.get("stage_file") == stage_file:
@@ -164,6 +166,7 @@ func _build() -> void:
 	# 上の帯：戦場のファイル・人数・戦闘開始
 	var top := HBoxContainer.new()
 	rows.add_child(top)
+	rows.add_child(_environment)
 	top.add_child(_text("テスト戦闘の編成　戦場のファイル："))
 	for file in _stage_files():
 		_stage_pick.add_item(file)
@@ -711,6 +714,7 @@ func _start_battle() -> void:
 		"retreat_destinations": [_retreat_destinations[0].button_pressed, _retreat_destinations[1].button_pressed],
 		"disable_unit_retreat": _disable_unit_retreat.button_pressed}
 	# 再戦用の戦場と編成の保存に同じ選択を使い、読み込み済みのひな形は変更しない。
+	_environment.apply_to(battle, setup)
 	RetreatOptions.apply(battle, setup)
 	AttackOptions.apply(battle, setup)
 	AiScriptOptions.apply(battle, setup)

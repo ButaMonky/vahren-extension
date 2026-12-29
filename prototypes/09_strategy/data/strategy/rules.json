@@ -65,7 +65,32 @@
    "gimmicks": [
     "gimmicks/weather_snow.json"
    ]
-  }
+  },
+  "mist": {"name": "靄", "color": "#b6ccd1", "gimmicks": []},
+  "light_cloud": {"name": "薄曇り", "color": "#d0d9df", "gimmicks": []},
+  "cloudy": {"name": "曇り", "color": "#8293a9", "gimmicks": []},
+  "drizzle": {"name": "小雨", "color": "#8cb5df", "gimmicks": []},
+  "heavy_rain": {"name": "大雨", "color": "#47609b", "gimmicks": []},
+  "downpour": {"name": "豪雨", "color": "#334678", "gimmicks": []},
+  "thunderstorm": {"name": "雷雨", "color": "#766ac1", "gimmicks": []},
+  "powder_snow": {"name": "粉雪", "color": "#f4faff", "gimmicks": []},
+  "heavy_snow": {"name": "大雪", "color": "#c1d8ed", "gimmicks": []},
+  "blizzard": {"name": "吹雪", "color": "#90b5dc", "gimmicks": []},
+  "sleet": {"name": "みぞれ", "color": "#86a4c5", "gimmicks": []},
+  "dense_fog": {"name": "濃霧", "color": "#839ba2", "gimmicks": []},
+  "morning_fog": {"name": "朝霧", "color": "#ffdab2", "gimmicks": []},
+  "gale": {"name": "暴風", "color": "#81a5a6", "gimmicks": []},
+  "sandstorm": {"name": "砂嵐", "color": "#cc8644", "gimmicks": []},
+  "ash": {"name": "火山灰", "color": "#88766f", "gimmicks": []},
+  "embers": {"name": "火の粉", "color": "#f98036", "gimmicks": []},
+  "poison_fog": {"name": "毒霧", "color": "#9fbd52", "gimmicks": []},
+  "miasma": {"name": "瘴気", "color": "#7b4ba6", "gimmicks": []},
+  "mana": {"name": "魔力の粒子", "color": "#71d6fa", "gimmicks": []},
+  "light_pillars": {"name": "光の柱", "color": "#ffd782", "gimmicks": []},
+  "aurora": {"name": "オーロラ", "color": "#5aebc9", "gimmicks": []},
+  "crimson_fog": {"name": "紅霧", "color": "#ac4059", "gimmicks": []},
+  "fog": {"name": "霧", "color": "#9fb5bd", "gimmicks": []},
+  "wind": {"name": "強風", "color": "#82b599", "gimmicks": []}
  },
  "weather_table": {
   "default": {

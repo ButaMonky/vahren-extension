@@ -159,6 +159,9 @@ var _summon_render_map := -1
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
 var ambient_cells := TerrainAmbient.Cells.new()
+const ClimateTypes := preload("res://scripts/weather_catalog.gd")
+var _weather_art
+var _weather_floor := 0
 var _ambient: Node2D
 var show_zones := false     # 影響範囲と効果の印は、プレイ中は見せない（[Z] で確認用に出す）
 var effect_defs := {}        # 効果の定義（effects.json）。main が setup の前に入れる
@@ -1554,7 +1557,9 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	renderer = SlopeRenderer.new()
 	var R: int = renderer.ring
 	var maxh := 0
+	_weather_floor = 255
 	for v in sim.map.heights:
+		_weather_floor = mini(_weather_floor,v)
 		maxh = maxi(maxh, v)
 	off = Vector2((sim.map.height + 2 * R) * ts.tile_w / 2, 2 * R * ts.tile_h / 2 + (maxh + headroom) * step + 16)
 	var bg_size := _bg_size(R)
@@ -1595,6 +1600,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_ambient = TerrainAmbient.new()
 	_ambient.position = off
 	add_child(_ambient)
+	_weather_art = null
+	if ClassDB.class_exists("WeatherField") and sim.n>0 and sim.get("field_light")!=null:
+		_weather_art = preload("res://scripts/ex_atmosphere.gd").new()
+		add_child(_weather_art)
+		_weather_art.setup(self)
 	_leaf_bins.clear()
 	_leaves = LeafFall.new()
 	_leaves.z_index = 1
@@ -2927,6 +2937,7 @@ var _fires := {}                     # 燃えている物の番号 → 火と煙
 
 # 物の状態が変わった（傷・燃える・壊れた）：絵を差し替え、深度の絵も描き直し、火と煙を出す
 func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) -> void:
+	if _weather_art != null: _weather_art.climate.rebuild = true
 	var source: Dictionary = ob.def if previous_def.is_empty() else previous_def
 	var clip_id := String(source.get("break_anim", ""))
 	if st == "broken" and _break_clips.has(clip_id):
@@ -2975,8 +2986,8 @@ func set_effect_wind(value: float) -> void:
 # 嵐の強さを共通の横風にする。方向指定がなければ右向き。
 func _sync_effect_wind() -> void:
 	var value := _base_wind
-	if sim != null and sim.get("weather") != null and sim.weather.kind == "storm":
-		value = (-1.0 if value < 0 else 1.0) * maxf(absf(value), clampf(sim.weather.strength, 0.0, 1.0))
+	if sim != null and sim.get("weather") != null and ClimateTypes.WIND.has(sim.weather.kind):
+		value = (-1.0 if value < 0 else 1.0) * maxf(absf(value), clampf(sim.weather.strength, 0.0, 1.0)*float(ClimateTypes.WIND[sim.weather.kind]))
 	if not is_equal_approx(value, _effect_wind):
 		_effect_wind = value
 		_fire_art.set_wind(value)
@@ -3320,7 +3331,9 @@ func _add_fall(w: Dictionary) -> void:
 # 変わったマスを受け取る（何刻みぶんかたまってから、1フレームに1回まとめて描き直す）
 func terrain_changed(cells: Array) -> void:
 	ambient_cells.changed(cells)
+	if _weather_art != null and not cells.is_empty(): _weather_art.climate.rebuild = true
 	for c in cells:
+		if sim.map.in_bounds(c): _weather_floor = mini(_weather_floor,sim.map.heights[sim.map.idx(c)])
 		_pending_cells[c] = true
 
 
@@ -3585,6 +3598,7 @@ func advance(delta: float) -> void:
 		_festival.area = cull_rect
 		_festival.advance(0.0 if get_parent() != null and get_parent().get("paused") == true else delta, _effect_wind)
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
+	if _weather_art != null: _weather_art.sync(delta)
 	anim_time += delta
 	if object_lights != null: object_lights.update_lights(darkness, anim_time)
 	_sync_child_effects()
