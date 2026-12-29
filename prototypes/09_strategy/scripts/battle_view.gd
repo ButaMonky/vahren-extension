@@ -46,6 +46,9 @@ var anim_time := 0.0
 var step := 8
 var batcher                                     # SpriteBatcher（C++）
 var _sprite_mm: MultiMesh
+var _reflections
+var _reflection_uv := PackedVector4Array()
+var _reflection_feet := PackedVector2Array()
 var _sprites: MultiMeshInstance2D
 var _bar_mm: MultiMesh
 var _atlas: ImageTexture
@@ -1542,6 +1545,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_sel_layer.view = self
 	add_child(_sel_layer)
 	_build_batch()
+	if _reflections == null:
+		_reflections = preload("surface_reflections.gd").new()
+		add_child(_reflections)
+		_reflections.setup(self)
+	_reflections.dirty = true
 	_watch_auto_objects()
 	_grid_layer = GridLayer.new()
 	_grid_layer.view = self
@@ -1800,6 +1808,8 @@ func inherit_batch_assets(previous) -> void:
 	batcher = previous.batcher
 	_inherited_types = previous.sim.type_ids
 	_atlas = previous._atlas
+	_reflection_uv = previous._reflection_uv
+	_reflection_feet = previous._reflection_feet
 	_deco_slot = previous._deco_slot
 	_obj_slot = previous._obj_slot
 	_kind_of = previous._kind_of
@@ -2169,12 +2179,16 @@ func _build_atlas() -> void:
 	var atlas_img := Image.create_empty(aw, ah, false, Image.FORMAT_RGBA8)
 	atlas_img.fill(Color(0, 0, 0, 0))
 	var kind_of := _kind_of
+	_reflection_uv = PackedVector4Array()
+	_reflection_feet = PackedVector2Array()
 	kind_of.clear()
 	for k in images.size():
 		var im: Image = images[k][0]
 		im.convert(Image.FORMAT_RGBA8)
 		atlas_img.blit_rect(im, Rect2i(Vector2i.ZERO, im.get_size()), places[k])
 		var uv := Rect2(Vector2(places[k]) / Vector2(aw, ah), Vector2(im.get_size()) / Vector2(aw, ah))
+		_reflection_uv.append(Vector4(uv.position.x, uv.position.y, uv.size.x, uv.size.y))
+		_reflection_feet.append(images[k][1])
 		kind_of.append(batcher.add_kind(uv, Vector2(im.get_size()), images[k][1]))
 	_atlas = ImageTexture.create_from_image(atlas_img)
 	var uk := PackedInt32Array()
@@ -3168,6 +3182,7 @@ func _apply_terrain_changes() -> void:
 	var before := renderer.screen_rect(b.grow(2).intersection(all), off)
 	var tq := Time.get_ticks_usec()
 	var r2 := renderer.update_cells(cells)
+	if _reflections != null: _reflections.changed(cells)
 	if _terrain_windowed and _terrain_window.has_area():
 		# 新しい高台が窓に届くと、これまでより遠くの色素材が必要になる。
 		renderer.prepare_surface(_terrain_window, off)
@@ -3413,6 +3428,7 @@ func advance(delta: float) -> void:
 	if _bar_mm.instance_count < bar_count:
 		_bar_mm.instance_count = bar_count
 	batcher.update(cull_rect, delta, _sprite_mm.get_rid(), _bar_mm.get_rid())
+	if _reflections != null: _reflections.sync(delta)
 	_update_reveal()
 	sprite_ms = sprite_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
 
