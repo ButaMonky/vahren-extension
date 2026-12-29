@@ -7,6 +7,10 @@
 # 画素を比べやすいように、地形の飾り（木・石）は消して描く。
 # 橋の下の兵の影絵が、手前の物に重ならないこと：真上の橋の上の兵・手前の兵・手前の飾り（赤い柱）は、
 # 何もない所に置いた同じ兵・同じ柱と画素がそっくり同じであること（ユニットの絵を消した画面との差で、絵の画素だけを比べる）。
+# 幅3マスの低い橋（1×3マスの物を並べた橋。高さ 6、下を通れる高さ 4）の下の兵（奥の列・真ん中・手前の列・手前の端からはみ出しかけ）：
+# 兵より手前の板（画面で兵と目の間にある板）の所だけが影絵で、兵の横や奥の板・板の外はふつうの色（見本とそっくり同じ）。
+# どの画素が「手前の板」かは、試験の中で箱の形から求める（見本は、動かない物を消し、深度の絵からも物を消して描き直した同じ兵）。
+# 兵の前へ回した板どうしの前後も崩れないこと（物は奥から手前の逆順に置く。兵のまわりの板が、兵のいない所の板と同じ見え方）。
 # 環境変数 SHOT を付けると画面を /tmp/bridge_under_look_<種類>.png に保存する。
 # LOOK_VARIANT=plain を付けると、同じ橋から under を外した地図を描くだけ（前後の画素比べ用。確かめはしない）。
 extends SceneTree
@@ -21,7 +25,15 @@ const LOW_X := 6
 const POST := Vector2i(6, 16)       # 低い橋の下の兵のすぐ手前の赤い柱（画面では兵の足のあたりに重なる）
 const POST_REF := Vector2i(25, 17)  # くらべる見本の赤い柱（何もない所）
 const W := 30
-const H := 20
+const H := 32
+# 幅3マスの低い橋：x = WX0〜WX1-1、y = WY0〜WY0+2 のマス。1×3マスの物を並べる
+const WX0 := 5
+const WX1 := 22
+const WY0 := 22
+const WY1 := 25
+const WIDE_H := 6
+# 幅の広い橋の下の兵：[x, 目的地の y, 名前]。南から歩かせると目的地の 0.3 マスほど手前（南）で止まる
+const WIDE_UNITS := [[6, 22.25, "奥の列"], [11, 23.2, "真ん中"], [16, 24.2, "手前の列"], [20, 24.55, "手前の端からはみ出しかけ"]]
 
 var ok := 0
 var ng := 0
@@ -47,6 +59,13 @@ static func is_deck(c: Color) -> bool:
 # 影絵の色か（青みの影絵の色が茶色の橋に半透明で重なった色。服そのままの青ではない）
 static func is_ghost(c: Color) -> bool:
 	return c.b > c.r + 0.03 and c.b > c.g + 0.02 and c.b > 0.35 and not is_blue(c)
+
+
+# 幅の広い橋の絵の色（上の面・手前の左の面・手前の右の面）のどれかか
+static func is_wide_deck(c: Color) -> bool:
+	for w in [Color("#b8894e"), Color("#7a5530"), Color("#6a4828")]:
+		if absf(c.r - w.r) < 0.01 and absf(c.g - w.g) < 0.01 and absf(c.b - w.b) < 0.01: return true
+	return false
 
 
 # 赤い柱の色か
@@ -100,6 +119,43 @@ static func count_at(img: Image, at: Vector2, skip := {}) -> Dictionary:
 	return n
 
 
+# 1×3マス・高さ WIDE_H の箱の絵（上の面・手前の2つの面）。足元の点は最初のマスのひし形の中心。[絵の場所, 足元の点]
+static func wide_deck_png() -> Array:
+	var zt := WIDE_H * 2
+	var img := Image.create_empty(66, 32 + zt + 14, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var foot := Vector2i(49, zt + 9)
+	var top := Color("#b8894e")
+	var left := Color("#7a5530")
+	var right := Color("#6a4828")
+	for iy in img.get_height():
+		for ix in img.get_width():
+			var sx := ix + 0.5 - foot.x
+			var sy := iy + 0.5 - foot.y
+			# 上の面（z = WIDE_H）
+			var a := sx / 16.0
+			var b := (sy + 8.0 + zt) / 8.0
+			var x := (a + b) / 2.0
+			var y := (b - a) / 2.0
+			if x >= 0.0 and x <= 1.0 and y >= 0.0 and y <= 3.0:
+				img.set_pixel(ix, iy, top)
+				continue
+			# 手前の左の面（y = 3）
+			x = 3.0 + sx / 16.0
+			var z := ((x + 3.0) * 8.0 - 8.0 - sy) / 2.0
+			if x >= 0.0 and x <= 1.0 and z >= 0.0 and z <= WIDE_H:
+				img.set_pixel(ix, iy, left)
+				continue
+			# 手前の右の面（x = 1）
+			y = 1.0 - sx / 16.0
+			z = ((1.0 + y) * 8.0 - 8.0 - sy) / 2.0
+			if y >= 0.0 and y <= 3.0 and z >= 0.0 and z <= WIDE_H:
+				img.set_pixel(ix, iy, right)
+	var path := "user://_test_wide_deck.png"
+	img.save_png(path)
+	return [path, foot]
+
+
 func _initialize() -> void:
 	var plain := OS.get_environment("LOOK_VARIANT") == "plain"
 	var m := BattleMap.blank_dict(W, H)
@@ -114,7 +170,14 @@ func _initialize() -> void:
 	# 赤い柱：通れる飾り（深度の絵には書かれない、木と同じ扱いの物）
 	var post := {"name": "試しの赤い柱", "category": "飾り", "height": 6, "passable": true,
 		"block": {"top": "#e02828", "side": "#b01818"}, "cells": [[0, 0]]}
+	# 幅3マスの低い橋：1×3マスの物（絵は wide_deck_png）。物ごとに平らな奥行き1つでは、兵の横や奥の板まで影絵になっていた
+	var wide_art := wide_deck_png()
+	var wide := {"name": "試しの幅の広い橋", "category": "道", "height": WIDE_H, "walkable": true, "passable": false,
+		"image": wide_art[0], "foot": [wide_art[1].x, wide_art[1].y], "cells": [[0, 0], [0, 1], [0, 2]]}
+	if not plain: wide["under"] = {"clearance": 4}
 	var objects: Array = []
+	for x in range(WX1 - 1, WX0 - 1, -1):   # 手前（東）から奥へ逆順に置く（前へ回した板どうしの前後の確かめ）
+		objects.append({"id": "test_wide_bridge", "x": x, "y": WY0})
 	for x in range(4, 24):
 		objects.append({"id": "test_box_bridge", "x": x, "y": BRIDGE_Y})
 	for x in range(3, LOW_X + 2):   # 右端は下の兵の右手前のマス（その上の兵の足元に、さらに手前の板が掛からないように）
@@ -123,7 +186,7 @@ func _initialize() -> void:
 		objects.append({"id": "test_red_post", "x": c.x, "y": c.y})
 	m["objects"] = objects
 	m["_object_trial"] = true
-	m["_preview_objects"] = {"test_box_bridge": def, "test_low_bridge": low, "test_red_post": post}
+	m["_preview_objects"] = {"test_box_bridge": def, "test_low_bridge": low, "test_red_post": post, "test_wide_bridge": wide}
 	var path := "res://data/maps/_test_bridge_under_look.json"
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(JSON.stringify(m))
@@ -141,10 +204,13 @@ func _initialize() -> void:
 		# 5：橋の下へ来る兵のすぐ手前（地面）に立つ兵。画面では下の兵の下半分に重なる
 		{"team": 0, "leader": "knight", "troops": [], "x": CROSS_X + 1, "y": BRIDGE_Y + 1, "facing": [1, 0], "hold": true},
 		# 6：南から低い橋の下へ歩かせる兵
-		{"team": 0, "leader": "knight", "troops": [], "x": LOW_X, "y": H - 1, "facing": [0, -1], "hold": true},
+		{"team": 0, "leader": "knight", "troops": [], "x": LOW_X, "y": 19, "facing": [0, -1], "hold": true},
 		# 7：低い橋の上、下の兵の右手前のマス（橋の右端）に立つ兵。画面では下の兵の右半分（頭も）に重なる
 		{"team": 0, "leader": "knight", "troops": [], "x": LOW_X + 1, "y": LOW_Y, "facing": [1, 0], "hold": true},
 	]
+	# 8〜：南から幅の広い橋の下へ歩かせる兵
+	for e in WIDE_UNITS:
+		squads.append({"team": 0, "leader": "knight", "troops": [], "x": int(e[0]), "y": H - 2, "facing": [0, -1], "hold": true})
 	root.get_node("Bridge").battle_request = {"stage": {"_seed": 1, "id": "t", "name": "t", "map": "maps/_test_bridge_under_look.json", "squads": squads}}
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
@@ -174,6 +240,11 @@ func _initialize() -> void:
 	var low_target := Vector2(LOW_X + 0.5, LOW_Y + 0.5)
 	sim.order_move(under_sq, target)
 	sim.order_move(low_sq, low_target)
+	var wide_u: Array[int] = []
+	for k in WIDE_UNITS.size():
+		var sq: int = sim.stage_squad_ids[8 + k]
+		wide_u.append(sim.squad_leader[sq])
+		sim.order_move(sq, Vector2(float(WIDE_UNITS[k][0]) + 0.5, float(WIDE_UNITS[k][1])))
 	for t in 600:
 		sim.step()
 		if (sim.pos[under_u] as Vector2).distance_to(target) < 0.15 and (sim.pos[low_u] as Vector2).distance_to(low_target) < 0.15: break
@@ -274,5 +345,117 @@ func _initialize() -> void:
 	check("見本の画面（動かない物を消した画面）では、低い橋の下の兵はふつうの色（%d 画素）" % lone_blue, lone_blue > 40)
 	check("低い橋の下の兵の、板の絵の外に出た頭はふつうの色（見本とそっくり同じ）", out_deck.y > 20 and out_deck.x == 0)
 	check("低い橋の下の兵の、板の絵の中は影絵（服の色のままではない）", in_deck.blue == 0 and in_deck.ghost > in_deck.all / 2)
+	# ---- 幅3マスの低い橋 ----
+	# 見本：動かない物を消し、深度の絵からも物を消して描き直した画面（兵の絵・足元の地面との前後は同じ）
+	var saved_objects: Array = sim.map.objects
+	sim.map.objects = []
+	view.batcher.clear_statics()
+	view._depth_full.get_child(0).queue_redraw()
+	view._depth_full.queue_redraw()
+	view._depth_vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
+	view._depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	for k in 4:
+		view.advance(0.0)
+		await process_frame
+	var clean := root.get_viewport().get_texture().get_image()
+	sim.map.objects = saved_objects
+	if OS.get_environment("SHOT") != "":
+		clean.save_png("/tmp/bridge_under_look_clean.png")
+	var inv := xf.affine_inverse()
+	var hw: float = view.ts.tile_w / 2.0
+	var hh: float = view.ts.tile_h / 2.0
+	var px: float = float(view.step)
+	var g0: float = view.renderer.ground_at(WX0 + 0.5, WY0 + 0.5)   # 平らな地面の高さ
+	# 画面の画素 q に見える幅の広い橋の面の奥行き（地図の x + y）。橋が無ければ -1。箱の上の面・手前の2つの面だけを見る
+	var deck_depth := func(q: Vector2) -> float:
+		var c: Vector2 = inv * q - view.off
+		var u := c.x / hw
+		var row := c.y / hh + g0 * px / hh   # 地面の高さの分を戻す（ここからは地面を高さ 0 として扱う）
+		var v := row + WIDE_H * px / hh
+		var x := (v + u) / 2.0
+		var y := (v - u) / 2.0
+		if x >= WX0 and x <= WX1 and y >= WY0 and y <= WY1: return v
+		x = u + WY1
+		var z := (x + WY1 - row) * hh / px
+		if x >= WX0 and x <= WX1 and z >= 0.0 and z <= WIDE_H: return u + 2.0 * WY1
+		y = WX1 - u
+		z = (WX1 + y - row) * hh / px
+		if y >= WY0 and y <= WY1 and z >= 0.0 and z <= WIDE_H: return 2.0 * WX1 - u
+		return -1.0
+	# 画素の分け方：2 = 兵より手前の板（余裕 0.5 より手前）、1 = 兵の横か奥の板、0 = 板の外。境目に近い画素は -1（数えない）
+	var kind_at := func(q: Vector2, ud: float) -> int:
+		var d: float = deck_depth.call(q)
+		if d < 0.0: return 0
+		if d > ud + 0.5 + 0.2: return 2
+		if d < ud + 0.5 - 0.2: return 1
+		return -1
+	var unit_boxes: Array[Rect2i] = []   # 兵の絵の四角（少し広げる。絵のふちの半透明の画素も外すため）
+	var wide_masks: Array = []
+	for k in wide_u.size():
+		var wp: Vector2 = sim.pos[wide_u[k]]
+		var wat: Vector2 = xf * view.world(wp.x, wp.y, view.renderer.ground_at(wp.x, wp.y))
+		var mk := mask_of(clean, bare, wat)
+		wide_masks.append([wat, mk])
+		var box := Rect2i(Vector2i(wat.round()), Vector2i.ZERO)
+		for d in mk: box = box.expand(Vector2i(wat.round()) + d)
+		unit_boxes.append(box.grow(4))
+	for k in wide_u.size():
+		var wp: Vector2 = sim.pos[wide_u[k]]
+		var ud := wp.x + wp.y
+		var wat: Vector2 = wide_masks[k][0]
+		var n := {"front": 0, "front_ng": 0, "beside": 0, "beside_ng": 0, "out": 0, "out_ng": 0}
+		for d: Vector2i in wide_masks[k][1]:
+			var q := Vector2i(wat.round()) + d
+			var center := Vector2(q) + Vector2(0.5, 0.5)
+			var kind: int = kind_at.call(center, ud)
+			if kind < 0: continue
+			var edge := false
+			for o in [Vector2(3, 0), Vector2(-3, 0), Vector2(0, 3), Vector2(0, -3)]:
+				if kind_at.call(center + o, ud) != kind: edge = true
+			if edge: continue
+			var c := img.get_pixel(q.x, q.y)
+			var want := clean.get_pixel(q.x, q.y)
+			if kind == 2:
+				n.front += 1
+				if c == want or is_blue(c): n.front_ng += 1
+			elif kind == 1:
+				n.beside += 1
+				if c != want: n.beside_ng += 1
+			else:
+				n.out += 1
+				if c != want: n.out_ng += 1
+		var name: String = WIDE_UNITS[k][2]
+		print("幅の広い橋の下の兵（%s）：位置 %s　lv %d　%s" % [name, wp, lv[wide_u[k]], n])
+		check("幅の広い橋の下の兵（%s）は lv 2" % name, lv[wide_u[k]] == 2 and wp.y > WY0 and wp.y < WY1)
+		check("幅の広い橋の下の兵（%s）：手前の板の所は影絵（%d 画素中 違う %d）" % [name, n.front, n.front_ng], n.front_ng == 0)
+		check("幅の広い橋の下の兵（%s）：横や奥の板の所はふつうの色（%d 画素中 違う %d）" % [name, n.beside, n.beside_ng], n.beside_ng == 0)
+		check("幅の広い橋の下の兵（%s）：板の外（足元の地面も）はふつうの色（%d 画素中 違う %d）" % [name, n.out, n.out_ng], n.out_ng == 0)
+		if k == 0 or k == 1 or k == 2:
+			check("幅の広い橋の下の兵（%s）：手前の板が掛かる所がある" % name, n.front > 60)
+		if k == 1 or k == 2:
+			check("幅の広い橋の下の兵（%s）：板の上に出た頭は、横や奥の板の上でふつうの色" % name, n.beside > 30)
+		if k == 3:
+			check("幅の広い橋の下の兵（%s）：ほとんどがふつうの色（手前の面まで 0.25 マスより近い）" % name, n.beside + n.out > 200 and n.front < 20)
+	# 兵の前へ回した板どうしの前後：兵のまわりの板の画素（兵の絵の外）が、2マス西の板の同じ所とそっくり同じ
+	var shift := Vector2i((xf.basis_xform(Vector2(-2.0 * hw, -2.0 * hh))).round())
+	var order := Vector2i.ZERO
+	for k in 3:
+		var wa := Vector2i((wide_masks[k][0] as Vector2).round())
+		for y in range(wa.y - 90, wa.y + 30):
+			for x in range(wa.x - 60, wa.x + 60):
+				var q := Vector2i(x, y)
+				var r := q + shift
+				var near_unit := false
+				for box in unit_boxes:
+					if box.has_point(q) or box.has_point(r): near_unit = true
+				if near_unit: continue
+				var c := img.get_pixel(q.x, q.y)
+				var cr := img.get_pixel(r.x, r.y)
+				if not is_wide_deck(c) or not is_wide_deck(cr): continue
+				order.y += 1
+				if c != cr: order.x += 1
+	print("幅の広い橋：兵のまわりの板と2マス西の板の違う画素（違う / 比べた）", order)
+	check("兵の前へ回した板どうしの前後が崩れない（兵のまわりの板が、2マス西の板と同じ見え方）", order.y > 2000 and order.x == 0)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://_test_wide_deck.png"))
 	print("橋の下の兵の見え方：成功 %d、失敗 %d" % [ok, ng])
 	quit(int(ng != 0))

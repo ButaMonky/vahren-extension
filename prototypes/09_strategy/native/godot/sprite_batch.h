@@ -80,7 +80,7 @@ class SpriteBatcher : public RefCounted {
 	struct UnderDeck {
 		uint32_t index;                       // statics の番号
 		int x0, y0, x1, y1;                   // 占めるマスの四角（x1・y1 は含まない）
-		float value;                          // 深度の絵に書く奥行き（物の土台の x + y）
+		float value;                          // 深度の絵に書くいちばん手前の奥行き（占めるマスの手前の角 x1 + y1）
 	};
 	std::vector<UnderDeck> under_decks;
 	std::vector<int32_t> under_of_static;     // statics の番号 → under_decks の番号（-1 = 印なし）
@@ -93,7 +93,7 @@ class SpriteBatcher : public RefCounted {
 	struct UnderUnit {                        // 毎回：画面に映った、橋の下の兵（lv 2）
 		size_t pos;
 		uint32_t unit;
-		float threshold;                      // 深度の絵がこの値より手前の所を影絵にする（板が掛からなければ無し）
+		bool covered;                         // 板が掛かる（板を兵の前へ回し、足元の影を描かない）
 	};
 	struct UnderLift {                        // 毎回：前へ回した板の上に立つ兵（lv 1）。その板より手前として比べる
 		uint32_t unit;
@@ -102,6 +102,9 @@ class SpriteBatcher : public RefCounted {
 	std::vector<UnderKey> under_keys_;
 	std::vector<UnderUnit> under_units_;
 	std::vector<UnderLift> under_lifts_;
+	std::vector<uint64_t> under_qs_;          // 毎回：板を前へ回した描く順（兵の順）。並べた後、その順の中の板を元の順に直す
+	std::vector<uint64_t> under_orig_;        // 毎回：under_decks の番号 → 元の描く順
+	void order_moved_decks(uint32_t ns);       // 前へ回した板どうしを元の描く順（奥から）に並べる（#49）
 
 	float unit_ground(const vx::Unit &u) const;   // ユニットの足元の高さ（橋の下は下の面、#49）
 	void unit_rect(size_t ui, float r[4]) const;   // ユニットの絵が画面で占める四角（x0, y0, x1, y1）
@@ -134,7 +137,7 @@ public:
 	// 直前に足した動かない物の、描く順番の奥行きだけを変える（広い建物を先に描き、前後は画素ごとの奥行きで決めるため）
 	void set_last_static_order(float key_depth);
 	void clear_statics() { statics.clear(); under_decks.clear(); under_of_static.clear(); }
-	// 直前に足した動かない物が、下を通れる橋の板だと印を付ける（#49）。cells = 占めるマスの四角、depth = 深度の絵に書く奥行き
+	// 直前に足した動かない物が、下を通れる橋の板だと印を付ける（#49）。cells = 占めるマスの四角、depth = 深度の絵に書くいちばん手前の奥行き
 	void set_last_static_under(Rect2i cells, float depth);
 	void add_transformed_static(int kind, Vector2 foot, float depth, float margin, float scale, float angle);
 	void set_scenery_region(Rect2i region, int width, const PackedInt32Array &types, const PackedVector2Array &points, const PackedVector2Array &transforms, const PackedInt32Array &kind_by_type);
