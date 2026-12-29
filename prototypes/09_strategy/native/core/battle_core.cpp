@@ -59,6 +59,7 @@ void Battle::set_map(int w, int h, const std::vector<int> &heights, const std::v
 	gate_team.clear();
 	borders.clear();
 	shot_block.clear();   // 物が弾を止める・守るマス（#3117・#3118）は地図ごとに送り直す
+	shot_owner.clear();   // 止められた弾が当たる物（#3117 の続き）も地図ごとに送り直す
 	shot_cover.clear();
 	W = w;
 	H = h;

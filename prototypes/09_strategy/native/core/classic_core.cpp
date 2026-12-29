@@ -681,14 +681,25 @@ void ClassicRunner::finish(const ClassicBook &book, ClassicShot &shot, ClassicWo
 	if (book.parts[shot.part].next_last) spawn_next(book, shot, shot.pos, world, -1, range_terminal);
 }
 
-// 当たり（§2.2 の「当たり」）。bom なら範囲の全員、でなければ最初の1体。
-void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
-	const ClassicPart &part = book.parts[shot.part];
-	const bool contact_before_finish = part.vt_contact_before_finish && part.vt_chain && classic_moves_as_missile(part.func) &&
+// 接触で次の部品を出してから終わる、時間指定の通常直進連鎖（resolve_hits・stop_hit）。
+static bool contact_before_finish(const ClassicPart &part) {
+	return part.vt_contact_before_finish && part.vt_chain && classic_moves_as_missile(part.func) &&
 			part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed > 0 && part.resize_s.step < 0 &&
 			part.time > 0 && part.has_str && !part.onehit && part.hard == 0 &&
 			part.next_last && !part.next_first && part.next_interval == 0 &&
 			!part.next[CLASSIC_NEXT3].empty() && !part.next[CLASSIC_NEXT4].empty();
+}
+
+// 当たりで次の部品を出す部品か（当たった相手ごと。resolve_hits・stop_hit）。
+static bool spawns_on_contact(const ClassicPart &part) {
+	return part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part) || contact_before_finish(part) ||
+			(part.onehit && !part.next[CLASSIC_NEXT4].empty()));
+}
+
+// 当たり（§2.2 の「当たり」）。bom なら範囲の全員、でなければ最初の1体。
+void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
+	const ClassicPart &part = book.parts[shot.part];
+	const bool contact_before_finish = ::vx::contact_before_finish(part);
 	if (!shot.plain && drop_selected_stat(part)) return; // Its stat effect never repeats at landing.
 	std::vector<int> victims;
 	world.victims(shot, part, !part.bom, victims);
@@ -698,8 +709,7 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		struck = true;
 		// 1回の当たり（原作 0x54DAE0）。bom は範囲の全員にこれを行う。
 		if (part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
-		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part) || contact_before_finish ||
-				(part.onehit && !part.next[CLASSIC_NEXT4].empty()))) {
+		if (spawns_on_contact(part)) {
 			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world, victim);
 		}
 	}
@@ -709,6 +719,23 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		// §41.3。接触済みなら対象なしの終了処理で next4（外れ側）を重ねない。
 		else if (contact_before_finish || (part.onehit && !part.next[CLASSIC_NEXT4].empty())) shot.done = true;
 		else finish(book, shot, world);
+	}
+}
+
+// 物・橋の板に止められた弾（#3117 の続き、戦闘の側の shot_stopped が true のとき）。弾は止まった所（shot.pos）で当たったものとして終わる：
+//   当たりを調べる部品（damage が −1 以上）なら、struck（止めた体力のある物。いなければ −1）に1回当て、当たりで出る次の部品を
+//   止まった所から出す（相手がいなければ当たった相手なし＝外れ側 next4 のある部品はそちら）。最後に終わりの next_last（爆発など）を出す。
+//   接触の後に next_last を出さない部品（resolve_hits で終わりを出さないもの）は、ここでも出さない。
+void ClassicRunner::stop_hit(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world, int struck) {
+	const ClassicPart &part = book.parts[shot.part];
+	const bool checks = part.damage >= -1 && (shot.plain || !drop_selected_stat(part));
+	const int victim = checks && struck >= 0 && world.unit_alive(struck) ? struck : -1;
+	if (victim >= 0 && part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
+	if (checks && spawns_on_contact(part)) spawn_next(book, shot, shot.pos, world, victim >= 0 && world.unit_alive(victim) ? victim : -1);
+	if (checks && (uses_chain_clock(part) || contact_before_finish(part) || (part.onehit && !part.next[CLASSIC_NEXT4].empty()))) {
+		shot.done = true;   // 接触で終わる部品（resolve_hits と同じく終わりの next_last は重ねない）
+	} else {
+		finish(book, shot, world);
 	}
 }
 
@@ -964,8 +991,13 @@ void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, Class
 	// 周期と接触は移動前の位置を使う。到達後も絵は動き、再び接触することはない。
 	const Vec2 before = shot.pos;
 	if (moving) move(part, shot, f, world);
-	// 物・橋の板に止められた弾はそこで消える（#3117・#49。止める物の無い地図では調べない）
-	if (outside_field(shot, world) || (world.shot_lines && world.shot_stopped(shot, part, before))) shot.done = true;
+	// 物・橋の板に止められた弾は、止まった所で当たったものとして終わる（#3117・#49。止める物の無い地図では調べない）
+	int struck = -1;
+	if (outside_field(shot, world)) shot.done = true;
+	else if (world.shot_lines && world.shot_stopped(shot, part, before, struck)) {
+		if (shot.landed >= 0) shot.done = true;   // 接触・射程で止まった後の絵だけの弾は、もう当たらない
+		else stop_hit(book, shot, world, struck);
+	}
 }
 
 // #2306 移植時の常時演出。通常の必殺技・召喚の発動条件には手を加えない。
@@ -1208,10 +1240,15 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		shot.frame++;
 		shot.image_angle += part.rotate;   // 絵を回す（原作 0x54BAB8、#1956）
 		// 地図の外へ遠く出た弾は消す（#1800）。地図の外で次の部品を出しても意味が無いので next_last は出さない。
-		// 物（blocks_shots）・橋の板に止められた弾も同じく消す（#3117・#49。当たらず、次の部品も出さない）。
-		//   止める物も下を通れる橋も無い地図（shot_lines が false）では調べない。
-		if (outside_field(shot, world) || (lines && world.shot_stopped(shot, part, before))) {
+		if (outside_field(shot, world)) {
 			shot.done = true;
+			continue;
+		}
+		// 物（blocks_shots）・橋の板に止められた弾は、止まった所で当たったものとして終わる（#3117・#49。stop_hit）。
+		//   止める物も下を通れる橋も無い地図（shot_lines が false）では調べない。
+		int struck = -1;
+		if (lines && world.shot_stopped(shot, part, before, struck)) {
+			stop_hit(book, shot, world, struck);
 			continue;
 		}
 		const bool landing = lands(part);

@@ -219,9 +219,15 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 		// 弾の無い遠くからの攻撃（ふつうの弓・鉄砲）：相手までの線を物（blocks_shots）が止めたら当たらない（#3117）。
 		//   撃ったことにはなる（待ち時間・魔力は減る）。止める物が地図に無ければ今までと同じ。
 		//   橋の下（#49）の兵の線は地面の高さから。橋の上と下の間は橋の板が止める（battle_shot_block.cpp の頭）。
-		const bool blocked = t.ranged && shot_lines_matter() && shot_line_stops(u, *target);
-		if (blocked) shots_blocked++;
-		if (!blocked) attack(u, *target, false, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+		//   止めたマスに体力のある物があれば、矢はその物に当たる（#3117 の続き。ダメージは相手に当てるときと同じ式）。
+		int stop_cell = -1;
+		const bool blocked = t.ranged && shot_lines_matter() && shot_line_stops(u, *target, &stop_cell);
+		if (blocked) {
+			shots_blocked++;
+			hit_stopping_object(u, stop_cell, profile, false);
+		} else {
+			attack(u, *target, false, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+		}
 	}
 	spend_skill(u, t.cooldown * u.m_cooldown);
 	vt_spend_mp(u, t);

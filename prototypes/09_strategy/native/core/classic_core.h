@@ -315,8 +315,9 @@ public:
 	// 弾が出た（shot_lines のときだけ）。線の高さと面（shot.eye・shot.layer）を決める。
 	virtual void launched(ClassicShot &) {}
 	// このコマに from（px）から今の位置まで動いた弾が、物・橋の板に止められたか（shot_lines のときだけ）。
-	//   true なら弾はそこで消える（当たらない・次の部品も出さない。地図の外へ出た弾と同じ終わり方）。
-	virtual bool shot_stopped(ClassicShot &, const ClassicPart &, Vec2) { return false; }
+	//   true なら戦闘の側が弾を止まった所へ戻し、struck に当たる物（体力のある物。いなければ −1）を入れる。
+	//   弾は止まった所で当たったものとして終わる（ClassicRunner::stop_hit。当たりで出る次の部品・next_last も出す）。
+	virtual bool shot_stopped(ClassicShot &, const ClassicPart &, Vec2, int &struck) { struck = -1; return false; }
 };
 
 // 弾の係。1コマずつ進める。
@@ -362,6 +363,7 @@ private:
 	void count_cast(int cast_id);
 	void step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
+	void stop_hit(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world, int struck);
 	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world, bool range_terminal = false);
 	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world, bool owner_foot = false);
 	bool follow_lead(const ClassicPart &part, ClassicShot &shot);

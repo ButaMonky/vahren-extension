@@ -114,6 +114,9 @@ struct HomingShot {
 	int chain_option = -1;
 	float chain_scale = 1;
 	int cast_profile = -1;
+	// 発射の時の線が物・橋の板に止められたマス（#3117。−1＝止められない）。飛べる距離はそこまでで、尽きたらそこで当たったものとして扱う。
+	//   照合値には入れない（物・橋の板が無ければいつも −1）。途中保存は物・下を通れる橋がある戦闘だけ版35の末尾に書く。
+	int stop_cell = -1;
 };
 
 struct HomingChildOption {
@@ -165,6 +168,7 @@ struct InstantBeam {
 	double distance;
 	float width;
 	int cast_profile = -1;
+	int stop_cell = -1;   // 光線を物・橋の板が切ったマス（−1＝切られない）。同じ刻みに当てるので途中保存には入らない
 };
 
 // 線分と円が最初に触れる距離を返す。接触しなければ end より大きい値を返す。
@@ -198,6 +202,7 @@ struct ChainShot {
 	float left;
 	std::array<int, CHAIN_SHOT_MAX_HOPS + 1> hit_ids{};
 	int cast_profile = -1;
+	int stop_cell = -1;   // 今の飛び移りの線が止められたマス（HomingShot と同じ）
 };
 
 constexpr int PROJECTILE_VOLLEY_MAX_SHOTS = 8;
@@ -1115,6 +1120,8 @@ public:
 	// 物が弾を止める・守る（#3117・#3118）：マスごとの値を丸ごと入れ替える（どちらも W×H の長さ。違う長さ・全部 0 なら「無し」）。
 	//   block：弾を止める物の高さ（そのマスの地面の高さから上へ。0 = 止めない）。cover：遮蔽の割合 %（0〜100）。
 	void set_shot_grid(const std::vector<uint8_t> &block, const std::vector<uint8_t> &cover);
+	// 止められた弾が当たる物（#3117 の続き）：マスごとの耐久物のユニットの番号（−1＝いない）。空・長さ違いなら無し。
+	void set_shot_owners(const std::vector<int> &owners);
 	// 橋の上と下の足場（#49）：下を通れる橋のマスの「下の面」を丸ごと入れ替える（scripts/object_under.gd が作る）。
 	//   cells：マス番号、heights：下の面の高さ、nm：動き方の数（2＋追加の動き方）、
 	//   walk・cost・speed：マス×動き方の並び（マス k・動き方 mt の値は [k * nm + mt]）。
@@ -1391,9 +1398,16 @@ private:
 	// 下を通れる橋（#49）の板の厚み（高さの単位）。橋の下が関わる線は、橋の上の面からこれだけ下までを板として止まる。
 	static constexpr int SHOT_DECK_THICK = 4;
 	double shot_block_distance(Vec2 start, Vec2 direction, double length, double from_height, double to_height,
-			int min_height, int end_cell, bool deck = false) const;
-	double shot_block_units(const Unit &from, const Unit &to) const;
-	bool shot_line_stops(const Unit &from, const Unit &to) const;
+			int min_height, int end_cell, bool deck = false, int *stop_cell = nullptr) const;
+	double shot_block_units(const Unit &from, const Unit &to, int *stop_cell = nullptr) const;
+	bool shot_line_stops(const Unit &from, const Unit &to, int *stop_cell = nullptr) const;
+	// 止められた弾が当たる物（#3117 の続き）。マスごと：そのマスで弾を止める体力のある物のユニットの番号（−1＝いない）。
+	//   GDScript（object_shots.gd）が耐久物の番号を付けた後に送る。空なら無し（止められた弾は何にも当たらない）。
+	std::vector<int> shot_owner;
+	int shot_struck(const Unit &source, int cell, int profile) const;   // cell で止められた source の弾が当たる物（いなければ −1）
+	void hit_stopping_object(Unit &source, int cell, int profile, bool impact_only);
+	// 止められた弾が爆発する所：止まった所から少しだけ手前（撃った側）。物のマスの外・手前の側に置く。
+	static constexpr double SHOT_STOP_BACK = 0.05;
 	double shot_eye_at(Vec2 origin, const Unit &source) const;
 	// 物・橋の板が弾を止める地図か（どちらも無ければ、線を見る処理はすべて飛ばす）
 	bool shot_lines_matter() const { return !shot_block.empty() || has_under(); }
@@ -1408,7 +1422,7 @@ private:
 	// 原作式の弾（classic_core.cpp）も物・橋の板に止められる（battle_shot_block.cpp。止める物の無い地図では呼ばない）。
 	int classic_shot_line(const ClassicShot &shot, const ClassicPart &part) const;   // AIM_LINE_STRAIGHT・AIM_LINE_ARC・0（見ない）
 	void classic_shot_launch(ClassicShot &shot) const;   // 出た弾の線の高さと面（shot.eye・shot.layer）を決める
-	bool classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from_px);   // このコマの動きで止められたか
+	bool classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from_px, int &struck);   // このコマの動きで止められたか
 	static constexpr int AIM_LINE_TRIES = 5;   // 線の通る敵を探すとき、近い順に線を見る人数（一番近い敵を含む）
 	int nearest_enemies(const Unit &u, float r, int *out, int n) const;
 	int shots_blocked = 0;   // 物・橋の板に止められた弾の数（数えるだけ。計算・照合値・途中保存には使わない）
@@ -1598,19 +1612,19 @@ private:
 			std::vector<std::pair<double, int>> &contacts, bool sorted = true, int profile = -1, int layer = 0) const;
 	void resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
 			float max_radius, std::vector<std::pair<double, int>> &contacts);
-	double ricochet_obstacle(const RicochetShot &shot, double limit, bool *by_object = nullptr) const;
+	double ricochet_obstacle(const RicochetShot &shot, double limit, bool *by_object = nullptr, int *stop_cell = nullptr) const;
 	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
 	void advance_ricochet_shots();
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
 	void launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle = 0);
-	float shot_reach(const Unit &from, int target, float distance);
-	bool arc_shot_blocked(const ArcShot &shot) const;
+	float shot_reach(const Unit &from, int target, float distance, int *stop_cell = nullptr);
+	double arc_shot_stop(const ArcShot &shot, int *stop_cell) const;
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
 	void advance_arc_shots();
-	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
+	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius, int struck = -1);
 	void advance_ground_fields();
 	void resolve_ally_heals(const SkillCastGate &casts, const std::vector<int> &locked_support = {});
 	// #1792：target の欄を書いた回復の技。選んだ人のうち傷のある人を回復する。回復できたら真。

@@ -11,6 +11,11 @@
 // 続き（原作式の弾そのもの）：狙いを通さずに直に撃たせた原作式の矢は壁で消え（当たらない・止められた弾に数える）、
 //   原作式の山なりの弾（throw）は低い壁を越え、高い塔（25）には止められる。高い所から撃つ矢は低い柵を越える。
 //   途中保存から読み戻しても同じ。変える前のコードで組むと（-DBEFORE_CLASSIC_STOP）、数を出すだけで確かめない。
+// 続き（止められた弾が物に当たる・爆発する）：x=8 の列の壁を、体力のある物（動かないユニット、(8.5, 12.5)）にして、
+//   そのマスの持ち主として送る（set_shot_owners）。壁の向こうの敵（12.5, 12.5）へ、撃つ人（自分では撃たない兵）に技を直に使わせる。
+//   ふつうの弓・追いかける弾・連鎖・貫通・光線・跳ね返り：壁の体力が、壁を直に撃ったときと同じだけ減る（敵は無傷）。
+//   体力の無い壁・味方の壁は何も受けない。持ち主を送っても止める物が無ければ何も変わらない。
+//   Ex の山なりの範囲の弾は高い塔で止まった所で爆発し、手前の敵に当たる。原作式の矢の next_last（爆発）は壁の所で出る。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -316,6 +321,263 @@ static void check_classic_shots() {
 	CHECK_CLASSIC(c.hits == 0 && c.blocked == 3, msg);
 }
 
+// ---- 止められた弾が物に当たる・爆発する（#3117 の続き） ----
+// 変える前のコードで組むと（-DBEFORE_STOP_HIT）、持ち主のマスを送らずに同じ試験を回す（前は NG になるのを見る用）。
+static void send_owners(Battle &b, const std::vector<int> &owner) {
+#ifdef BEFORE_STOP_HIT
+	(void)b; (void)owner;
+#else
+	b.set_shot_owners(owner);
+#endif
+}
+
+// 撃つ人（4.5, 12.5）は自分では撃たない兵で、kind の技を15刻みごとに直に使う（start_attack に技の型を渡す）。
+//   wall：x=8 の列に止める物（高さ block）。structure：(8.5, 12.5) に体力 500 の動かない物（持ち主として送る）。
+//   reference：止める物を置かず、壁の物を直に撃つ（ふつうに当てたときの1回の量）。
+struct StopSetup {
+	Kind kind = PLAIN;
+	bool wall = true, structure = true, owners = true, reference = false, checkpoint = false;
+	int block = 12, wall_team = 1;
+};
+struct StopRun { int wall_hits = 0, enemy_hits = 0, blocked = 0; float first_wall_hit = 0, wall_damage = 0, enemy_damage = 0; };
+
+static UnitType shooter_type(Kind kind) {
+	UnitType t; t.hp = 1000; t.atk = 50; t.reach = 12; t.ranged = true; t.cooldown = 0.5f;
+	switch (kind) {
+		case HOMING: t.homing.speed = 20; t.homing.distance = 15; break;
+		case CHAIN: t.chain.speed = 20; t.chain.distance = 15; t.chain.hop_range = 3; break;
+		case PIERCE: t.piercing.speed = 20; t.piercing.distance = 15; break;
+		case BEAM: t.instant_beam.width = 0.4f; break;   // 細い光線（幅で壁の物の体の円に触れない）
+		case RICOCHET: t.ricochet.speed = 20; t.ricochet.distance = 15; t.ricochet.max_bounces = 0; break;
+		default: break;
+	}
+	return t;
+}
+
+static StopRun run_stop(const StopSetup &s) {
+	Battle b; const int W = 24, H = 24;
+	std::vector<int> hts(W * H, 0); std::vector<uint8_t> walk(W * H, 1);
+	std::vector<int> mc(W * H, 10); std::vector<uint32_t> te(W * H, 0);
+	b.set_map(W, H, hts, walk, mc, te);
+	b.rules.damage_random = 0;
+	UnitType idle; idle.hp = 1000; idle.atk = 50; idle.reach = 0.3f; idle.speed = 0; idle.cooldown = 1000;
+	UnitType dummy; dummy.hp = 1000; dummy.atk = 0; dummy.speed = 0; dummy.cooldown = 100;
+	UnitType wall; wall.hp = 500; wall.atk = 0; wall.def = 2; wall.speed = 0; wall.cooldown = 1000; wall.radius = 0.2f;
+	const int ti = b.add_unit_type(idle), td = b.add_unit_type(dummy), tw = b.add_unit_type(wall);
+	const int tk = b.add_unit_type(shooter_type(s.kind));
+	b.begin(1);
+	const int sc = b.add_squad(0, ti, Vec2(4.5f, 12.5f), Vec2(1, 0));
+	const int se = b.add_squad(1, td, s.reference ? Vec2(12.5f, 20.5f) : Vec2(12.5f, 12.5f), Vec2(-1, 0));
+	const int sw = s.structure ? b.add_squad(s.wall_team, tw, Vec2(8.5f, 12.5f), Vec2(-1, 0)) : -1;
+	b.set_squad_hold(sc, true);
+	b.set_squad_hold(se, true);
+	if (sw >= 0) b.set_squad_hold(sw, true);
+	b.finish_setup();
+	const int shooter = b.squads[sc].leader, enemy = b.squads[se].leader, wall_id = sw >= 0 ? b.squads[sw].leader : -1;
+	if (wall_id >= 0) b.set_unit_flags(wall_id, true, false);
+	std::vector<uint8_t> block(W * H, 0), cover(W * H, 0);
+	std::vector<int> owner(W * H, -1);
+	for (int y = 0; y < H; y++) {
+		if (s.wall && !s.reference) block[y * W + 8] = (uint8_t)s.block;
+		owner[y * W + 8] = wall_id;
+	}
+	b.set_shot_grid(block, cover);
+	if (s.owners && wall_id >= 0) send_owners(b, owner);
+	StopRun r;
+	const auto tally = [&]() {
+		for (const Event &e : b.events) {
+			if (e.type != EV_HIT || e.a != shooter) continue;
+			if (e.b == wall_id && wall_id >= 0) {
+				if (r.wall_hits++ == 0) r.first_wall_hit = e.value;
+			}
+			if (e.b == enemy) r.enemy_hits++;
+		}
+	};
+	for (int i = 0; i < 60; i++) {
+		if (i % 15 == 0 && i < 45) {
+			// 刻みの外で直に使う：ふつうの弓はその場で当たり、光線はその場で当てる（step の頭で消えるため）
+			b.events.clear();
+			Unit &u = b.units[shooter];
+			Unit &aim = b.units[s.reference ? wall_id : enemy];
+			u.set_facing((aim.pos - u.pos).normalized());
+			b.start_attack(u, &aim, aim.pos, 0, tk);
+			if (!b.beams.empty()) b.resolve_instant_beams();
+			tally();
+		}
+		if (s.checkpoint && i == 2) {   // 1発目が飛んでいる所で途中保存し、持ち主のマスを消してから読み戻す
+			const std::vector<uint8_t> bytes = b.capture_checkpoint();
+#ifndef BEFORE_STOP_HIT
+			const std::vector<int> kept = b.shot_owner;
+			b.set_shot_owners({});
+#endif
+			CHECK(b.restore_checkpoint(bytes.data(), bytes.size()), "止められる弾が飛んでいる所で途中保存を読み戻せる");
+#ifndef BEFORE_STOP_HIT
+			CHECK(!kept.empty() && b.shot_owner == kept, "途中保存に止められた弾が当たる物のマスが入っている");
+#endif
+		}
+		b.step();
+		tally();
+	}
+	if (wall_id >= 0) r.wall_damage = 500 - b.units[wall_id].hp;
+	r.enemy_damage = 1000 - b.units[enemy].hp;
+	r.blocked = b.shots_blocked;
+	return r;
+}
+
+// Ex の山なりの範囲の弾（area_burst の arc_height）を、撃つ人（4.5, 12.5）から壁の向こう（12.5, 12.5）へ1発だけ直に置く。
+//   x=8 の列に高さ block の物。手前の敵（7.4, 13.2）・向こうの敵（12.5, 12.5）・壁の物（8.5, 12.5、structure のとき）。
+struct ArcStopRun { float near_damage = 0, far_damage = 0, wall_damage = 0, impact_x = -1; int blocked = 0; };
+static ArcStopRun run_arc_stop(int block, bool structure) {
+	Battle b; const int W = 24, H = 24;
+	std::vector<int> hts(W * H, 0); std::vector<uint8_t> walk(W * H, 1);
+	std::vector<int> mc(W * H, 10); std::vector<uint32_t> te(W * H, 0);
+	b.set_map(W, H, hts, walk, mc, te);
+	b.rules.damage_random = 0;
+	UnitType idle; idle.hp = 1000; idle.atk = 50; idle.reach = 0.3f; idle.speed = 0; idle.cooldown = 1000;
+	UnitType dummy; dummy.hp = 1000; dummy.atk = 0; dummy.speed = 0; dummy.cooldown = 100;
+	UnitType wall; wall.hp = 500; wall.atk = 0; wall.def = 2; wall.speed = 0; wall.cooldown = 1000; wall.radius = 0.2f;
+	UnitType arc = shooter_type(ARC); arc.area_burst.windup = 0.3; arc.area_burst.radius = 1.0f; arc.area_burst.arc_height = 4;
+	const int ti = b.add_unit_type(idle), td = b.add_unit_type(dummy), tw = b.add_unit_type(wall), ta = b.add_unit_type(arc);
+	b.begin(1);
+	const int sc = b.add_squad(0, ti, Vec2(4.5f, 12.5f), Vec2(1, 0));
+	const int sn = b.add_squad(1, td, Vec2(7.4f, 13.2f), Vec2(-1, 0));
+	const int sf = b.add_squad(1, td, Vec2(12.5f, 12.5f), Vec2(-1, 0));
+	const int sw = structure ? b.add_squad(1, tw, Vec2(8.5f, 12.5f), Vec2(-1, 0)) : -1;
+	for (int sq : {sc, sn, sf, sw}) if (sq >= 0) b.set_squad_hold(sq, true);
+	b.finish_setup();
+	const int wall_id = sw >= 0 ? b.squads[sw].leader : -1;
+	if (wall_id >= 0) b.set_unit_flags(wall_id, true, false);
+	std::vector<uint8_t> grid(W * H, 0), cover(W * H, 0);
+	std::vector<int> owner(W * H, -1);
+	for (int y = 0; y < H; y++) { grid[y * W + 8] = (uint8_t)block; owner[y * W + 8] = wall_id; }
+	b.set_shot_grid(grid, cover);
+	if (wall_id >= 0) send_owners(b, owner);
+	b.step();
+	b.arcs.push_back({b.squads[sc].leader, ta, b.tick, b.tick + 1, Vec2(4.5f, 12.5f), Vec2(12.5f, 12.5f), 0, 0});
+	ArcStopRun r;
+	for (int i = 0; i < 3; i++) {
+		b.step();
+		for (const AreaImpact &m : b.impacts) if (m.area_caster == b.squads[sc].leader) r.impact_x = m.center.x;
+	}
+	r.near_damage = 1000 - b.units[b.squads[sn].leader].hp;
+	r.far_damage = 1000 - b.units[b.squads[sf].leader].hp;
+	if (wall_id >= 0) r.wall_damage = 500 - b.units[wall_id].hp;
+	r.blocked = b.shots_blocked;
+	return r;
+}
+
+// 原作式の矢（10 px/コマ）が、x=8 の列の壁（高さ 12）に止められる。矢の終わり（next_last）か当たり（next）で爆発（範囲 64px・bom）を出す。
+//   手前の敵（7.2, 13.5）は矢の通り道から外れていて、爆発だけが届く。壁の物（8.5, 12.5、structure のとき）は体力 500。
+struct ClassicStopRun { int casts = 0, near_hits = 0, far_hits = 0, wall_hits = 0, blocked = 0; float blast_x = -1; };
+static ClassicStopRun run_classic_stop(bool on_end, bool structure) {
+	Battle b; const int W = 24, H = 24;
+	std::vector<int> hts(W * H, 0); std::vector<uint8_t> walk(W * H, 1);
+	std::vector<int> mc(W * H, 10); std::vector<uint32_t> te(W * H, 0);
+	b.set_map(W, H, hts, walk, mc, te);
+	b.rules.damage_random = 0;
+	Rules::Vt v; v.enabled = true; v.damage_min = v.damage_max = 1.0f;
+	b.set_vt_rules(v);
+	UnitType idle; idle.hp = 1000; idle.atk = 50; idle.reach = 0.3f; idle.speed = 0; idle.cooldown = 1000;
+	UnitType arrow = idle; arrow.ranged = true; arrow.reach = 12;
+	UnitType wall = idle; wall.hp = 500; wall.atk = 0; wall.def = 2; wall.radius = 0.2f;
+	const int ti = b.add_unit_type(idle), ta = b.add_unit_type(arrow), tw = b.add_unit_type(wall);
+	ClassicPart blast; blast.func = CLASSIC_MISSILE; blast.has_str = true; blast.vt.str_type = VT_STR_ATTACK; blast.vt.str_pct = 100;
+	blast.speed = 0; blast.range = 0; blast.w = 64; blast.h = 64; blast.bom = true; blast.time = 60; blast.damage = 0; blast.hard = 1000;   // 最初のコマに1回当たり、time まで残る
+	const int pb = b.add_classic_part(blast);
+	ClassicPart shot = classic_arrow(false);
+	if (on_end) shot.next_last = true;   // 終わるとき（当たり・射程・止められた所）に爆発
+	shot.next[CLASSIC_NEXT] = {pb};      // on_end でなければ、当たったときだけ爆発
+	b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(shot)), 0, 320);
+	b.begin(1);
+	const int sc = b.add_squad(0, ti, Vec2(4.5f, 12.5f), Vec2(1, 0));
+	const int sn = b.add_squad(1, ti, Vec2(7.2f, 13.5f), Vec2(-1, 0));
+	const int sf = b.add_squad(1, ti, Vec2(12.5f, 12.5f), Vec2(-1, 0));
+	const int sw = structure ? b.add_squad(1, tw, Vec2(8.5f, 12.5f), Vec2(-1, 0)) : -1;
+	for (int sq : {sc, sn, sf, sw}) if (sq >= 0) b.set_squad_hold(sq, true);
+	b.finish_setup();
+	const int shooter = b.squads[sc].leader, near = b.squads[sn].leader, far = b.squads[sf].leader;
+	const int wall_id = sw >= 0 ? b.squads[sw].leader : -1;
+	if (wall_id >= 0) b.set_unit_flags(wall_id, true, false);
+	std::vector<uint8_t> grid(W * H, 0), cover(W * H, 0);
+	std::vector<int> owner(W * H, -1);
+	for (int y = 0; y < H; y++) { grid[y * W + 8] = 12; owner[y * W + 8] = wall_id; }
+	b.set_shot_grid(grid, cover);
+	if (wall_id >= 0) send_owners(b, owner);
+	ClassicStopRun r;
+	for (int i = 0; i < 40; i++) {
+		if (i == 0 && b.cast_classic(b.units[shooter], &b.units[far], Vec2(), b.types[ta])) r.casts++;
+		b.step();
+		for (const ClassicShot &c : b.classic.shots) if (c.part == pb && r.blast_x < 0) r.blast_x = c.pos.x / 32.0f;
+		for (const Event &e : b.events) {
+			if (e.type != EV_HIT || e.a != shooter) continue;
+			if (e.b == near) r.near_hits++;
+			if (e.b == far) r.far_hits++;
+			if (e.b == wall_id && wall_id >= 0) r.wall_hits++;
+		}
+	}
+	r.blocked = b.shots_blocked;
+	return r;
+}
+
+
+static void check_stopped_hits() {
+	char msg[260];
+	const char *names[] = {"ふつうの弓", "追いかける弾", "連鎖の弾", "貫通の弾", "光線", "跳ね返りの弾"};
+	for (int k = PLAIN; k <= RICOCHET; k++) {
+		StopSetup hit; hit.kind = (Kind)k;
+		StopSetup ref = hit; ref.reference = true;
+		StopSetup bare = hit; bare.structure = false;
+		const StopRun h = run_stop(hit), f = run_stop(ref), n = run_stop(bare);
+		std::snprintf(msg, sizeof msg, "%s：壁を直に撃つと1回 %.2f（%d 回）", names[k - PLAIN], f.first_wall_hit, f.wall_hits);
+		CHECK(f.wall_hits > 0 && f.first_wall_hit > 0, msg);
+		std::snprintf(msg, sizeof msg, "%s：体力のある壁に止められた弾は壁に当たる（%d 回・1回 %.2f・減った体力 %.2f・敵 %.2f・止められた弾 %d）",
+				names[k - PLAIN], h.wall_hits, h.first_wall_hit, h.wall_damage, h.enemy_damage, h.blocked);
+		CHECK(h.wall_hits == 3 && h.blocked == 3 && std::fabs(h.first_wall_hit - f.first_wall_hit) < 1e-4f
+				&& std::fabs(h.wall_damage - 3 * f.first_wall_hit) < 1e-3f && h.enemy_damage == 0, msg);
+		std::snprintf(msg, sizeof msg, "%s：体力の無い壁は何も受けず、敵にも当たらない（当たり %d・止められた弾 %d）", names[k - PLAIN],
+				n.enemy_hits, n.blocked);
+		CHECK(n.enemy_hits == 0 && n.enemy_damage == 0 && n.blocked == 3, msg);
+	}
+	// 味方の壁には当たらない（味方の物には friendly_fire が無ければ当たらないのと同じ）
+	StopSetup own; own.wall_team = 0;
+	const StopRun o = run_stop(own);
+	std::snprintf(msg, sizeof msg, "味方の壁に止められた矢は壁に当たらない（%d 回・止められた弾 %d）", o.wall_hits, o.blocked);
+	CHECK(o.wall_hits == 0 && o.wall_damage == 0 && o.blocked == 3, msg);
+	// 持ち主だけ送って止める物が無ければ、今までどおり敵に当たり、壁の物は何も受けない
+	StopSetup open; open.wall = false;
+	StopSetup plain_open = open; plain_open.owners = false;
+	const StopRun a = run_stop(open), z = run_stop(plain_open);
+	std::snprintf(msg, sizeof msg, "止める物が無ければ持ち主を送っても何も変わらない（敵 %.2f／%.2f・壁 %d 回）", a.enemy_damage, z.enemy_damage, a.wall_hits);
+	CHECK(a.enemy_damage > 0 && a.enemy_damage == z.enemy_damage && a.wall_hits == 0 && a.blocked == 0, msg);
+	// 追いかける弾が飛んでいる所で途中保存から読み戻しても、壁に当たる
+	StopSetup saved; saved.kind = HOMING; saved.checkpoint = true;
+	const StopRun c = run_stop(saved);
+	std::snprintf(msg, sizeof msg, "追いかける弾：途中保存から読み戻しても壁に当たる（%d 回）", c.wall_hits);
+	CHECK(c.wall_hits == 3 && c.enemy_damage == 0, msg);
+
+	// Ex の山なりの範囲の弾：高い塔（25）で止まった所で爆発し、手前の敵と塔に当たる。向こうの敵には当たらない
+	const ArcStopRun t = run_arc_stop(25, true), tb = run_arc_stop(25, false), low = run_arc_stop(12, true);
+	std::snprintf(msg, sizeof msg, "山なりの範囲の弾：塔で止まった所（x=%.2f）で爆発し、手前の敵（%.1f）と塔（%.1f）に当たる（向こう %.1f）",
+			t.impact_x, t.near_damage, t.wall_damage, t.far_damage);
+	CHECK(t.blocked == 1 && t.impact_x > 7.5f && t.impact_x < 8.0f && t.near_damage > 0 && t.wall_damage > 0 && t.far_damage == 0, msg);
+	std::snprintf(msg, sizeof msg, "山なりの範囲の弾：体力の無い塔でも爆発して手前の敵に当たる（%.1f）", tb.near_damage);
+	CHECK(tb.blocked == 1 && tb.near_damage > 0 && tb.far_damage == 0, msg);
+	std::snprintf(msg, sizeof msg, "山なりの範囲の弾：低い壁（12）は越えて向こうに着弾する（向こう %.1f・手前 %.1f・壁 %.1f）",
+			low.far_damage, low.near_damage, low.wall_damage);
+	CHECK(low.blocked == 0 && low.far_damage > 0 && low.near_damage == 0 && low.wall_damage == 0, msg);
+
+	// 原作式の矢：壁に止められた所で終わり、next_last の爆発を壁の手前に出す。矢は体力のある壁に当たる
+	const ClassicStopRun e = run_classic_stop(true, true), eb = run_classic_stop(true, false), hn = run_classic_stop(false, true);
+	std::snprintf(msg, sizeof msg, "原作式の爆発する矢：壁の所（x=%.2f）で爆発し、手前の敵（%d）と壁（%d）に当たる（向こう %d・止められた弾 %d）",
+			e.blast_x, e.near_hits, e.wall_hits, e.far_hits, e.blocked);
+	CHECK(e.casts == 1 && e.blocked == 1 && e.blast_x > 7.5f && e.blast_x < 8.0f && e.near_hits == 1 && e.wall_hits >= 2
+			&& e.far_hits == 0, msg);
+	std::snprintf(msg, sizeof msg, "原作式の爆発する矢：体力の無い壁でも壁の所（x=%.2f）で爆発する（手前 %d・向こう %d）", eb.blast_x, eb.near_hits, eb.far_hits);
+	CHECK(eb.blocked == 1 && eb.blast_x > 7.5f && eb.blast_x < 8.0f && eb.near_hits == 1 && eb.far_hits == 0, msg);
+	std::snprintf(msg, sizeof msg, "原作式の当たったときだけ爆発する矢：壁に当たった所（x=%.2f）で爆発する（手前 %d・壁 %d）", hn.blast_x, hn.near_hits, hn.wall_hits);
+	CHECK(hn.blocked == 1 && hn.blast_x > 7.5f && hn.blast_x < 8.0f && hn.near_hits == 1 && hn.wall_hits >= 2 && hn.far_hits == 0, msg);
+}
+
 int main() {
 	const char *names[] = {"ふつうの弓", "追いかける弾", "連鎖の弾", "貫通の弾", "光線", "跳ね返りの弾", "山なりの弾"};
 	for (int k = PLAIN; k <= ARC; k++) {
@@ -363,6 +625,7 @@ int main() {
 	check_aim();
 	check_aim_skills();
 	check_classic_shots();
+	check_stopped_hits();
 	std::printf(fails ? "FAIL\n" : "ok 全部\n");
 	return fails;
 }

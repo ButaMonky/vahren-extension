@@ -173,6 +173,10 @@ public:
 		std::vector<uint8_t> c(cover.ptr(), cover.ptr() + cover.size());
 		battle.set_shot_grid(b, c);
 	}
+	// 止められた弾が当たる物（#3117 の続き、scripts/object_shots.gd が作る）。マスごとの耐久物のユニットの番号（−1＝いない）。空なら「無し」。
+	void set_shot_owners(const PackedInt32Array &owners) {
+		battle.set_shot_owners(std::vector<int>(owners.ptr(), owners.ptr() + owners.size()));
+	}
 	// 橋の上と下の足場（#49、scripts/object_under.gd が作る）。cells が空なら「無し」。並びは battle_core.h の set_under_grid。
 	void set_under_grid(const PackedInt32Array &cells, const PackedInt32Array &heights, int nm,
 			const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {

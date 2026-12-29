@@ -43,7 +43,7 @@
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
 | `battle_under.cpp` | 橋の上と下の足場（下を通れる橋、#49）。下を通れるマスだけに「下の面」を持たせ、ユニットの lv（0 ふつう・1 橋の上・2 橋の下）を決める。橋の上と下は直接つながず、押し合い・近接の攻撃もしない。橋が壊れたときの落ち方。下の面の区域の番号（下の面でつながる区域は同じ番号）。立つ面が隊長と違う兵が隊長の面まで歩く道（Ex）。決まりはファイルの頭 | `set_under_grid`・`step_layer`・`build_under`・`build_under_regions`・`follow_leader_face`・`resolve_under_falls` |
-| `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。橋の下の兵は地面の高さから撃ち、橋の上と下の間は橋の板が止める（#49。貫通・跳ね返りの弾は撃った時の高さと面を持つ）。CPU の遠くへ撃つ兵（複数の技・原作式の技の兵も）が狙いを決めるときに線を1本見る（止まるなら線の通る敵へ）。原作式の弾も1コマに動いた線で止まる（classic_core.cpp から ClassicWorld の launched・shot_stopped で呼ぶ）。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`shot_block_distance`・`shot_block_units`・`aim_lines`・`aim_line_clear`・`shot_cover_factor`・`classic_shot_stopped` |
+| `battle_shot_block.cpp` | 物が弾を止める（blocks_shots）・物の後ろの兵を守る（cover）。マスごとの値を読むだけ。橋の下の兵は地面の高さから撃ち、橋の上と下の間は橋の板が止める（#49。貫通・跳ね返りの弾は撃った時の高さと面を持つ）。CPU の遠くへ撃つ兵（複数の技・原作式の技の兵も）が狙いを決めるときに線を1本見る（止まるなら線の通る敵へ）。原作式の弾も1コマに動いた線で止まる（classic_core.cpp から ClassicWorld の launched・shot_stopped で呼ぶ）。止められた弾は止めたマスの体力のある物（耐久物）に当たり、爆発する弾は止まった所で爆発する（Ex の山なりの範囲の弾・追いかける弾の当たりの処理、原作式は ClassicRunner::stop_hit で当たりの道）。決まりはファイルの頭（#3117・#3118） | `set_shot_grid`・`set_shot_owners`・`shot_block_distance`・`shot_block_units`・`shot_struck`・`hit_stopping_object`・`aim_lines`・`aim_line_clear`・`shot_cover_factor`・`classic_shot_stopped` |
 | `battle_combat.h`・`battle_combat*.cpp` | **能力の計算の型**（ステータスとダメージの式）。`_ex`＝今の Ex 式、`_vt`＝原作式。本体は型に「ダメージは？」「行動の回か？」と聞く | `Battle::combat` |
 | `battle_damage.cpp` | 攻撃の当たり（`attack`）、原作式の能力の細かい計算（vt_*）、倒れる | `attack`・`vt_damage_of` |
 | `battle_effects.cpp` | 効果（毒・速さ上げなど時間で消える状態） | `apply_effect`・`update_effects` |
@@ -107,7 +107,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | `unit_stats.gd`・`growth.gd`・`battle_growth.gd` | 能力の名前の読み替え・成長・経験値 |
 | `battle_objectives.gd` | 勝ち条件 |
 | `object_under.gd` | 物の定義の under（下のすき間 clearance）から、橋の下の面（高さ・動き方ごとの入れるか・重さ・速さ）を作って C++ へ送る（準備・マスが変わったとき・地図の切り替え。#49）。under の無い地図は何も送らない |
-| `object_shots.gd` | 物の blocks_shots・cover から、弾を止める高さ・遮蔽のマスの値を作って C++ へ送る（準備・マスが変わったとき・地図の切り替え。#3117・#3118） |
+| `object_shots.gd` | 物の blocks_shots・cover から、弾を止める高さ・遮蔽のマスの値を作って C++ へ送る（準備・マスが変わったとき・地図の切り替え。#3117・#3118）。止められた弾が当たる耐久物のマス（owners）も、耐久物の番号が決まった後に送る |
 | `battle_rewind.gd` | 巻き戻し |
 
 ### `battle_sim.gd` の中の節

@@ -66,7 +66,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 	// 物（blocks_shots）・下を通れる橋がある地図だけ、弾が止められるかを調べる（#3117・#49。無い地図は今までと同じ道）
 	explicit ClassicBridge(Battle &p_b) : b(p_b) { shot_lines = b.shot_lines_matter(); }
 	void launched(ClassicShot &shot) override { b.classic_shot_launch(shot); }
-	bool shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from) override { return b.classic_shot_stopped(shot, part, from); }
+	bool shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from, int &struck) override {
+		return b.classic_shot_stopped(shot, part, from, struck);
+	}
 	bool unit_alive(int unit) const override {
 		return unit >= 0 && unit < (int)b.units.size() && b.units[unit].alive;
 	}

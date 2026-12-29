@@ -243,6 +243,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	gate_team.clear();
 	borders.clear();
 	shot_block.clear();   // 物が弾を止める・守るマス（#3117・#3118）は地図ごとに送り直す
+	shot_owner.clear();   // 止められた弾が当たる物（#3117 の続き）も地図ごとに送り直す
 	shot_cover.clear();
 	under_cells.clear();  // 橋の下の面（#49）も地図ごとに送り直す（build_under は下の a_g などを作り直した後）
 	under_h.clear();

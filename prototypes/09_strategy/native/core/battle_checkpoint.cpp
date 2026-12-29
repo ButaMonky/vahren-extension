@@ -358,6 +358,10 @@ struct BattleCheckpoint {
 			for (auto &shot : b.ricochets) io(shot.eye, shot.layer);
 			// 原作式の弾の、撃った時の線の高さと面（同じ条件・同じ版35の末尾）
 			for (auto &shot : b.classic.shots) io(shot.eye, shot.layer);
+			// 止められた弾が当たる物のマス（#3117 の続き）と、追いかける弾・連鎖の弾の止められたマス（同じ条件・同じ版35の末尾）
+			io(b.shot_owner);
+			for (auto &shot : b.shots) io(shot.stop_cell);
+			for (auto &shot : b.chains) io(shot.stop_cell);
 		}
 	}
 
@@ -768,6 +772,15 @@ struct BattleCheckpoint {
 		for (const ChainShot &shot : b.chains) {
 			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || !index(shot.target, nu)
 					|| shot.hop_index < 0 || shot.hop_index > CHAIN_SHOT_MAX_HOPS) return false;
+		}
+		// 止められた弾が当たる物（#3117 の続き）：マスの数が合い、番号は −1 かユニットの番号。止められたマスは −1 か地図の中
+		{
+			const int cells = b.W * b.H;
+			if (!b.shot_owner.empty() && (b.shot_owner.size() != (size_t)cells
+					|| std::any_of(b.shot_owner.begin(), b.shot_owner.end(), [&](int v) { return v != -1 && !index(v, nu); }))) return false;
+			const auto bad_cell = [cells](int c) { return c < -1 || c >= cells; };
+			for (const HomingShot &shot : b.shots) if (bad_cell(shot.stop_cell)) return false;
+			for (const ChainShot &shot : b.chains) if (bad_cell(shot.stop_cell)) return false;
 		}
 		int followups = 0;
 		for (const GroundField &field : b.fields) {
