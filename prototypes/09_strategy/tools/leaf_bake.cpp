@@ -95,4 +95,3 @@ int main(int argc,char**argv){
  dst<<"]\n";
  return dst.flush()?0:1;
 }
-
