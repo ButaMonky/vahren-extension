@@ -1062,6 +1062,7 @@ static void step_summon_flash(const ClassicPart &part, ClassicShot &shot, Classi
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
+	const bool lines = world.shot_lines;   // 物・橋の板が弾を止める地図か（コマの途中では変わらない）
 	// コマ中の新規生成は pending に入るので、候補への参照はループ終了まで有効。
 	std::vector<ClassicShot *> candidates;
 	for (ClassicShot &s : shots) {
@@ -1209,7 +1210,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		// 地図の外へ遠く出た弾は消す（#1800）。地図の外で次の部品を出しても意味が無いので next_last は出さない。
 		// 物（blocks_shots）・橋の板に止められた弾も同じく消す（#3117・#49。当たらず、次の部品も出さない）。
 		//   止める物も下を通れる橋も無い地図（shot_lines が false）では調べない。
-		if (outside_field(shot, world) || (world.shot_lines && world.shot_stopped(shot, part, before))) {
+		if (outside_field(shot, world) || (lines && world.shot_stopped(shot, part, before))) {
 			shot.done = true;
 			continue;
 		}
