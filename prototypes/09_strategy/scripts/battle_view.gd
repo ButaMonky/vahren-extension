@@ -44,6 +44,21 @@ var off := Vector2.ZERO          # 地図(0,0,高さ0)の画面上の位置
 var show_grid := false
 var anim_time := 0.0
 
+const Glint = preload("res://scripts/glint_effect.gd")
+var _glints: Glint
+
+
+# 光は通常絵の明るい面だけに載せ、反射・影の入力画像には加えない。
+func _glint_index(ob: Dictionary, style: int) -> void:
+	if ob.get("state", "") not in ["", "normal"] or sim.map.hidden_in_editor(ob): return
+	var key := ob_key(ob)
+	var image: Image = _obj_img.get(key, ob.def.get("_img"))
+	if image == null or not _obj_slot.has(key): return
+	var p := _object_render_anchor(ob)
+	var h := renderer.ground_at(p.x, p.y) + float(ob.base) + float(sim.map.object_lift(ob))
+	_glints.register_item(world(p.x, p.y, h) - batcher_foot(key, ob.def), image, style)
+
+
 const LeafFall = preload("res://scripts/leaf_fall.gd")
 var _leaves: LeafFall
 var _leaf_bins := {}
@@ -1582,6 +1597,9 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_leaves = LeafFall.new()
 	_leaves.z_index = 1
 	add_child(_leaves)
+	_glints = Glint.new()
+	_glints.z_index = 1
+	add_child(_glints)
 	_falls_root = Node2D.new()
 	add_child(_falls_root)
 	_fall_nodes.clear()
@@ -2304,6 +2322,7 @@ func _object_render_anchor(ob: Dictionary) -> Vector2:
 
 
 func _add_statics() -> void:
+	_glints.begin_batch()
 	_leaf_bins.clear()
 	_leaf_extent = Vector2.ZERO
 	_has_looks = -1
@@ -2333,6 +2352,8 @@ func _add_statics() -> void:
 		if LeafFall.old_overlay(leaf_id): continue
 		var leaf_kind := LeafFall.species(leaf_id)
 		if leaf_kind != 0: _leaf_index(ob, leaf_kind)
+		var glint := Glint.style_for(leaf_id, ob.def)
+		if glint != 0: _glint_index(ob, glint)
 		var def: Dictionary = ob["def"]
 		var key := ob_key(ob)
 		if not _obj_slot.has(key):
@@ -2384,6 +2405,7 @@ func _add_statics() -> void:
 		if under_mark and ObjectUnder.object_clearance(ob) >= 0:
 			batcher.set_last_static_under(_cells_rect(ob), p.x + p.y)
 		_add_sign_static(ob, p, depth, margin)
+	_glints.end_batch()
 	_add_child_statics()
 	_send_no_reveal()
 
@@ -3426,6 +3448,7 @@ func advance(delta: float) -> void:
 	_update_terrain_window()
 	_sync_effect_wind()
 	_leaf_update(delta)
+	_glints.advance(delta)
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	if object_lights != null: object_lights.update_lights(darkness, anim_time)
