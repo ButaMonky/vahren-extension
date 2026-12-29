@@ -8,7 +8,7 @@
 # ・止められた弾が当たる物（#3117 の続き）：弾を止めるマスに体力のある物（耐久物 structures.gd）があれば、止められた弾は
 #   その物に当たる（爆発する弾はそこで爆発する）。マスごとの耐久物のユニットの番号を、番号が決まった後（link_units の後）に送る。
 # ・瓦礫の体力（#3117 の続き）：壊れた後も弾を止める瓦礫に rubble_hp（定義の broken・states の broken／burnt。守りは同じ所の armor、
-#   書かなければ 0）を書くと、止めた弾で削れる。削れきった物には rubble_cleared が付き、弾を止めない（絵はそのまま）。
+#   書かなければ 0）を書くと、止めた弾で削れる。削れきった物には rubble_cleared が付き、弾を止めない（絵は削りきった絵 cleared_image、無ければ描かない。object_states.gd）。
 #   削るのは C++（battle_shot_block.cpp）、印を付けて送り直すのは structures.gd。
 # ・弾の線の高さ・山なりの弾・遮蔽の向き・止められた弾・爆風が壁を越えない決まりは native/core/battle_shot_block.cpp の頭に書いてある。
 extends RefCounted

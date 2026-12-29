@@ -61,11 +61,17 @@ func terrain_changed(cells: PackedInt32Array) -> void:
 
 
 # 台本の当たり判定を登録する。景観物は動かないので、形の内側にある物を最初に調べる。
-func add_hazard(hazard: Dictionary) -> void:
+# walls の印（物の爆発 break_blast）があれば、爆風は壁（弾を止める物・橋の板）の向こうの景観物に当たらない
+#   （#3117 の続き。native の blast_reaches_point で中心から足元への線を見る。止める物も下を通れる橋も無い地図ではいつも届く）。
+func add_hazard(hazard: Dictionary, native: Object = null) -> void:
 	if float(hazard.dps) <= 0.0: return
+	var walls := bool(hazard.get("walls", false)) and String(hazard.get("shape", "")) == "circle" \
+			and native != null and native.has_method("blast_reaches_point")
 	var numbers := PackedInt32Array()
 	for i in list.size():
-		if _map.in_zone(hazard, list[i].pos): numbers.append(i)
+		if not _map.in_zone(hazard, list[i].pos): continue
+		if walls and not native.blast_reaches_point(hazard.center, list[i].pos): continue
+		numbers.append(i)
 	if not numbers.is_empty():
 		_hazards.append({"t0": hazard.t0, "t1": hazard.t1, "dps": hazard.dps, "numbers": numbers})
 

@@ -2576,7 +2576,7 @@ func _add_statics(pan_only := false) -> void:
 			# 絵の届く範囲（縦 30 マス分）だけ手前に置き、最大を超えないようにする
 			depth = minf(depth + 30.0, 254.0)
 			margin = 0.05
-		if def.get("scenery", false) and ob.get("state", "") == "broken": continue
+		if (def.get("scenery", false) and ob.get("state", "") == "broken") or ObjectStates.rubble_gone(ob): continue   # 削れて無くなった瓦礫も
 		var scale_factor := float(ob.get("scale", 1.0))
 		var angle := float(ob.get("angle", 0.0))
 		# 下を通れる板（#49）は深度の絵に手前の角 x1 + y1 まで書くので、自分の絵がその値に隠れないよう、
@@ -2974,7 +2974,7 @@ func ob_key(ob: Dictionary) -> String:
 			for play in _break_plays:
 				if is_same(play.ob,ob): return _break_key(clip_id,play.frame)
 			return _break_key(clip_id,_break_clips[clip_id].frames.size()-1)
-	var k := obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), "" if not ob.has("state") else ObjectStates.art_state(ob), int(ob.get("link", -1)))
+	var k := obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), "" if not ob.has("state") else ObjectStates.view_state(ob), int(ob.get("link", -1)))
 	if ob.def.has("looks"):
 		var look := look_for(ob.def)
 		if look != "": k += "|K" + look   # 季節・時間・天気の見た目
@@ -3018,9 +3018,10 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 	else:
 		# 欠落は開いた時の案内に出す。画像だけがなくても物の定義は残す。
 		base = [Image.create_empty(1, 1, false, Image.FORMAT_RGBA8), Vector2.ZERO]
-	var st := ObjectStates.art_state(ob)
+	var st := ObjectStates.view_state(ob)
 	if st == "normal":
 		return base
+	if st == "cleared": return ObjectStates.cleared_art(def, bool(ob.get("_burnt", false)))   # 削りきった瓦礫の絵
 	if def.has("looks"):
 		var seasonal := ObjectStates.look_state_art(def, look_for(def), st)   # 冬の倒木など、見た目ごとの壊れた絵
 		if not seasonal.is_empty(): return seasonal
@@ -3242,7 +3243,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 	var items: Array = []
 	for ob in sim.map.objects:
 		var props: Dictionary = sim.map.obj_props(ob)
-		if bool(props.get("passable", true)) and not bool(props.get("walkable", false)):
+		if (bool(props.get("passable", true)) and not bool(props.get("walkable", false))) or ObjectStates.rubble_gone(ob):
 			continue
 		var key := ob_key(ob)
 		var img: Image = _obj_img.get(key)
@@ -3302,7 +3303,7 @@ func batch_has_all_objects() -> bool:
 		if not _obj_slot.has(ob_key(child)): return false
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
-		if ob["def"].get("scenery", false) and ob.get("state", "") == "broken": continue
+		if (ob["def"].get("scenery", false) and ob.get("state", "") == "broken") or ObjectStates.rubble_gone(ob): continue
 		if not _obj_slot.has(ob_key(ob)):
 			return false
 		if ob.def.has("sign"):

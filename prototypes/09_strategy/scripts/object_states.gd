@@ -16,6 +16,9 @@ extends RefCounted
 #     hp：体力の割合（%。damaged_at と同じ書き方）が below を下回ったら（壊れかけより低い割合なら、壊れかけより先にこちら）。燃える・壊れたが勝つ。
 #     weather・season：その天気・季節の間（体力の状態が「通常」のときだけ。体力の無い物にも効く）。
 #     event：イベントから変えるときだけ（戦闘の Lua の set_object_state(名前, "state", id)。#3120）。
+#   削りきった瓦礫（#3117 の続き）：壊れた後も弾を止める瓦礫が削れきると、置いた物に rubble_cleared が付く。
+#     描く姿だけを変える（view_state が "cleared"）：瓦礫の体力 rubble_hp と同じ所に cleared_image（と cleared_foot）があればその絵、
+#     無ければ描かない（rubble_gone）。通り方・高さ・弾の値は壊れた姿のまま（art_state・props は変えない）。
 
 const STATES := ["normal", "damaged", "burning", "broken", "burnt"]
 const NAMES := {"normal": "通常", "damaged": "壊れかけ", "burning": "燃える", "broken": "壊れた", "burnt": "燃え尽きた"}
@@ -101,6 +104,33 @@ static func art_state(ob: Dictionary) -> String:
 	if st == "": return "normal"
 	if st == "broken" and bool(ob.get("_burnt", false)): return "burnt"
 	return st
+
+
+# 削りきった瓦礫の絵（瓦礫の体力 rubble_hp と同じ所に cleared_image・cleared_foot。#3117 の続き）：[Image, 足元] か空。
+#   見る順は瓦礫の体力と同じ重ね方の逆（燃え尽きた states.burnt → states.broken → broken）。足元が無ければ絵の下の真ん中。
+static func cleared_art(def: Dictionary, burnt: bool) -> Array:
+	var places: Array = [extra(def, "burnt")] if burnt else []
+	places.append(extra(def, "broken"))
+	places.append(def.get("broken") if def.get("broken") is Dictionary else {})
+	for e: Dictionary in places:
+		if not e.has("_cleared_img"): continue
+		var img: Image = e["_cleared_img"]
+		var f: Variant = e.get("cleared_foot")
+		if f is Array and (f as Array).size() >= 2: return [img, Vector2(float(f[0]), float(f[1]))]
+		return [img, Vector2(img.get_width() * 0.5, img.get_height() - 2)]
+	return []
+
+
+# 削りきった瓦礫（rubble_cleared）で、削りきった絵が無い物：もう描かない（削れて無くなった）
+static func rubble_gone(ob: Dictionary) -> bool:
+	return bool(ob.get("rubble_cleared", false)) and cleared_art(ob.def, bool(ob.get("_burnt", false))).is_empty()
+
+
+# 描く姿の名前（表示だけが使う）：art_state と同じ。削りきった瓦礫に絵があれば "cleared"
+#   （性質 props・弾の値などは art_state のまま。削りきっても通り方・高さは壊れた姿と同じ）
+static func view_state(ob: Dictionary) -> String:
+	if bool(ob.get("rubble_cleared", false)) and not cleared_art(ob.def, bool(ob.get("_burnt", false))).is_empty(): return "cleared"
+	return art_state(ob)
 
 
 static func extra(def: Dictionary, state: String) -> Dictionary:
@@ -249,6 +279,18 @@ static func load_images(def: Dictionary, folder: String, loader: Callable) -> vo
 		for k in def.looks:
 			if def.looks[k] is Dictionary and def.looks[k].get("broken") is Dictionary:
 				_load_group({"broken": def.looks[k].broken}, folder, loader)
+	# 削りきった瓦礫の絵（cleared_image）：broken・states.broken・states.burnt の中
+	var groups: Array = [def.get("broken")]
+	if def.get("states") is Dictionary:
+		groups.append(def.states.get("broken"))
+		groups.append(def.states.get("burnt"))
+	for e: Variant in groups:
+		if not e is Dictionary or not (e as Dictionary).get("cleared_image") is String: continue
+		var path := String(e.cleared_image)
+		if not path.begins_with("res://") and not path.is_absolute_path(): path = folder.path_join(path)
+		if not FileAccess.file_exists(path): continue
+		var img: Image = loader.call(path)
+		if img != null and not img.is_empty(): e["_cleared_img"] = img
 
 
 static func _load_group(all: Variant, folder: String, loader: Callable) -> void:

@@ -4,13 +4,16 @@ extends RefCounted
 #   遮蔽（cover）は戦闘で効く（#3118。物の後ろ・中にいる兵への遠くからの攻撃を減らす。壊れると守らない）。
 #   火の広がり（fire_spread）は燃え移りに効く（#3119）。
 #   瓦礫の体力（broken の rubble_hp、#3117 の続き）は「壊れた後」の欄に出す（rubble_field）。
+#   同じ所に、削り切った瓦礫の絵（broken の cleared_image・cleared_foot）。空なら削り切った瓦礫は戦闘で描かない（消える）。
 
 const Signs := preload("res://scripts/object_signs.gd")
+const TilesetRes := preload("res://scripts/tileset.gd")
 const MATERIALS := [["決めない", ""], ["木", "wood"], ["石", "stone"], ["金属", "metal"], ["布", "cloth"], ["土", "earth"], ["ガラス", "glass"]]
 const PRESETS := {"wood": {"burnable": true, "armor": 2}, "stone": {"burnable": false, "armor": 6}, "metal": {"burnable": false, "armor": 10},
 	"cloth": {"burnable": true, "armor": 0}, "earth": {"burnable": false, "armor": 3}, "glass": {"burnable": false, "armor": 0}}
 
 var maker
+var cleared_dialog: FileDialog   # 削り切った瓦礫の絵を選ぶ（はじめて押したときに作る）
 
 
 func _init(p_maker) -> void:
@@ -62,19 +65,95 @@ func build(form: VBoxContainer) -> void:
 	_sign_fields(form)
 
 
-# 壊れた後の欄：瓦礫の体力（定義の broken.rubble_hp）。壊れた後も弾を止める瓦礫が、止めた弾で削れて通れるようになるまでの体力。0 で欄を消す
+# 壊れた後の欄：瓦礫の体力（定義の broken.rubble_hp）。壊れた後も弾を止める瓦礫が、止めた弾で削れて通れるようになるまでの体力。0 で欄を消す。
+#   その下に、削り切った瓦礫の絵（取り込む・外す・足元の点）
 func rubble_field() -> void:
 	var broken: Dictionary = maker.draft.get("broken", {}) if maker.draft.get("broken") is Dictionary else {}
 	maker._number("ObjectMakerRubbleHp", "瓦礫の体力（弾を止める瓦礫が削れて通れるようになるまで。0 で削れない）",
 		float(broken.get("rubble_hp", 0)), 0, 99999, set_rubble_hp)
+	# 削り切った瓦礫の絵（broken.cleared_image・cleared_foot）。空なら削り切った瓦礫は戦闘で描かない（消える）
+	var row := HBoxContainer.new()
+	row.add_child(maker.editor.make_label("削り切った瓦礫の絵（空なら消える）"))
+	var shown := Label.new()
+	shown.name = "ObjectMakerRubbleClearedPath"
+	shown.text = String(broken.get("cleared_image", "（なし）"))
+	row.add_child(shown)
+	var pick := Button.new()
+	pick.name = "ObjectMakerRubbleClearedImage"
+	pick.text = "絵を取り込む…"
+	pick.pressed.connect(_open_cleared_dialog)
+	row.add_child(pick)
+	if broken.has("cleared_image"):
+		var clear := Button.new()
+		clear.name = "ObjectMakerRubbleClearedClear"
+		clear.text = "絵を外す（消える）"
+		clear.pressed.connect(clear_cleared_image)
+		row.add_child(clear)
+	maker._form.add_child(row)
+	if broken.has("cleared_image"):
+		var foot: Array = broken.get("cleared_foot", [0, 0])
+		for axis in 2:
+			maker._number(["ObjectMakerRubbleClearedFootX", "ObjectMakerRubbleClearedFootY"][axis],
+				["削り切った絵の足元（横）", "削り切った絵の足元（縦）"][axis], float(foot[axis]), -512, 2048, _set_cleared_foot.bind(axis))
 
 
 func set_rubble_hp(v: float) -> void:
+	_set_broken_value("rubble_hp", int(v) if int(v) > 0 else null)
+
+
+# 定義の broken の key を value にする（null なら消す）。broken が空になったら消す
+func _set_broken_value(key: String, value: Variant) -> void:
 	var b: Dictionary = (maker.draft.get("broken", {}) as Dictionary).duplicate() if maker.draft.get("broken") is Dictionary else {}
-	if int(v) <= 0: b.erase("rubble_hp")
-	else: b["rubble_hp"] = int(v)
+	if value == null: b.erase(key)
+	else: b[key] = value
 	if b.is_empty(): maker._drop("broken")
 	else: maker._put("broken", b)
+
+
+func _open_cleared_dialog() -> void:
+	if cleared_dialog == null:
+		cleared_dialog = FileDialog.new()
+		cleared_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		cleared_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		cleared_dialog.filters = PackedStringArray(["*.png ; PNG 画像"])
+		cleared_dialog.title = "削り切った瓦礫の絵を選ぶ"
+		cleared_dialog.file_selected.connect(func(path: String): import_cleared_image(path))
+		maker.add_child(cleared_dialog)
+	cleared_dialog.popup_centered_ratio(0.6)
+
+
+# 削り切った瓦礫の絵を世界のフォルダ objects/<ID>_cleared.png に写し、足元は絵の下の真ん中にする（状態の絵と同じ）
+func import_cleared_image(source: String) -> bool:
+	if maker.selected_id == "": return false
+	var img := TilesetRes.load_png(source) if source.begins_with("res://") else Image.load_from_file(source)
+	if img == null or img.is_empty():
+		maker._message.text = "画像を読めません：" + source
+		return false
+	var dir: String = maker.root.path_join(maker.world).path_join("objects")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var file := "%s_cleared.png" % maker.selected_id
+	if img.save_png(dir.path_join(file)) != OK:
+		maker._message.text = "画像を保存できません"
+		return false
+	_set_broken_value("cleared_image", "objects/" + file)
+	_set_broken_value("cleared_foot", [img.get_width() / 2, img.get_height() - 2])
+	maker._message.text = "削り切った瓦礫の絵を取り込みました"
+	maker._show_record()
+	return true
+
+
+# 絵を外す：削り切った瓦礫は描かない（消える）に戻す
+func clear_cleared_image() -> void:
+	_set_broken_value("cleared_image", null)
+	_set_broken_value("cleared_foot", null)
+	maker._show_record()
+
+
+func _set_cleared_foot(v: float, axis: int) -> void:
+	var b: Dictionary = maker.draft.get("broken", {}) if maker.draft.get("broken") is Dictionary else {}
+	var f: Array = (b.get("cleared_foot", [0, 0]) as Array).duplicate()
+	f[axis] = int(v)
+	_set_broken_value("cleared_foot", f)
 
 
 func _text(node_name: String, caption: String, key: String) -> void:
