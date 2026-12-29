@@ -34,6 +34,14 @@
 //   橋の上と下の間：まっすぐ飛ぶ弾は撃った時の面と相手の面の間に板があれば当たらない（deck_between、battle_classic.cpp の victims）。
 //   原作の数値（速さ・当たり・ダメージ）は変えない。止める物も下を通れる橋も無い地図では呼ばない（今までと同じ道・同じ重さ）。
 //
+// 止められた弾（#3117 の続き）：止めたマスに体力のある物（耐久物のユニット、shot_owner）があれば、その弾のふつうの当たりを
+//   その物に与える（ダメージの式・防御は今までの attack・原作式の当たりのまま）。当たるかの決まりも物に当てたときと同じ
+//   （splash_hits：敵側の物にはいつも、味方の物には friendly_fire に従う。原作式の弾は attack_us）。体力の無い物・橋の板は何も受けない。
+//   爆発する弾は止まった所（SHOT_STOP_BACK だけ手前）で爆発する：Ex の山なりの範囲の弾は着弾と同じ範囲の当たり（止めた物も必ず入る）、
+//   追いかける弾は「当たった」ときの処理（impact_radius・当たりの地面の効果・子の弾）を止まった所で行う。
+//   原作式の弾は止まった所で当たったものとして当たりの道を通る（当たりで出る次の部品・next_last の爆発など。classic_core.cpp の stop_hit）。
+//   どれも弾が止められたときだけ動くので、止める物も下を通れる橋も無い地図では何も変わらない。
+//
 // CPU の狙い（Ex の動き方、battle_tactics_ex.cpp）：遠くへ撃つ兵は、狙いを決めるとき（敵を探し直す刻みだけ）に
 //   相手までの線を1本見る。止まるなら、線の通る次に近い敵を狙う（近い順に AIM_LINE_TRIES 人まで線を見る）。
 //   いなければ狙わずに部隊と一緒に進む。複数の技を持つ兵・原作式の技の兵も、線を見る技をまとめて見る（aim_lines）。
@@ -52,12 +60,37 @@ void Battle::set_shot_grid(const std::vector<uint8_t> &block, const std::vector<
 	for (uint8_t &value : shot_cover) value = std::min<uint8_t>(value, 100);
 }
 
+// 止められた弾が当たる物のマス（−1 か耐久物の番号）。長さが合わない・誰もいないなら「無し」。
+void Battle::set_shot_owners(const std::vector<int> &owners) {
+	const size_t cells = static_cast<size_t>(W) * H;
+	const int count = (int)units.size();
+	const bool usable = owners.size() == cells && std::any_of(owners.begin(), owners.end(), [](int v) { return v >= 0; })
+			&& std::all_of(owners.begin(), owners.end(), [count](int v) { return v >= -1 && v < count; });
+	shot_owner = usable ? owners : std::vector<int>{};
+}
+
+// cell で止められた source の弾が当たる物。生きている耐久物で、その弾がふつうに当たる相手（splash_hits）だけ。いなければ −1。
+int Battle::shot_struck(const Unit &source, int cell, int profile) const {
+	if (cell < 0 || cell >= (int)shot_owner.size()) return -1;
+	const int id = shot_owner[cell];
+	if (id < 0 || id >= (int)units.size()) return -1;
+	const Unit &o = units[id];
+	return o.fixed && splash_hits(source, o, profile) ? id : -1;
+}
+
+// 止められた弾のふつうの当たりを、止めた物に与える（物がいなければ何もしない）。
+void Battle::hit_stopping_object(Unit &source, int cell, int profile, bool impact_only) {
+	const int id = shot_struck(source, cell, profile);
+	if (id >= 0) attack(source, units[id], impact_only, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+}
+
 // start から direction（長さ 1）の向きに length まで進む線が、物に止められる距離。止まらなければ無限大。
 // 線の高さは from_height（start）から to_height（length の所）へまっすぐ変わる。
 // min_height より低い物は見ない（山なりの弾用）。start のマスと end_cell のマスは調べない。
+// stop_cell：止まるときだけ止めたマスを書く（止まらなければ書かない。呼ぶ側が −1 にしておく）。
 // deck が真なら、下を通れる橋のマスを板として見る（撃つ人のマスと end_cell のマスの板も見る。決まりはファイルの頭）。
 double Battle::shot_block_distance(Vec2 start, Vec2 direction, double length, double from_height, double to_height,
-		int min_height, int end_cell, bool deck) const {
+		int min_height, int end_cell, bool deck, int *stop_cell) const {
 	const double infinity = std::numeric_limits<double>::infinity();
 	const bool decks = deck && has_under();
 	if ((shot_block.empty() && !decks) || !(length > 0)) return infinity;
@@ -77,7 +110,10 @@ double Battle::shot_block_distance(Vec2 start, Vec2 direction, double length, do
 		const double b = from_height + (to_height - from_height) * (leave / length);
 		return std::max(a, b) > bottom && std::min(a, b) < top;
 	};
-	if (decks && under_of[y * W + x] >= 0 && hits_deck(y * W + x, 0.0, std::min(length, std::min(next_x, next_y)))) return 0.0;
+	if (decks && under_of[y * W + x] >= 0 && hits_deck(y * W + x, 0.0, std::min(length, std::min(next_x, next_y)))) {
+		if (stop_cell) *stop_cell = y * W + x;
+		return 0.0;
+	}
 	while (true) {
 		const double at = std::min(next_x, next_y);
 		if (at > length) return infinity;
@@ -93,37 +129,47 @@ double Battle::shot_block_distance(Vec2 start, Vec2 direction, double length, do
 		if (x < 0 || x >= W || y < 0 || y >= H) return infinity;
 		const int cell = y * W + x;
 		if (decks && under_of[cell] >= 0) {
-			if (hits_deck(cell, at, std::min(length, std::min(next_x, next_y)))) return at;
+			if (hits_deck(cell, at, std::min(length, std::min(next_x, next_y)))) {
+				if (stop_cell) *stop_cell = cell;
+				return at;
+			}
 			continue;   // 下を通れる橋のマスは板だけで決める
 		}
 		if (shot_block.empty()) continue;
 		const int height = shot_block[cell];
 		if (cell == end_cell || height < floor_height) continue;
 		const double line = from_height + (to_height - from_height) * (at / length);
-		if (line < (double)(hts[cell] + height)) return at;
+		if (line < (double)(hts[cell] + height)) {
+			if (stop_cell) *stop_cell = cell;
+			return at;
+		}
 	}
 }
 
 // from の兵から to の兵へまっすぐ飛ぶ弾（狙う相手のいる弾・ふつうの弓）が、物・橋の板に止められる距離。止まらなければ無限大。
 //   線の高さは2人の立つ面の高さ＋SHOT_EYE。どちらかが橋の下なら板も見る（真上・真下なら 0）。
-double Battle::shot_block_units(const Unit &from, const Unit &to) const {
+double Battle::shot_block_units(const Unit &from, const Unit &to, int *stop_cell) const {
 	const double infinity = std::numeric_limits<double>::infinity();
 	const bool low = has_under() && (from.lv == 2 || to.lv == 2);
 	if (shot_block.empty() && !low) return infinity;
 	const int to_cell = cidx(to.pos), from_cell = cidx(from.pos);
-	if (low && split_layers(from, to) && from_cell == to_cell) return 0.0;   // 真上・真下：同じ橋の板が間にある
+	if (low && split_layers(from, to) && from_cell == to_cell) {   // 真上・真下：同じ橋の板が間にある
+		if (stop_cell) *stop_cell = from_cell;
+		return 0.0;
+	}
 	const Vec2 delta = to.pos - from.pos;
 	const double length = delta.length();
 	if (!(length > 0)) return infinity;
 	const Vec2 direction = delta / (float)length;
 	return shot_block_distance(from.pos, direction, length, floor_h(from, from_cell) + SHOT_EYE, floor_h(to, to_cell) + SHOT_EYE,
-			1, to_cell, low);
+			1, to_cell, low, stop_cell);
 }
 
 // from の兵の弓（弾の無い遠くからの攻撃）が to に届く前に止められるか。
 //   橋の下が関わる線は、板などに当たればどこでも止まる（相手の立つマスの板も相手の手前にある）。
-bool Battle::shot_line_stops(const Unit &from, const Unit &to) const {
-	const double stop = shot_block_units(from, to);
+//   stop_cell：止まるときに止めたマス（当たる物を探すのに使う。止まらなければ書かない）。
+bool Battle::shot_line_stops(const Unit &from, const Unit &to, int *stop_cell) const {
+	const double stop = shot_block_units(from, to, stop_cell);
 	if (!(stop < std::numeric_limits<double>::infinity())) return false;
 	if (has_under() && (from.lv == 2 || to.lv == 2)) return true;
 	return stop < std::max(0.0f, from.pos.distance_to(to.pos) - to.radius);
@@ -267,7 +313,10 @@ void Battle::classic_shot_launch(ClassicShot &shot) const {
 // 原作式の弾が、このコマに from_px から今の位置（どちらも px）まで動いた線で、物・橋の板に止められたか。止められたら数える。
 //   まっすぐ飛ぶ弾は撃った時の高さのまま（貫通の弾と同じ）で、狙う相手の立つマスは調べない。投げる弾は着く所のマスを調べない。
 //   1コマ目の線の始まり（撃った人のマス）も調べない（shot_block_distance は始まりのマスを見ない）。
-bool Battle::classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from_px) {
+//   止められたら弾を止まった所（SHOT_STOP_BACK だけ手前）へ戻し、struck に当たる物（止めたマスの体力のある物。いなければ −1）を入れる。
+//   当たるかは原作式の当たる相手（attack_us、ClassicBridge::victims）と同じ決まり。回復の部品は物に当たらない。
+bool Battle::classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from_px, int &struck) {
+	struck = -1;
 	const int line = classic_shot_line(shot, part);
 	if (line == 0 || (line == AIM_LINE_ARC && shot_block.empty())) return false;
 	if (shot.layer < 0) classic_shot_launch(shot);   // 止める物ができる前に出た弾
@@ -277,16 +326,28 @@ bool Battle::classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Ve
 	if (!(length > 0)) return false;
 	const Vec2 direction = delta / (float)length;
 	double stop;
+	int cell = -1;
 	if (line == AIM_LINE_STRAIGHT) {
 		const bool aimed = shot.target >= 0 && shot.target < (int)units.size() && units[shot.target].alive;
 		stop = shot_block_distance(from, direction, length, shot.eye, shot.eye, 1, aimed ? cidx(units[shot.target].pos) : -1,
-				shot.layer == 2);
+				shot.layer == 2, &cell);
 	} else {
-		const double below = -1e9;   // arc_shot_blocked と同じ：線の高さは見ない（物の高さだけ）
-		stop = shot_block_distance(from, direction, length, below, below, ARC_SHOT_CLEARANCE, cidx(shot.goal * (1.0f / CLASSIC_PX)));
+		const double below = -1e9;   // arc_shot_stop と同じ：線の高さは見ない（物の高さだけ）
+		stop = shot_block_distance(from, direction, length, below, below, ARC_SHOT_CLEARANCE, cidx(shot.goal * (1.0f / CLASSIC_PX)),
+				false, &cell);
 	}
 	if (!(stop < std::numeric_limits<double>::infinity())) return false;
 	shots_blocked++;
+	shot.pos = (from + direction * (float)std::max(0.0, stop - SHOT_STOP_BACK)) * CLASSIC_PX;
+	if (cell >= 0 && cell < (int)shot_owner.size() && part.func != CLASSIC_HEAL) {
+		const int id = shot_owner[cell];
+		if (id >= 0 && id < (int)units.size() && units[id].alive && units[id].fixed && id != shot.owner) {
+			const Unit &o = units[id];
+			const int us = part.attack_us;   // ClassicBridge::victims と同じ（混乱の入れかえは乱数を引くので見ない）
+			const bool take = us == 0 ? o.team != shot.team : (us != 7 && ((((us & 1) != 0) == (o.team == shot.team)) || (us & 2) != 0));
+			if (take) struck = id;
+		}
+	}
 	return true;
 }
 

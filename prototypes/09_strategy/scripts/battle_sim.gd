@@ -1209,6 +1209,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_hook_native_cursor = 0
 	_apply_passive_statuses(range(n))
 	structures.link_units()
+	ObjectShots.send_owners(self)   # 止められた弾が当たる耐久物（番号が決まった後に送る。#3117 の続き）
 	siege.setup(self, stage)
 	_timers = BattleTimers.new()
 	_hooks = BattleHooks.new()
@@ -6336,6 +6337,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	_pull()
 	if register_structures:
 		structures.link_units()
+		ObjectShots.send_owners(self)   # 止められた弾が当たる耐久物（#3117 の続き）
 	# 新しい地図で名前を引き直し、占領の進みを 0 に戻す（警告は出さない。§2.4）。
 	_bind_objectives()
 	if _checkpoint_ready():

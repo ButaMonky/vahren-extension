@@ -6,6 +6,7 @@
 // 原作式の技の弾は別の仕組み（battle_classic.cpp と classic_core.cpp）。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
 #include "battle_internal.h"
+#include <type_traits>
 
 namespace vx {
 
@@ -13,16 +14,21 @@ namespace vx {
 //   追いかける弾は途中で曲がるが、線は発射の時の1本だけを見る（弾ごと・刻みごとに調べない）。
 //   from は撃つ兵（連鎖の弾が飛び移るときは、当たった兵）。線の高さは立つ面の高さ（橋の下 #49 なら地面）。
 //   橋の下が関わる線が板などに当たるなら、相手の体に届く少し手前で終わらせる（相手の立つマスの板も相手の手前にある）。
-float Battle::shot_reach(const Unit &from, int target, float distance) {
+//   stop_cell：飛べる距離の中で止められるなら止めたマス、そうでなければ −1（弾が尽きたときに止めた物へ当てるのに使う）。
+float Battle::shot_reach(const Unit &from, int target, float distance, int *stop_cell) {
+	if (stop_cell) *stop_cell = -1;
 	if (target < 0) return distance;
 	const Unit &aim = units[target];
-	double blocked = shot_block_units(from, aim);
+	int cell = -1;
+	double blocked = shot_block_units(from, aim, &cell);
 	if (!(blocked < std::numeric_limits<double>::infinity())) return distance;
 	if (has_under() && (from.lv == 2 || aim.lv == 2)) {
 		blocked = std::min(blocked, std::max(0.0, (double)from.pos.distance_to(aim.pos) - aim.radius - 0.05));
 	}
 	if (blocked < from.pos.distance_to(aim.pos)) shots_blocked++;
-	return blocked < distance ? (float)blocked : distance;
+	if (!(blocked < distance)) return distance;
+	if (stop_cell) *stop_cell = cell;
+	return (float)blocked;
 }
 
 // 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
@@ -30,7 +36,9 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 	Vec2 launch_facing = source.facing;
 	ProjectileLaunchKind kind;
 	if (type.homing.speed > 0) {
-		shots.push_back({source.id, target, tick, source.pos, shot_reach(source, target, type.homing.distance), -1, -1, -1, 1, profile});
+		HomingShot shot{source.id, target, tick, source.pos, 0, -1, -1, -1, 1, profile};
+		shot.left = shot_reach(source, target, type.homing.distance, &shot.stop_cell);
+		shots.push_back(shot);
 		kind = ProjectileLaunchKind::homing;
 	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
 		Vec2 direction = source.facing.normalized();
@@ -58,7 +66,9 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 			kind = ProjectileLaunchKind::ricochet;
 		}
 	} else {
-		chains.push_back({source.id, target, tick, 0, source.pos, shot_reach(source, target, type.chain.distance), {}, profile});
+		ChainShot shot{source.id, target, tick, 0, source.pos, 0, {}, profile};
+		shot.left = shot_reach(source, target, type.chain.distance, &shot.stop_cell);
+		chains.push_back(shot);
 		kind = ProjectileLaunchKind::chain;
 	}
 	if (type.projectile_muzzle || type.record_projectile_launch) {
@@ -179,8 +189,13 @@ void Battle::advance_homing_shots() {
 			const HomingChildOption *option = child ? type.child_option(shot.child_slot) : nullptr;
 			const HomingChainOption *chain = shot.chain_option >= 0 ? &type.chain_options[shot.chain_option] : nullptr;
 			const HomingDef &def = chain ? chain->homing : (option ? option->homing : (child ? type.homing_child : type.homing));
-			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
-			const Vec2 landing = target.pos;
+			Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
+			// 物・橋の板に止められた弾（#3117 の続き。子の弾は止められない）：止まる所まで飛んで尽きたら、そこで当たったものとして扱う。
+			//   相手の代わりに止めた物（体力のある物だけ）に当て、当たりで起きること（impact_radius・地面の効果・子の弾）は止まった所で起きる。
+			const bool walled = result == Flight::expired && shot.stop_cell >= 0 && !child;
+			const int struck = walled ? shot_struck(source, shot.stop_cell, shot.cast_profile) : target.id;
+			if (walled) result = Flight::hit;
+			const Vec2 landing = walled ? shot.pos : target.pos;
 			if (child) {
 				const float child_power = chain ? shot.chain_scale : type.child_power(shot.child_slot);
 				const int effect = chain ? chain->effect : (option ? option->effect : type.homing_child_effect);
@@ -241,8 +256,8 @@ void Battle::advance_homing_shots() {
 					}
 				}
 			}
-			if (result == Flight::hit) {
-				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+			if (result == Flight::hit && struck >= 0) {
+				attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
 			}
 			const GroundFieldGroup &group = type.field_groups[channel];
 			if (!mixed && !group.options.empty()) {
@@ -297,7 +312,7 @@ void Battle::advance_homing_shots() {
 				}
 			}
 			if (result == Flight::hit && def.impact_radius > 0) {
-				area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
+				area_victims(source, landing, def.impact_radius, struck, victims, shot.cast_profile);
 				const float power = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk * def.impact_factor);
 				impacts.push_back({landing, def.impact_radius, power, -1, true});
 				for (int id : victims) {
@@ -675,8 +690,12 @@ void Battle::launch_instant_beam(const Unit &source, const UnitType &type, int p
 	//   橋の下（#49）から撃つ光線は地面の高さで、板（下を通れる橋のマス）の下を通る。
 	if (shot_lines_matter()) {
 		const double height = shot_eye_at(beam.origin, source);
-		const double cut = shot_block_distance(beam.origin, beam.direction, beam.distance, height, height, 1, -1, source.lv == 2);
-		if (cut < beam.distance) shots_blocked++;
+		int cell = -1;
+		const double cut = shot_block_distance(beam.origin, beam.direction, beam.distance, height, height, 1, -1, source.lv == 2, &cell);
+		if (cut < beam.distance) {
+			shots_blocked++;
+			beam.stop_cell = cell;   // 切った物に、当たる兵の後で当てる（#3117 の続き）
+		}
 		beam.distance = std::min(beam.distance, cut);
 	}
 	if (beam.distance > 0) {
@@ -694,6 +713,12 @@ void Battle::resolve_instant_beams() {
 				beam.width * 0.5, max_radius, nullptr, contacts, true, beam.cast_profile, source.lv);
 		for (const auto &entry : contacts) {
 			attack(source, units[entry.second], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, beam.cast_profile);
+		}
+		// 光線を切った物（体力のある物）にも当てる。体の円が光線に触れて今当てた物には重ねない。
+		if (beam.stop_cell >= 0) {
+			const int struck = shot_struck(source, beam.stop_cell, beam.cast_profile);
+			const bool touched = std::any_of(contacts.begin(), contacts.end(), [struck](const auto &entry) { return entry.second == struck; });
+			if (struck >= 0 && !touched) attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, beam.cast_profile);
 		}
 	}
 }
@@ -718,11 +743,12 @@ void Battle::advance_piercing_shots() {
 		double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
 		// この刻みに進む分だけ線を見て、物（blocks_shots）に止められるならそこで終わる（#3117）。
 		bool stopped = false;
+		int stop_cell = -1;
 		if (shot_lines_matter()) {
 			// 線の高さは撃った時の高さ（撃った人が後で動いても変わらない）。橋の下（#49）から撃った弾は地面の高さで板の下を通る
 			const double height = shot.eye;
 			const double blocked = shot.traveled + shot_block_distance(shot.origin + shot.direction * (float)shot.traveled,
-					shot.direction, end - shot.traveled, height, height, 1, -1, shot.layer == 2);
+					shot.direction, end - shot.traveled, height, height, 1, -1, shot.layer == 2, &stop_cell);
 			if (blocked < end) {
 				shots_blocked++;
 				end = blocked;
@@ -739,6 +765,15 @@ void Battle::advance_piercing_shots() {
 				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
 				shot.hit_ids[shot.hit_count++] = target.id;
 				if (shot.hit_count == def.max_hits) break;
+			}
+		}
+		// 止めた物（体力のある物）にも当てる（#3117 の続き）。手前の兵で当てる数を使い切っていれば、物まで届いていない。
+		//   体の円に触れて当てたことのある物には重ねない。
+		if (stopped && shot.hit_count < def.max_hits) {
+			const int struck = shot_struck(source, stop_cell, shot.cast_profile);
+			const auto hit_end = shot.hit_ids.begin() + shot.hit_count;
+			if (struck >= 0 && std::find(shot.hit_ids.begin(), hit_end, struck) == hit_end) {
+				attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
 			}
 		}
 		if (!stopped && shot.hit_count < def.max_hits && end < limit) {
@@ -787,7 +822,7 @@ void Battle::resolve_piercing_rehits(PiercingShot &shot, Unit &source, const Pie
 }
 
 // 線が入ったマスだけを順に調べる。穴や通れないマスは止め、外周の反射とは分ける。
-double Battle::ricochet_obstacle(const RicochetShot &shot, double limit, bool *by_object) const {
+double Battle::ricochet_obstacle(const RicochetShot &shot, double limit, bool *by_object, int *stop_cell) const {
 	const double infinity = std::numeric_limits<double>::infinity();
 	const double dx = shot.direction.x, dy = shot.direction.y;
 	const int step_x = dx < 0 ? -1 : 1, step_y = dy < 0 ? -1 : 1;
@@ -818,6 +853,7 @@ double Battle::ricochet_obstacle(const RicochetShot &shot, double limit, bool *b
 					: block > 0 && shot_height < hts[cell] + block;
 			if (stops) {
 				if (by_object) *by_object = true;
+				if (stop_cell) *stop_cell = cell;
 				return entered_at;
 			}
 		}
@@ -884,7 +920,8 @@ void Battle::advance_ricochet_shots() {
 			const double edge = std::min(edge_x, edge_y);
 			const double segment = std::min(budget, edge);
 			bool by_object = false;
-			const double obstacle = ricochet_obstacle(shot, segment, &by_object);
+			int stop_cell = -1;
+			const double obstacle = ricochet_obstacle(shot, segment, &by_object, &stop_cell);
 			const int target = first_ricochet_target(shot, std::min(segment, obstacle), obstacle, max_radius);
 			if (target >= 0) {
 				attack(source, units[target], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -892,7 +929,12 @@ void Battle::advance_ricochet_shots() {
 				break;
 			}
 			if (obstacle <= segment) {
-				if (by_object) shots_blocked++;   // 物・橋の板に止められた（数えるだけ）
+				if (by_object) {
+					shots_blocked++;   // 物・橋の板に止められた。止めた物（体力のある物）に当てる（#3117 の続き）
+					//   当たるかは兵に当たるとき（first_ricochet_target）と同じく兵種の決まりで見る
+					const int struck = shot_struck(source, stop_cell, -1);
+					if (struck >= 0) attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+				}
 				shot.distance_left = 0;
 				break;
 			}
@@ -962,6 +1004,8 @@ void Battle::advance_chain_shots() {
 			const ChainDef &def = types[shot.cast_profile < 0 ? source.type : shot.cast_profile].chain;
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			if (result == Flight::expired) {
+				// 物・橋の板に止められて尽きた弾は、止めた物（体力のある物）に当てて終わる（#3117 の続き）
+				if (shot.stop_cell >= 0) hit_stopping_object(source, shot.stop_cell, shot.cast_profile, true);
 				continue;
 			}
 			if (result == Flight::hit) {
@@ -980,7 +1024,7 @@ void Battle::advance_chain_shots() {
 				shot.launched = tick;
 				shot.hop_index++;
 				shot.pos = landing;
-				shot.left = shot_reach(target, next, def.distance);
+				shot.left = shot_reach(target, next, def.distance, &shot.stop_cell);
 			}
 		}
 		chains[kept++] = shot;
@@ -1012,16 +1056,18 @@ void Battle::advance_area_bursts() {
 	}
 }
 
-// 山なりの弾が、途中の高い物（高さ ARC_SHOT_CLEARANCE 以上の blocks_shots）に止められるか（#3117）。
-//   低い物は越える。真上から落とす弾（発射点＝着弾点）は止まらない。止められた弾は着弾しない。
-bool Battle::arc_shot_blocked(const ArcShot &shot) const {
-	if (shot_block.empty()) return false;
+// 山なりの弾が、途中の高い物（高さ ARC_SHOT_CLEARANCE 以上の blocks_shots）に止められる距離（#3117）。止まらなければ無限大。
+//   低い物は越える。真上から落とす弾（発射点＝着弾点）は止まらない。止められた弾は止まった所で爆発する（stop_cell は止めたマス）。
+double Battle::arc_shot_stop(const ArcShot &shot, int *stop_cell) const {
+	const double infinity = std::numeric_limits<double>::infinity();
+	if (shot_block.empty()) return infinity;
 	const Vec2 delta = shot.landing - shot.origin;
 	const double length = delta.length();
-	if (!(length > 0)) return false;
+	if (!(length > 0)) return infinity;
 	const double below = -1e9;   // 線の高さは見ない（物の高さだけで決める）
-	return shot_block_distance(shot.origin, delta / (float)length, length, below, below, ARC_SHOT_CLEARANCE,
-			cidx(shot.landing)) < length;
+	const double stop = shot_block_distance(shot.origin, delta / (float)length, length, below, below, ARC_SHOT_CLEARANCE,
+			cidx(shot.landing), false, stop_cell);
+	return stop < length ? stop : infinity;
 }
 
 // 弾は発射時の地点へ飛び、途中では接触せず、穴への着弾は取り消す。
@@ -1031,10 +1077,17 @@ void Battle::advance_arc_shots() {
 		if (tick < shot.impact_tick) {
 			arcs[kept++] = shot;
 		} else if (walk[cidx(shot.landing)] != 2) {
-			if (arc_shot_blocked(shot)) {
+			int cell = -1;
+			const double stop = arc_shot_stop(shot, &cell);
+			const float radius = types[shot.type].area_burst.radius;
+			if (stop < std::numeric_limits<double>::infinity()) {
+				// 高い物に止められた弾は、止まった所の少し手前で爆発する（#3117 の続き）。止めた体力のある物には必ず当たる。
 				shots_blocked++;
+				const Vec2 direction = (shot.landing - shot.origin) / (shot.landing - shot.origin).length();
+				const Vec2 at = shot.origin + direction * (float)std::max(0.0, stop - SHOT_STOP_BACK);
+				resolve_area_impact(units[shot.source], shot.type, at, radius, shot_struck(units[shot.source], cell, shot.type));
 			} else {
-				resolve_area_impact(units[shot.source], shot.type, shot.landing, types[shot.type].area_burst.radius);
+				resolve_area_impact(units[shot.source], shot.type, shot.landing, radius);
 			}
 		}
 	}
@@ -1050,7 +1103,8 @@ bool Battle::splash_hits(const Unit &source, const Unit &target, int profile) co
 }
 
 // 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
-void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius) {
+//   struck：弾を止めた物（#3117 の続き。−1＝無し）。円の外でも当たる相手に入れる（当たるかの決まり splash_hits はほかと同じ）。
+void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius, int struck) {
 	const UnitType &type = types[profile < 0 ? source.type : profile];
 	const float damage = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk);
 	impacts.push_back({center, radius, damage, source.id, false, profile});
@@ -1067,15 +1121,23 @@ void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float r
 		for (int id : chosen) {
 			if (units[id].alive) attack(source, units[id], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
+		if (struck >= 0 && std::find(chosen.begin(), chosen.end(), struck) == chosen.end() && splash_hits(source, units[struck], profile)) {
+			attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+		}
 		return;
 	}
-	for (Unit &target : units) {
-		if (!splash_hits(source, target, profile)) continue;
-		const float extent = radius + target.radius;
-		if ((target.pos - center).length_sq() <= extent * extent) {
-			attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+	// 番号の順に当てる。止めた物があるときだけ、その物を円の外でも入れる（無いときは今までと同じ道・同じ重さ）
+	const auto hit_circle = [&](auto with_struck) {
+		for (Unit &target : units) {
+			if (!splash_hits(source, target, profile)) continue;
+			const float extent = radius + target.radius;
+			bool hit = (target.pos - center).length_sq() <= extent * extent;
+			if constexpr (decltype(with_struck)::value) hit = hit || target.id == struck;
+			if (hit) attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
-	}
+	};
+	if (struck >= 0) hit_circle(std::true_type{});
+	else hit_circle(std::false_type{});
 }
 
 // 動いた後の区画から円に触れる敵を集め、効果を与える順番をそろえる。

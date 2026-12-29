@@ -5,11 +5,14 @@
 # ・遮蔽の値：0〜100 %。
 # ・壊れた・燃え尽きた物は、定義の broken・states の broken／burnt に書いたときだけ止める・守る（書かなければ止めない・守らない）。
 # ・地図に置いた物（map.objects）だけを見る。草木の自動配置の物は対象外。地面に描く物・浮かせた物・触れない物も対象外。
-# ・弾の線の高さ・山なりの弾・遮蔽の向きの決まりは native/core/battle_shot_block.cpp の頭に書いてある。
+# ・止められた弾が当たる物（#3117 の続き）：弾を止めるマスに体力のある物（耐久物 structures.gd）があれば、止められた弾は
+#   その物に当たる（爆発する弾はそこで爆発する）。マスごとの耐久物のユニットの番号を、番号が決まった後（link_units の後）に送る。
+# ・弾の線の高さ・山なりの弾・遮蔽の向き・止められた弾の決まりは native/core/battle_shot_block.cpp の頭に書いてある。
 extends RefCounted
 
 const BattleMap := preload("res://scripts/battle_map.gd")
 const ObjectStates := preload("res://scripts/object_states.gd")
+const ObjectUnder := preload("res://scripts/object_under.gd")
 
 const MIN_HEIGHT := 3
 
@@ -69,3 +72,41 @@ static func send(sim) -> void:
 	if sim.native == null or sim.map == null: return
 	var g := grids(sim.map)
 	sim.native.set_shot_grid(g[0], g[1])
+
+
+# 止められた弾が当たる物のマス（ユニットの番号、−1 = いない）。弾を止める物か下を通れる橋（橋の板）の、体力のある物だけ。
+#   今は止めないが、壊れた後・足せる状態で止めるかもしれない物（定義のどこかに blocks_shots がある物）も入れる。
+#   1つのマスに2つ以上あれば、今止める物・下を通れる橋を先に、次にそのマスで高い物、同じなら先に置いた物。
+#   該当する物が1つも無ければ空の配列（止められた弾は何にも当たらない）。
+static func owners(sim) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if sim.map == null or sim.structures == null: return out
+	var map: BattleMap = sim.map
+	var rank := PackedInt32Array()
+	for s: Dictionary in sim.structures.list:
+		var unit: int = s.get("unit", -1)
+		var ob: Dictionary = s.ob
+		if unit < 0 or BattleMap.is_decal(ob) or BattleMap.object_lift(ob) > 0 or BattleMap.is_ghost(ob):
+			continue
+		var now: bool = values(ob)[0] or ObjectUnder.object_clearance(ob) >= 0
+		if not now and not JSON.stringify(ob["def"]).contains("\"blocks_shots\""):
+			continue
+		if out.is_empty():
+			out.resize(map.width * map.height)
+			out.fill(-1)
+			rank.resize(map.width * map.height)   # 0 で埋まる
+		for e: Array in map.object_footprint(ob):
+			var c: Vector2i = e[0]
+			if not map.in_bounds(c): continue
+			var i := map.idx(c)
+			var r := (512 if now else 256) + clampi(int(e[2]), 0, 255)
+			if r > rank[i]:
+				rank[i] = r
+				out[i] = unit
+	return out
+
+
+# 止められた弾が当たる物のマスを C++ へ送る（耐久物の番号が決まった後：戦闘の準備・地図の切り替えの link_units の後）。
+static func send_owners(sim) -> void:
+	if sim.native == null or sim.map == null or not sim.native.has_method("set_shot_owners"): return
+	sim.native.set_shot_owners(owners(sim))
