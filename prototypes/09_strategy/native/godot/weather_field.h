@@ -2,7 +2,8 @@
 // 上空から最初に当たる面を保持する。戦闘の通行やダメージには触れない。
 #pragma once
 #include <godot_cpp/classes/ref_counted.hpp>
-#include <godot_cpp/classes/multi_mesh.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -78,13 +79,20 @@ public:
    if(r[k+1]>top[i]){top[i]=r[k+1];surface[i]=2;peak=std::max(peak,top[i]);}
   }
  }
- int emit_field(const Ref<MultiMesh> &mesh,Rect2 area,Vector4 tile,Vector4 weather,double clock){
-  if(mesh.is_null())return 0;
+ int emit_field(const Ref<RefCounted> &mesh,Rect2 area,Vector4 tile,Vector4 weather,double clock){
+  // CIの限定構成でも使えるRenderingServerに、兵と同じ形式で一括送信する。
+  // 呼び出し側は従来どおりMultiMeshを渡す。頂点の形式を検査してからRIDを使う。
+  if(mesh.is_null() || !mesh->is_class("MultiMesh"))return 0;
+  RenderingServer *rs=RenderingServer::get_singleton();
+  if(!rs)return 0;
+  RID mm=mesh->call("get_rid");
+  if(!mm.is_valid())return 0;
   if(!width||tile.x<=0||tile.y<=0||tile.z<=0||!area.has_area()){
-   mesh->set_visible_instance_count(0);return 0;
+   rs->multimesh_set_visible_instances(mm,0);return 0;
   }
-  int cap=mesh->get_instance_count();
-  if(cap<=0||cap>65536||!mesh->is_using_colors()||!mesh->is_using_custom_data()||mesh->get_transform_format()!=MultiMesh::TRANSFORM_2D)return 0;
+  int cap=rs->multimesh_get_instance_count(mm);
+  if(cap<=0||cap>65536||!bool(mesh->get("use_colors"))||!bool(mesh->get("use_custom_data"))
+     ||int(mesh->get("transform_format"))!=RenderingServer::MULTIMESH_TRANSFORM_2D)return 0;
   if(stream.size()!=cap*16)stream.resize(cap*16);
   auto buf=stream.ptrw();int count=0;
   // weather_catalog.gd と共通の番号。格子の密度と落下周期は種類ごとに固定する。
@@ -166,7 +174,7 @@ public:
    p[8]=p[9]=p[10]=p[11]=1;
    p[12]=gx+gy+tile.w+(surface[i]==2?1.9f:.22f);p[13]=mode;p[14]=age;p[15]=opacity*scale;
   }
-  mesh->set_buffer(stream);mesh->set_visible_instance_count(count);
+  rs->multimesh_set_buffer(mm,stream);rs->multimesh_set_visible_instances(mm,count);
   return count;
  }
 };
