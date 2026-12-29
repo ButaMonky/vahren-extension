@@ -49,6 +49,10 @@ var surface_height_ceiling := 0         # 現在の描画器が扱う地形の�
 var _shore_images_needed := true
 var _chunk_bases := PackedInt32Array()
 var _prepared_chunks := Rect2i()
+# 退避した描画命令が参照する素材の寿命。
+var texture_epoch := 0
+var _released := {}
+var _visible_chunks := {}
 var _recent_capacity := 0
 var _uniform_images := {}
 var _decorated_cells := Rect2i()
@@ -74,6 +78,8 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_blend_images.clear()
 	_chunk_tex.clear()
 	_prepared_chunks = Rect2i()
+	_released.clear()
+	_visible_chunks.clear()
 	_recent_capacity = 0
 	_uniform_images.clear()
 	if windowed_chunks:
@@ -174,13 +180,30 @@ func ready_for_tile(area: Rect2, off: Vector2) -> bool:
 	var span: Vector2i = native.chunk_size() / Vector2i(_ts.tile_w, _ts.tile_h)
 	var needed := _surface_chunks(area, off, span, Vector2i(_map.width, _map.height))
 	var across := ceili(float(_map.width) / span.x)
+	var start := Time.get_ticks_usec()
+	var loaded := false
 	for y in range(needed.position.y, needed.end.y):
 		for x in range(needed.position.x, needed.end.x):
 			var k := y * across + x
 			if not _blend_images.has(k):
 				_load_chunk(k)
-				_bind_textures()
-				return false
+				loaded = true
+				if Time.get_ticks_usec() - start >= 1000:
+					_bind_textures()
+					return false
+	if loaded: _bind_textures()
+	return true
+
+
+# 無関係な区画を破棄しただけなら、元の窓の三角形と素材はまだ使える。
+func textures_valid(area: Rect2, off: Vector2, epoch: int) -> bool:
+	if texture_epoch == epoch: return true
+	var span: Vector2i = native.chunk_size() / Vector2i(_ts.tile_w, _ts.tile_h)
+	var needed := _surface_chunks(area, off, span, Vector2i(_map.width, _map.height))
+	var across := ceili(float(_map.width) / span.x)
+	for y in range(needed.position.y, needed.end.y):
+		for x in range(needed.position.x, needed.end.x):
+			if _released.get(y * across + x, 0) > epoch: return false
 	return true
 
 
@@ -196,11 +219,12 @@ func _surface_chunks(area: Rect2, off: Vector2, span: Vector2i, size: Vector2i) 
 			var cell := Vector2((d + u) * 0.5, (d - u) * 0.5)
 			lo = lo.min(Vector2i(cell.floor()))
 			hi = hi.max(Vector2i(cell.ceil()))
-	var tiles := Rect2i(lo, hi - lo + Vector2i.ONE).grow(4).intersection(Rect2i(Vector2i.ZERO, size))
+	var tiles := Rect2i(lo, hi - lo + Vector2i.ONE).grow(4).intersection(Rect2i(Vector2i.ZERO, size).grow(ring))
 	var needed := Rect2i()
 	if tiles.has_area():
-		var first := tiles.position / span
-		needed = Rect2i(first, (tiles.end - Vector2i.ONE) / span - first + Vector2i.ONE)
+		# draw_ring は地図外でも端の色素材を参照する。
+		var first := tiles.position.clamp(Vector2i.ZERO, size - Vector2i.ONE) / span
+		needed = Rect2i(first, (tiles.end - Vector2i.ONE).clamp(Vector2i.ZERO, size - Vector2i.ONE) / span - first + Vector2i.ONE)
 	return needed
 
 
@@ -215,18 +239,29 @@ func prepare_surface(area: Rect2, off: Vector2) -> bool:
 	if fixed_decos:
 		if not _decorated_cells.has_area():
 			_move_decorated_area(Rect2i(Vector2i.ZERO, size))
-	if needed == _prepared_chunks:
+	# 等角投影の画面を丸ごと逆投影した外接矩形には、描かない四隅も入る。
+	# 実際の16枚の描画命令が参照する範囲だけをまとめ、空いた枠は再入用に残す。
+	var visible := {}
+	var block := area.size / 4.0
+	for row in 4:
+		for col in 4:
+			var part := Rect2(area.position + Vector2(col, row) * block, block)
+			var sources := _surface_chunks(part, off, span, size)
+			for y in range(sources.position.y, sources.end.y):
+				for x in range(sources.position.x, sources.end.x):
+					visible[y * chunks.x + x] = true
+	if needed == _prepared_chunks and visible == _visible_chunks:
 		return false
+	_visible_chunks = visible
 	_prepared_chunks = needed
 	# 地図端で窓の外接矩形が縮んでも、直前の区画を一斉に捨てない。
 	# 窓の外は最後に使った順で残す。
 	# 縮小表示から戻った後も巨大な窓を持ち続けない。退避枠は最大224区画（通常の13×13と周囲1列）。
 	_recent_capacity = maxi(_recent_capacity, mini(224, needed.grow(1).get_area()))
-	var spare := maxi(0, _recent_capacity - needed.get_area())
+	var spare := maxi(0, _recent_capacity - visible.size())
 	var outside := []
 	for k: int in _blend_images:
-		var pos := Vector2i(k % chunks.x, floori(float(k) / chunks.x))
-		if not needed.has_point(pos):
+		if not visible.has(k):
 			outside.append(k)
 	for i in maxi(0, outside.size() - spare):
 		var k: int = outside[i]
@@ -234,16 +269,16 @@ func prepare_surface(area: Rect2, off: Vector2) -> bool:
 			_chunk_tex.erase(Vector2i(kind, k))
 			_textures[_chunk_bases[kind] + k] = null
 		_blend_images.erase(k)
-	for y in range(needed.position.y, needed.end.y):
-		for x in range(needed.position.x, needed.end.x):
-			var k := y * chunks.x + x
-			if not _blend_images.has(k):
-				_load_chunk(k)
-			else:
-				# Dictionary の挿入順を利用し、使用した画像を末尾へ送る。
-				var image: Image = _blend_images[k]
-				_blend_images.erase(k)
-				_blend_images[k] = image
+		texture_epoch += 1
+		_released[k] = texture_epoch
+	for k: int in visible:
+		if not _blend_images.has(k):
+			_load_chunk(k)
+		else:
+			# Dictionary の挿入順を利用し、使用した画像を末尾へ送る。
+			var image: Image = _blend_images[k]
+			_blend_images.erase(k)
+			_blend_images[k] = image
 	_bind_textures()
 	if not fixed_decos:
 		var decoration := Rect2i(needed.position * span, needed.size * span)

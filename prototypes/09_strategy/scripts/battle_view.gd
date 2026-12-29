@@ -1566,6 +1566,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_terrain_windowed = windowed_terrain and maxi(bg_size.x, bg_size.y) > FULL_SURFACE_LIMIT
 	_last_focus = Vector2.INF
 	_surface_tiles = [{}, {}]
+	_recent_tiles = [{}, {}]
 	_terrain_window = Rect2() if _terrain_windowed else Rect2(Vector2.ZERO, Vector2(bg_size))
 	renderer.windowed_chunks = _terrain_windowed
 	renderer.surface_height_ceiling = maxh
@@ -1893,6 +1894,7 @@ class TerrainTile extends RefCounted:
 	var clip := RenderingServer.canvas_item_create()
 	var mesh := RenderingServer.canvas_item_create()
 	var revision := -1
+	var epoch := -1
 
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_PREDELETE:
@@ -1901,6 +1903,7 @@ class TerrainTile extends RefCounted:
 
 
 var _surface_tiles := [{}, {}]
+var _recent_tiles := [{}, {}]
 
 
 # 進行方向で最初に余白が尽きる辺を選ぶ。窓の外に毎フレーム最大一組だけ用意する。
@@ -1936,15 +1939,32 @@ func _draw_window_tiles(canvas: CanvasItem, depth: bool) -> void:
 	var size := _terrain_window.size / 4.0
 	for key: Rect2 in tiles.keys():
 		if key.size != size or not _terrain_window.encloses(key) or (key.position - _terrain_window.position).posmodv(size) != Vector2.ZERO:
+			var old: TerrainTile = tiles[key]
 			tiles.erase(key)
+			# 元の窓に戻った時に、直近2窓分までの命令を再利用。解放した素材は参照しない。
+			if key.get_area() <= 393216.0:
+				var recent: Dictionary = _recent_tiles[int(depth)]
+				RenderingServer.canvas_item_set_visible(old.clip, false)
+				recent[key] = old
 	for y in 4:
 		for x in 4:
 			_prepare_tile(canvas, depth, Rect2(_terrain_window.position + Vector2(x, y) * size, size))
+	# 戻り先を取り出す前に古い順で捨てると、復帰したい区画まで消える。
+	var history: Dictionary = _recent_tiles[int(depth)]
+	while history.size() > 32: history.erase(history.keys()[0])
 
 
 func _prepare_tile(canvas: CanvasItem, depth: bool, rect: Rect2) -> void:
 	var tiles: Dictionary = _surface_tiles[int(depth)]
 	var tile: TerrainTile = tiles.get(rect)
+	var recent: Dictionary = _recent_tiles[int(depth)]
+	if tile == null and recent.has(rect):
+		var saved: TerrainTile = recent[rect]
+		recent.erase(rect)
+		if depth or renderer.textures_valid(rect, off, saved.epoch):
+			tile = saved
+			tiles[rect] = tile
+			RenderingServer.canvas_item_set_visible(tile.clip, true)
 	if tile == null:
 		tile = TerrainTile.new()
 		tiles[rect] = tile
@@ -1957,6 +1977,7 @@ func _prepare_tile(canvas: CanvasItem, depth: bool, rect: Rect2) -> void:
 		if depth: RenderingServer.canvas_item_set_material(tile.mesh, canvas.material.get_rid())
 	if tile.revision == renderer.surface_revision: return
 	tile.revision = renderer.surface_revision
+	tile.epoch = renderer.texture_epoch
 	RenderingServer.canvas_item_clear(tile.mesh)
 	renderer.native.draw_rect(tile.mesh, rect, off, depth)
 
