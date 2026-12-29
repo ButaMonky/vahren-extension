@@ -25,6 +25,15 @@
 //   撃った時の高さで飛ぶ。橋の下から撃った弾は地面の高さで板の下を通り、橋の上の兵には当たらない。
 //   橋の上から撃った弾・光線も橋の下の兵には当たらない（deck_between。どちらも橋の下が関わる地図だけ）。
 //
+// 原作式の弾（classic_core.cpp の ClassicRunner、#1493）も同じ決まりで止まる（classic_shot_stopped）：
+//   弾が出たときに、撃った人の立つ面の高さ＋SHOT_EYE と面（lv）を弾に持たせる（貫通の弾と同じ。撃った人のマスで出た弾だけ。
+//   ほかの所で出た次の部品などは、その所のマスの高さ・面 0）。弾が1コマに動いた線を見て、止まればそこで消える
+//   （当たらない・次の部品も出さない。地図の外へ出た弾と同じ）。まっすぐ飛ぶ弾（missile・none の straight、速さのあるもの）は
+//   物・橋の板すべて（橋の下から撃った弾は板の下を通る）、投げる弾（throw・arc）は高い物（ARC_SHOT_CLEARANCE 以上）だけ。
+//   近接（sword）・回復・召喚・状態・突撃と、落とす（drop）・振る（swing）・回る（circle）弾、撃ち手にくっつく弾は見ない。
+//   橋の上と下の間：まっすぐ飛ぶ弾は撃った時の面と相手の面の間に板があれば当たらない（deck_between、battle_classic.cpp の victims）。
+//   原作の数値（速さ・当たり・ダメージ）は変えない。止める物も下を通れる橋も無い地図では呼ばない（今までと同じ道・同じ重さ）。
+//
 // CPU の狙い（Ex の動き方、battle_tactics_ex.cpp）：遠くへ撃つ兵は、狙いを決めるとき（敵を探し直す刻みだけ）に
 //   相手までの線を1本見る。止まるなら、線の通る次に近い敵を狙う（近い順に AIM_LINE_TRIES 人まで線を見る）。
 //   いなければ狙わずに部隊と一緒に進む。複数の技を持つ兵・原作式の技の兵も、線を見る技をまとめて見る（aim_lines）。
@@ -131,7 +140,7 @@ double Battle::shot_eye_at(Vec2 origin, const Unit &source) const {
 //   近接・範囲（山なりでない）・地面の効果・召喚・回復・補助は見ない。真上から落とす山なりの弾も見ない（止まらない）。
 //   原作式の技（#1493）は、最初の部品の種類と動き方で決める：まっすぐ飛ぶ弾（straight）は物・橋の板すべて、
 //   山なりの弾（throw・arc）は高い物だけ。近接（sword）・回復・召喚・状態・突撃と、真上から落とす（drop）・振る（swing）・
-//   回る（circle）弾は見ない。原作式の弾そのもの（classic_core.cpp）は今までどおり物に止められない（狙いだけを変える）。
+//   回る（circle）弾は見ない。原作式の弾そのものも同じ決まりで止まる（classic_shot_stopped）。
 int Battle::profile_aim_line(const UnitType &t) const {
 	if (!t.ranged || t.ally_heal_amount > 0 || t.ally_buff.enabled) return 0;
 	if (t.classic_skill >= 0) {
@@ -236,6 +245,49 @@ float Battle::shot_cover_factor(const Unit &attacker, const Unit &target) const 
 		if (cell != from) cover = std::max<int>(cover, shot_cover[cell]);
 	}
 	return 1.0f - (float)std::min(cover, 100) * 0.01f;
+}
+
+// 原作式の弾が見る線（AIM_LINE_STRAIGHT・AIM_LINE_ARC。見ないなら 0）。決まりはファイルの頭。
+//   次の部品で出た弾（plain）は働きに関わらず飛び道具として動くので、動き方だけで決める（召喚の光は除く）。
+int Battle::classic_shot_line(const ClassicShot &shot, const ClassicPart &part) const {
+	if (shot.summon_phase != 0 || !(classic_moves_as_missile(part.func) || shot.plain)) return 0;
+	if (part.movetype == CLASSIC_MOVE_STRAIGHT) return part.speed != 0.0f ? AIM_LINE_STRAIGHT : 0;   // 速さ 0 はその場の弾・くっつく弾
+	if (part.movetype == CLASSIC_MOVE_THROW || part.movetype == CLASSIC_MOVE_ARC) return AIM_LINE_ARC;
+	return 0;
+}
+
+// 出た原作式の弾の線の高さと面。撃った人のマスで出た弾は撃った人の立つ面（橋の下なら地面）、ほかは出た所のマスの高さ・面 0。
+void Battle::classic_shot_launch(ClassicShot &shot) const {
+	const int c = cidx(shot.start * (1.0f / CLASSIC_PX));
+	const bool own = shot.owner >= 0 && shot.owner < (int)units.size() && units[shot.owner].alive && cidx(units[shot.owner].pos) == c;
+	shot.layer = own ? units[shot.owner].lv : 0;
+	shot.eye = (float)((own ? floor_h(units[shot.owner], c) : hts[c]) + SHOT_EYE);
+}
+
+// 原作式の弾が、このコマに from_px から今の位置（どちらも px）まで動いた線で、物・橋の板に止められたか。止められたら数える。
+//   まっすぐ飛ぶ弾は撃った時の高さのまま（貫通の弾と同じ）で、狙う相手の立つマスは調べない。投げる弾は着く所のマスを調べない。
+//   1コマ目の線の始まり（撃った人のマス）も調べない（shot_block_distance は始まりのマスを見ない）。
+bool Battle::classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from_px) {
+	const int line = classic_shot_line(shot, part);
+	if (line == 0 || (line == AIM_LINE_ARC && shot_block.empty())) return false;
+	if (shot.layer < 0) classic_shot_launch(shot);   // 止める物ができる前に出た弾
+	const Vec2 from = from_px * (1.0f / CLASSIC_PX);
+	const Vec2 delta = shot.pos * (1.0f / CLASSIC_PX) - from;
+	const double length = delta.length();
+	if (!(length > 0)) return false;
+	const Vec2 direction = delta / (float)length;
+	double stop;
+	if (line == AIM_LINE_STRAIGHT) {
+		const bool aimed = shot.target >= 0 && shot.target < (int)units.size() && units[shot.target].alive;
+		stop = shot_block_distance(from, direction, length, shot.eye, shot.eye, 1, aimed ? cidx(units[shot.target].pos) : -1,
+				shot.layer == 2);
+	} else {
+		const double below = -1e9;   // arc_shot_blocked と同じ：線の高さは見ない（物の高さだけ）
+		stop = shot_block_distance(from, direction, length, below, below, ARC_SHOT_CLEARANCE, cidx(shot.goal * (1.0f / CLASSIC_PX)));
+	}
+	if (!(stop < std::numeric_limits<double>::infinity())) return false;
+	shots_blocked++;
+	return true;
 }
 
 } // namespace vx

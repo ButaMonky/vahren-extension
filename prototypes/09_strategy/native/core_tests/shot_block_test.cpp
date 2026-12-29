@@ -6,9 +6,11 @@
 // 続き（CPU の狙い）：一番近い敵が壁の向こうなら、弓は線の通る敵を狙う。線の通る敵がいなければ壁を回って進み、
 //   壁に撃ち続けない（止められた弾を数える）。山なりの弾は低い壁を越えるので、今までどおり一番近い敵を狙う。
 // 続き（複数の技・原作式の技の狙い）：近接＋弓の2つの技を持つ兵、原作式の矢の兵、原作式の近接＋矢の兵も同じ。
-//   原作式の弾そのものは物に止められない（classic_core.cpp は変えない）ので、「壁の向こうの敵に技を使った回数」で数える。
-//   原作式の山なりの弾（throw）は低い壁を越えるので一番近い敵を撃つ。
+//   狙いの試験では「壁の向こうの敵に技を使った回数」で数える。原作式の山なりの弾（throw）は低い壁を越えるので一番近い敵を撃つ。
 //   変える前のコードで組むと（-DBEFORE_AIM_TEST）、数を出すだけで確かめない（前と後の比べ用）。
+// 続き（原作式の弾そのもの）：狙いを通さずに直に撃たせた原作式の矢は壁で消え（当たらない・止められた弾に数える）、
+//   原作式の山なりの弾（throw）は低い壁を越え、高い塔（25）には止められる。高い所から撃つ矢は低い柵を越える。
+//   途中保存から読み戻しても同じ。変える前のコードで組むと（-DBEFORE_CLASSIC_STOP）、数を出すだけで確かめない。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -228,6 +230,92 @@ static void check_aim() {
 	CHECK(c.near_damage > 0 && c.far_damage == 0, msg);
 }
 
+// 原作式の弾を、狙い（choose_target）を通さずに直に撃たせる。撃つ人（4.5, 12.5、高さ shooter_height）は自分では撃たない兵、
+//   敵（12.5, 12.5）は動かない的。x=8 の列に高さ block の物。15 刻みごとに1発、計3発撃って 60 刻み回す。
+//   checkpoint なら1発目が壁の手前を飛んでいる所で途中保存し、読み戻してから回す（弾の高さが保存から戻るかは
+//   bridge_two_level_test.cpp：撃った人が橋の下から出た後に読み戻す試験）。
+struct ClassicShotSetup { bool thrown = false; int block = 0, shooter_height = 0; bool checkpoint = false; };
+struct ClassicShotRun { int hits = 0, blocked = 0, casts = 0; };
+
+static ClassicShotRun run_classic_shot(const ClassicShotSetup &s) {
+	Battle b; const int W = 24, H = 24;
+	std::vector<int> hts(W * H, 0); std::vector<uint8_t> walk(W * H, 1);
+	std::vector<int> mc(W * H, 10); std::vector<uint32_t> te(W * H, 0);
+	hts[12 * W + 4] = s.shooter_height;
+	b.set_map(W, H, hts, walk, mc, te);
+	b.rules.damage_random = 0;
+	Rules::Vt v; v.enabled = true; v.damage_min = v.damage_max = 1.0f;
+	b.set_vt_rules(v);
+	UnitType idle; idle.hp = 1000; idle.atk = 50; idle.reach = 0.3f; idle.speed = 0; idle.cooldown = 1000;
+	UnitType arrow = idle; arrow.ranged = true; arrow.reach = 12;
+	const int ti = b.add_unit_type(idle), ta = b.add_unit_type(arrow);
+	b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(classic_arrow(s.thrown))), 0, 320);
+	b.begin(1);
+	const int sc = b.add_squad(0, ti, Vec2(4.5f, 12.5f), Vec2(1, 0));
+	const int se = b.add_squad(1, ti, Vec2(12.5f, 12.5f), Vec2(-1, 0));
+	b.set_squad_hold(sc, true);
+	b.set_squad_hold(se, true);
+	b.finish_setup();
+	std::vector<uint8_t> block(W * H, 0), cover(W * H, 0);
+	if (s.block > 0) for (int y = 0; y < H; y++) block[y * W + 8] = (uint8_t)s.block;
+	b.set_shot_grid(block, cover);
+	const int shooter = b.squads[sc].leader, enemy = b.squads[se].leader;
+	ClassicShotRun r;
+	for (int i = 0; i < 60; i++) {
+		if (i % 15 == 0 && i < 45 && b.cast_classic(b.units[shooter], &b.units[enemy], Vec2(), b.types[ta])) r.casts++;
+		if (s.checkpoint && i == 1) {   // 1発目がまだ壁の手前を飛んでいる所（止められた弾の数は途中保存に入らない）
+			CHECK(b.classic.shots.size() == 1 && b.classic.shots[0].pos.x < 8 * 32.0f, "途中保存の時に原作式の矢が壁の手前を飛んでいる");
+			const std::vector<uint8_t> bytes = b.capture_checkpoint();
+			CHECK(b.restore_checkpoint(bytes.data(), bytes.size()), "原作式の弾が飛んでいる所で途中保存を読み戻せる");
+		}
+		b.step();
+		for (const Event &e : b.events) {
+			if (e.type == EV_HIT && e.a == shooter && e.b == enemy) r.hits++;
+		}
+	}
+	r.blocked = b.shots_blocked;
+	return r;
+}
+
+#ifdef BEFORE_CLASSIC_STOP
+#define CHECK_CLASSIC(c, msg) std::printf("前 %s\n", msg)
+#else
+#define CHECK_CLASSIC(c, msg) CHECK(c, msg)
+#endif
+
+// 原作式の弾そのものが物に止められる（#3117 の決まり。classic_core.cpp の弾が1コマに動いた線を見る）
+static void check_classic_shots() {
+	char msg[220];
+	ClassicShotSetup open;
+	const ClassicShotRun a = run_classic_shot(open);
+	std::snprintf(msg, sizeof msg, "原作式の矢：物が無ければ当たる（%d 発中 %d 回）", a.casts, a.hits);
+	CHECK(a.casts == 3 && a.hits == 3 && a.blocked == 0, msg);
+	ClassicShotSetup wall = open; wall.block = 12;
+	const ClassicShotRun w = run_classic_shot(wall);
+	std::snprintf(msg, sizeof msg, "原作式の矢：壁の向こうの敵を直に撃っても壁で消える（当たり %d・止められた弾 %d／%d 発）", w.hits, w.blocked, w.casts);
+	CHECK_CLASSIC(w.casts == 3 && w.hits == 0 && w.blocked == 3, msg);
+	ClassicShotSetup fence = open; fence.block = 3;
+	const ClassicShotRun f = run_classic_shot(fence);
+	std::snprintf(msg, sizeof msg, "原作式の矢：低い柵（3）も平地どうしなら止める（当たり %d・止められた弾 %d）", f.hits, f.blocked);
+	CHECK_CLASSIC(f.hits == 0 && f.blocked == 3, msg);
+	ClassicShotSetup high = fence; high.shooter_height = 20;
+	const ClassicShotRun h = run_classic_shot(high);
+	std::snprintf(msg, sizeof msg, "原作式の矢：高さ20の所から撃つと低い柵を越える（当たり %d・止められた弾 %d）", h.hits, h.blocked);
+	CHECK(h.hits == 3 && h.blocked == 0, msg);
+	ClassicShotSetup thrown = wall; thrown.thrown = true;
+	const ClassicShotRun t = run_classic_shot(thrown);
+	std::snprintf(msg, sizeof msg, "原作式の山なりの弾（throw）：高さ12の壁は越えて当たる（当たり %d・止められた弾 %d）", t.hits, t.blocked);
+	CHECK(t.hits == 3 && t.blocked == 0, msg);
+	ClassicShotSetup tower = thrown; tower.block = 25;
+	const ClassicShotRun g = run_classic_shot(tower);
+	std::snprintf(msg, sizeof msg, "原作式の山なりの弾（throw）：高さ25の塔には止められる（当たり %d・止められた弾 %d）", g.hits, g.blocked);
+	CHECK_CLASSIC(g.hits == 0 && g.blocked == 3, msg);
+	ClassicShotSetup saved = wall; saved.checkpoint = true;
+	const ClassicShotRun c = run_classic_shot(saved);
+	std::snprintf(msg, sizeof msg, "原作式の矢が飛んでいる所で途中保存から読み戻しても、壁で消える（当たり %d・止められた弾 %d）", c.hits, c.blocked);
+	CHECK_CLASSIC(c.hits == 0 && c.blocked == 3, msg);
+}
+
 int main() {
 	const char *names[] = {"ふつうの弓", "追いかける弾", "連鎖の弾", "貫通の弾", "光線", "跳ね返りの弾", "山なりの弾"};
 	for (int k = PLAIN; k <= ARC; k++) {
@@ -274,6 +362,7 @@ int main() {
 	run(saved);
 	check_aim();
 	check_aim_skills();
+	check_classic_shots();
 	std::printf(fails ? "FAIL\n" : "ok 全部\n");
 	return fails;
 }

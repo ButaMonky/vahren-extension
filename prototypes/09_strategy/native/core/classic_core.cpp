@@ -483,6 +483,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		if (!plain && drop_selected_stat(part) && world.unit_alive(target) && world.unit_kind(target) != CLASSIC_DEATH_OBJECT)
 			world.hit(s, part, target);
 		defer_sound = sound_at_wait_end(part) && s.wait > 0;
+		if (world.shot_lines) world.launched(s);   // 物・橋の板に止められる線の高さ（#3117・#49）
 		(in_frame ? pending : shots).push_back(s);
 		// 常時演出の画像は子を生まない1枚の差し替え。長い戦闘でも512周期で消さない。
 		// 同時存在数の上限 SHOTS_MAX は通常の弾と同じ。
@@ -961,8 +962,10 @@ void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, Class
 		if (check) resolve_hits(book, shot, world);
 	}
 	// 周期と接触は移動前の位置を使う。到達後も絵は動き、再び接触することはない。
+	const Vec2 before = shot.pos;
 	if (moving) move(part, shot, f, world);
-	if (outside_field(shot, world)) shot.done = true;
+	// 物・橋の板に止められた弾はそこで消える（#3117・#49。止める物の無い地図では調べない）
+	if (outside_field(shot, world) || (world.shot_lines && world.shot_stopped(shot, part, before))) shot.done = true;
 }
 
 // #2306 移植時の常時演出。通常の必殺技・召喚の発動条件には手を加えない。
@@ -1059,6 +1062,7 @@ static void step_summon_flash(const ClassicPart &part, ClassicShot &shot, Classi
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
+	const bool lines = world.shot_lines;   // 物・橋の板が弾を止める地図か（コマの途中では変わらない）
 	// コマ中の新規生成は pending に入るので、候補への参照はループ終了まで有効。
 	std::vector<ClassicShot *> candidates;
 	for (ClassicShot &s : shots) {
@@ -1199,11 +1203,14 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 				!part.origin && !part.center_end && !part.joint_skill && !part.wave_mode &&
 				!part.follow && !part.offset_mode && part.random_space == 0 && part.rush <= 1 &&
 				std::all_of(part.next.begin(), part.next.end(), [](const auto &links) { return links.empty(); });
+		const Vec2 before = shot.pos;
 		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world, owner_foot);
 		shot.frame++;
 		shot.image_angle += part.rotate;   // 絵を回す（原作 0x54BAB8、#1956）
 		// 地図の外へ遠く出た弾は消す（#1800）。地図の外で次の部品を出しても意味が無いので next_last は出さない。
-		if (outside_field(shot, world)) {
+		// 物（blocks_shots）・橋の板に止められた弾も同じく消す（#3117・#49。当たらず、次の部品も出さない）。
+		//   止める物も下を通れる橋も無い地図（shot_lines が false）では調べない。
+		if (outside_field(shot, world) || (lines && world.shot_stopped(shot, part, before))) {
 			shot.done = true;
 			continue;
 		}

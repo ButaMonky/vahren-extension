@@ -356,6 +356,8 @@ struct BattleCheckpoint {
 		if (io.version >= 35 && (!b.shot_block.empty() || !b.under_cells.empty())) {
 			for (auto &shot : b.piercings) io(shot.eye, shot.layer);
 			for (auto &shot : b.ricochets) io(shot.eye, shot.layer);
+			// 原作式の弾の、撃った時の線の高さと面（同じ条件・同じ版35の末尾）
+			for (auto &shot : b.classic.shots) io(shot.eye, shot.layer);
 		}
 	}
 
@@ -1087,7 +1089,8 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	// 弾の部品・技の番号が今の表の外なら、別の戦闘の保存なので読まない。
 	for (const ClassicShot &shot : candidate.classic.shots) {
 		if (shot.part < 0 || shot.part >= (int)candidate.classic_book.parts.size() || shot.skill < -1 ||
-				shot.skill >= (int)candidate.classic_book.skills.size()) {
+				shot.skill >= (int)candidate.classic_book.skills.size() ||
+				!std::isfinite(shot.eye) || shot.layer < -1 || shot.layer > 2) {   // 線の高さと面（#3117・#49。−1＝まだ決めていない）
 			return false;
 		}
 	}

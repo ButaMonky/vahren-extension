@@ -63,7 +63,10 @@ Vec2 Battle::classic_hitbox_axis(const ClassicShot &shot) const {
 
 struct Battle::ClassicBridge : ClassicWorld {
 	Battle &b;
-	explicit ClassicBridge(Battle &p_b) : b(p_b) {}
+	// 物（blocks_shots）・下を通れる橋がある地図だけ、弾が止められるかを調べる（#3117・#49。無い地図は今までと同じ道）
+	explicit ClassicBridge(Battle &p_b) : b(p_b) { shot_lines = b.shot_lines_matter(); }
+	void launched(ClassicShot &shot) override { b.classic_shot_launch(shot); }
+	bool shot_stopped(ClassicShot &shot, const ClassicPart &part, Vec2 from) override { return b.classic_shot_stopped(shot, part, from); }
 	bool unit_alive(int unit) const override {
 		return unit >= 0 && unit < (int)b.units.size() && b.units[unit].alive;
 	}
@@ -138,12 +141,15 @@ struct Battle::ClassicBridge : ClassicWorld {
 			return;
 		}
 		const LongShotBounds beam(shot, part);
-		if (us == 0 && !flip && !beam.count) {
+		// 橋の上と下（#49）：橋の下から撃ったまっすぐ飛ぶ弾は橋の上の兵に、橋の上から撃った弾は橋の下の兵に当たらない（板が間にある）。
+		//   layer は止める物か下を通れる橋がある地図で出た弾だけが持つ（ほかは −1）。下を通れる橋の上か下で出た弾だけ下の道で外す。
+		const int deck = shot.layer > 0 && b.has_under() && b.classic_shot_line(shot, part) == Battle::AIM_LINE_STRAIGHT ? shot.layer : 0;
+		if (us == 0 && !flip && !beam.count && deck == 0) {
 			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
 			return;
 		}
 		for (const Unit &o : b.units) {
-			if (!o.alive) continue;
+			if (!o.alive || (deck != 0 && Battle::deck_between(deck, o))) continue;
 			bool take;
 			if (o.id == shot.owner) {
 				take = (us & 4) != 0;

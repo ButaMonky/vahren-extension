@@ -7,6 +7,9 @@
 //   近接の部隊が橋の上の敵の真下で立ち止まらない（兵が隊長の面まで歩く・行けない橋の上の敵は狙わない）。
 // 続き：跳ね返り・貫通の弾は撃った時の高さと面を持つ（橋の下から撃てば地面の高さ・橋の上の兵には当たらない、
 //   撃った人が動いても高さは変わらない、途中保存に入る）。
+// 続き：原作式の矢（classic_core.cpp の弾）も同じ（橋の下から撃てば板の下を飛び橋の上の兵に当たらない・地面の低い壁に止められる、
+//   橋の上から撃てば橋の下の兵に当たらない、撃った人が橋の下から出て途中保存から読み戻しても撃った時の高さ）。
+//   変える前のコードで組むと（-DBEFORE_CLASSIC_STOP）、数を出すだけで確かめない（前と後の比べ用）。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -382,6 +385,110 @@ static void check_launch_heights() {
 	}
 }
 
+// 原作式の矢を1発、狙い（choose_target）を通さずに直に撃って 30 刻み回す。撃つ人・敵の並びと wall・move_after は run_launch と同じ。
+//   east なら橋の下の敵（16.5, 7.5）を、でなければ南の岸の敵（10.5, 13.5）を狙う。
+//   checkpoint なら撃った後（move_after の後）に途中保存し、弾の高さを壊してから読み戻す。
+struct ClassicLaunchSetup { int lv = 2; bool east = false, wall = false, deck_enemy = true, move_after = false, checkpoint = false; };
+
+static LaunchRun run_classic_launch(const ClassicLaunchSetup &s) {
+	World w;
+	Battle &b = w.b;
+	std::vector<int> hts(W * H, 0);
+	std::vector<uint8_t> walk(W * H, 1);
+	std::vector<int> mc(W * H, 10);
+	std::vector<uint32_t> te(W * H, 0);
+	for (int x = 0; x < W; x++) hts[Y * W + x] = deck_height(x);
+	b.set_map(W, H, hts, walk, mc, te);
+	b.rules.damage_random = 0;
+	Rules::Vt v; v.enabled = true; v.damage_min = v.damage_max = 1.0f;   // 原作式の技は新方式の能力の計算で使う
+	b.set_vt_rules(v);
+	UnitType idle; idle.hp = 100; idle.atk = 10; idle.reach = 0.3f; idle.speed = 2.0f; idle.cooldown = 1000;
+	UnitType arrow = idle; arrow.ranged = true; arrow.reach = 8.0f;
+	const int ti = b.add_unit_type(idle), ta = b.add_unit_type(arrow);
+	ClassicPart p; p.func = CLASSIC_MISSILE; p.has_str = true; p.vt.str_type = VT_STR_ATTACK; p.vt.str_pct = 100;
+	p.speed = 10; p.range = 600; p.w = 8; p.h = 8;
+	b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(p)), 0, 600);
+	b.begin(1);
+	const int sa = b.add_squad(0, ti, Vec2(10.5f, Y + 0.5f), Vec2(0, 1));
+	const int sg = b.add_squad(1, ti, Vec2(10.5f, 13.5f), Vec2(0, -1));
+	const int sd = s.deck_enemy ? b.add_squad(1, ti, Vec2(14.5f, Y + 0.5f), Vec2(-1, 0)) : -1;
+	const int su = b.add_squad(1, ti, Vec2(16.5f, Y + 0.5f), Vec2(-1, 0));
+	for (int q : { sa, sg, sd, su }) if (q >= 0) b.set_squad_hold(q, true);
+	b.finish_setup();
+	send_under(b);
+	Unit &shooter = b.units[b.squads[sa].leader];
+	const int ground = b.squads[sg].leader, deck = sd >= 0 ? b.squads[sd].leader : -1, under = b.squads[su].leader;
+	shooter.lv = s.lv;
+	b.units[under].lv = 2;
+	b.build_grid();
+	if (s.wall) {
+		std::vector<uint8_t> block(W * H, 0), cover(W * H, 0);
+		block[10 * W + 10] = 6;
+		b.set_shot_grid(block, cover);
+	}
+	const int aim = s.east ? under : ground;
+	LaunchRun r;
+	if (!b.cast_classic(shooter, &b.units[aim], Vec2(), b.types[ta])) return r;
+	if (s.move_after) {
+		shooter.pos = Vec2(10.5f, 3.5f);
+		shooter.lv = 0;
+		b.build_grid();
+	}
+	if (s.checkpoint) {
+		const std::vector<uint8_t> bytes = b.capture_checkpoint();
+#ifndef BEFORE_CLASSIC_STOP   // 変える前のコードには弾の高さが無い
+		for (ClassicShot &shot : b.classic.shots) { shot.eye = 99; shot.layer = 0; }
+#endif
+		CHECK(b.restore_checkpoint(bytes.data(), bytes.size()), "原作式の矢が飛んでいる所で途中保存を読み戻せる");
+	}
+	for (int i = 0; i < 30; i++) {
+		b.step();
+		for (const Event &e : b.events) {
+			if (e.type != EV_HIT || e.a != shooter.id) continue;
+			if (e.b == ground) r.ground++;
+			if (e.b == deck) r.deck++;
+			if (e.b == under) r.under++;
+		}
+	}
+	r.blocked = b.shots_blocked;
+	return r;
+}
+
+#ifdef BEFORE_CLASSIC_STOP
+#define CHECK_CLASSIC(c, msg) std::printf("前 %s\n", msg)
+#else
+#define CHECK_CLASSIC(c, msg) CHECK(c, msg)
+#endif
+
+static void check_classic_launch() {
+	char msg[220];
+	ClassicLaunchSetup east; east.east = true;
+	const LaunchRun a = run_classic_launch(east);
+	std::snprintf(msg, sizeof msg, "原作式の矢：橋の下から東の橋の下の敵へ撃つと、間の橋の上の敵には当たらず（%d）橋の下の敵に当たる（%d）", a.deck, a.under);
+	CHECK_CLASSIC(a.deck == 0 && a.under == 1, msg);
+	ClassicLaunchSetup south;
+	const LaunchRun g = run_classic_launch(south);
+	std::snprintf(msg, sizeof msg, "原作式の矢：橋の下から南の岸の敵へは板の下を通って当たる（%d・止められた弾 %d）", g.ground, g.blocked);
+	CHECK(g.ground == 1 && g.blocked == 0, msg);
+	ClassicLaunchSetup low = south; low.wall = true;
+	const LaunchRun l = run_classic_launch(low);
+	std::snprintf(msg, sizeof msg, "原作式の矢：橋の下からは地面の高さで飛ぶので、地面の低い壁に止められる（当たり %d・止められた弾 %d）", l.ground, l.blocked);
+	CHECK_CLASSIC(l.ground == 0 && l.blocked == 1, msg);
+	ClassicLaunchSetup top = low; top.lv = 1;
+	const LaunchRun t = run_classic_launch(top);
+	std::snprintf(msg, sizeof msg, "原作式の矢：同じ所でも橋の上から撃てば低い壁を越える（当たり %d・止められた弾 %d）", t.ground, t.blocked);
+	CHECK(t.ground == 1 && t.blocked == 0, msg);
+	ClassicLaunchSetup over = east; over.lv = 1; over.deck_enemy = false;
+	const LaunchRun o = run_classic_launch(over);
+	std::snprintf(msg, sizeof msg, "原作式の矢：橋の上から撃つと、橋の下の敵には当たらない（%d）", o.under);
+	CHECK_CLASSIC(o.under == 0, msg);
+	ClassicLaunchSetup saved = low; saved.move_after = true; saved.checkpoint = true;
+	const LaunchRun c = run_classic_launch(saved);
+	std::snprintf(msg, sizeof msg, "原作式の矢：撃った人が橋の下から出て途中保存から読み戻しても、撃った時の高さのまま（当たり %d・止められた弾 %d）",
+			c.ground, c.blocked);
+	CHECK_CLASSIC(c.ground == 0 && c.blocked == 1, msg);
+}
+
 // 下の面の区域：坂の無い橋の上は橋の下から行けない。橋が壁のように南北を分けても、下をくぐれば南北は同じ区域。
 static void check_regions() {
 	{
@@ -504,6 +611,7 @@ int main() {
 	check_plain();
 	check_shot_heights();
 	check_launch_heights();
+	check_classic_launch();
 	check_regions();
 	check_troops_climb();
 	std::printf("%s\n", fails ? "失敗あり" : "すべて成功");
