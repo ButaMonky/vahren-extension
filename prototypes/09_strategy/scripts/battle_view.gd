@@ -43,6 +43,55 @@ var renderer: SlopeRenderer
 var off := Vector2.ZERO          # 地図(0,0,高さ0)の画面上の位置
 var show_grid := false
 var anim_time := 0.0
+
+const LeafFall = preload("res://scripts/leaf_fall.gd")
+var _leaves: LeafFall
+var _leaf_bins := {}
+var _leaf_extent := Vector2.ZERO
+const LEAF_BIN := 256.0
+
+
+func _leaf_index(ob: Dictionary, kind: int) -> void:
+	if ob.get("state", "") not in ["", "normal"] or sim.map.hidden_in_editor(ob): return
+	var key := ob_key(ob)
+	var image: Image = _obj_img.get(key, ob.def.get("_img"))
+	if image == null or not _obj_slot.has(key): return
+	var p := _object_render_anchor(ob)
+	var h: float = renderer.ground_at(p.x, p.y) + float(ob.base) + float(sim.map.object_lift(ob))
+	var at := world(p.x, p.y, h) - batcher_foot(key, ob.def)
+	var size := Vector2(image.get_size())
+	var cell := Vector2i((at / LEAF_BIN).floor())
+	if not _leaf_bins.has(cell): _leaf_bins[cell] = []
+	_leaf_bins[cell].append([ob, Rect2(at, size), kind, ob.id])
+	_leaf_extent = _leaf_extent.max(size)
+
+
+func _leaf_update(delta: float) -> void:
+	if _leaves == null: return
+	_leaves.begin_batch()
+	_leaves.advance(delta, _effect_wind)
+	if not _leaf_bins.is_empty():
+		var area := cull_rect
+		if area.size.x > 100000.0 or area.size.y > 100000.0:
+			area = get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
+		# 強風時は画面外の樹冠からも花びらが届く。
+		area = area.grow_individual(128.0, 12.0, 128.0, 12.0)
+		var lo := Vector2i(((area.position - _leaf_extent) / LEAF_BIN).floor())
+		var hi := Vector2i((area.end / LEAF_BIN).floor())
+		for y in range(lo.y, hi.y + 1):
+			for x in range(lo.x, hi.x + 1):
+				var bucket = _leaf_bins.get(Vector2i(x,y))
+				if bucket == null: continue
+				for entry: Array in bucket:
+					var rect: Rect2 = entry[1]
+					if not rect.intersects(area): continue
+					var ob: Dictionary = entry[0]
+					if ob.get("state","") not in ["", "normal"] or ob.id != entry[3]: continue
+					if sim.map.hidden_in_editor(ob): continue
+					_leaves.register_tree(rect.position, rect.size, entry[2])
+	_leaves.end_batch()
+
+
 var step := 8
 var batcher                                     # SpriteBatcher（C++）
 var _sprite_mm: MultiMesh
@@ -1529,6 +1578,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_ambient = TerrainAmbient.new()
 	_ambient.position = off
 	add_child(_ambient)
+	_leaf_bins.clear()
+	_leaves = LeafFall.new()
+	_leaves.z_index = 1
+	add_child(_leaves)
 	_falls_root = Node2D.new()
 	add_child(_falls_root)
 	_fall_nodes.clear()
@@ -2251,6 +2304,8 @@ func _object_render_anchor(ob: Dictionary) -> Vector2:
 
 
 func _add_statics() -> void:
+	_leaf_bins.clear()
+	_leaf_extent = Vector2.ZERO
 	_has_looks = -1
 	_look_sig = _current_look_sig()   # この絵の選び方で描いた
 	batcher.clear_statics()
@@ -2274,6 +2329,10 @@ func _add_statics() -> void:
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
 		if sim.map.hidden_in_editor(ob): continue   # エディターで隠している種類
+		var leaf_id := String(ob.id)
+		if LeafFall.old_overlay(leaf_id): continue
+		var leaf_kind := LeafFall.species(leaf_id)
+		if leaf_kind != 0: _leaf_index(ob, leaf_kind)
 		var def: Dictionary = ob["def"]
 		var key := ob_key(ob)
 		if not _obj_slot.has(key):
@@ -2649,6 +2708,9 @@ func _break_key(clip_id: String, frame: int) -> String:
 
 
 func object_loop_active(ob: Dictionary) -> bool:
+	var leaf_id := String(ob.get("id", ""))
+	if LeafFall.old_overlay(leaf_id): return false
+	if leaf_id.begins_with("tr171_maple171_") and LeafFall.species(leaf_id) == 2 and _loop_id(ob) == "maple_fall_" + leaf_id: return false
 	if _loop_clips.is_empty() or ob.def.get("decal", false): return false
 	return _loop_clips.has(_loop_id(ob))
 
@@ -2773,6 +2835,7 @@ var _loop_sig := PackedInt32Array()  # ループする物の、前に描いた�
 var _break_plays: Array[Dictionary] = []   # この戦場で再生中の物だけを覚える
 var _fire_art := preload("res://scripts/fire_smoke.gd").new()
 var _effect_wind := 0.0
+var _base_wind := 0.0
 var _fires := {}                     # 燃えている物の番号 → 火と煙の粒子
 
 
@@ -2819,8 +2882,18 @@ func _release_fire(pair: Array) -> void:
 
 # 風のない地図では0。右向きが正、強風は絶対値1。
 func set_effect_wind(value: float) -> void:
-	_effect_wind = clampf(value, -1.0, 1.0)
-	_fire_art.set_wind(_effect_wind)
+	_base_wind = clampf(value, -1.0, 1.0)
+	_sync_effect_wind()
+
+
+# 嵐の強さを共通の横風にする。方向指定がなければ右向き。
+func _sync_effect_wind() -> void:
+	var value := _base_wind
+	if sim != null and sim.get("weather") != null and sim.weather.kind == "storm":
+		value = (-1.0 if value < 0 else 1.0) * maxf(absf(value), clampf(sim.weather.strength, 0.0, 1.0))
+	if not is_equal_approx(value, _effect_wind):
+		_effect_wind = value
+		_fire_art.set_wind(value)
 
 
 # 当たった物：光る（定義の hit_flash。明かりの層に物の絵を足し算で重ねる）・揺れる（hit_shake。壊れかけ・燃えている間だけ）
@@ -3351,6 +3424,8 @@ func advance(delta: float) -> void:
 		else: _add_statics()
 	_apply_terrain_changes()
 	_update_terrain_window()
+	_sync_effect_wind()
+	_leaf_update(delta)
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	if object_lights != null: object_lights.update_lights(darkness, anim_time)
