@@ -204,7 +204,7 @@ void Battle::advance_homing_shots() {
 							| ((shot.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
 					attack(source, target, true, child_power, flags, effect, shot.cast_profile);
 					if (def.impact_radius > 0) {
-						area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
+						area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile, target.lv);
 						const float factor = child_power * def.impact_factor;
 						const float power = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk * factor);
 						impacts.push_back({landing, def.impact_radius, power, -1, true});
@@ -258,6 +258,8 @@ void Battle::advance_homing_shots() {
 			}
 			if (result == Flight::hit && struck >= 0) {
 				attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+			} else if (walled && !rubble_hp.empty()) {
+				wear_stopping_rubble(source, shot.stop_cell, shot.cast_profile, true);   // 止めた瓦礫を削る
 			}
 			const GroundFieldGroup &group = type.field_groups[channel];
 			if (!mixed && !group.options.empty()) {
@@ -312,7 +314,7 @@ void Battle::advance_homing_shots() {
 				}
 			}
 			if (result == Flight::hit && def.impact_radius > 0) {
-				area_victims(source, landing, def.impact_radius, struck, victims, shot.cast_profile);
+				area_victims(source, landing, def.impact_radius, struck, victims, shot.cast_profile, walled ? source.lv : target.lv);
 				const float power = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk * def.impact_factor);
 				impacts.push_back({landing, def.impact_radius, power, -1, true});
 				for (int id : victims) {
@@ -719,6 +721,7 @@ void Battle::resolve_instant_beams() {
 			const int struck = shot_struck(source, beam.stop_cell, beam.cast_profile);
 			const bool touched = std::any_of(contacts.begin(), contacts.end(), [struck](const auto &entry) { return entry.second == struck; });
 			if (struck >= 0 && !touched) attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, beam.cast_profile);
+			else if (struck < 0 && !rubble_hp.empty()) wear_stopping_rubble(source, beam.stop_cell, beam.cast_profile, true);   // 瓦礫を削る
 		}
 	}
 }
@@ -774,6 +777,8 @@ void Battle::advance_piercing_shots() {
 			const auto hit_end = shot.hit_ids.begin() + shot.hit_count;
 			if (struck >= 0 && std::find(shot.hit_ids.begin(), hit_end, struck) == hit_end) {
 				attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+			} else if (struck < 0 && !rubble_hp.empty()) {
+				wear_stopping_rubble(source, stop_cell, shot.cast_profile, true);   // 瓦礫を削る
 			}
 		}
 		if (!stopped && shot.hit_count < def.max_hits && end < limit) {
@@ -934,6 +939,7 @@ void Battle::advance_ricochet_shots() {
 					//   当たるかは兵に当たるとき（first_ricochet_target）と同じく兵種の決まりで見る
 					const int struck = shot_struck(source, stop_cell, -1);
 					if (struck >= 0) attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+					else if (!rubble_hp.empty()) wear_stopping_rubble(source, stop_cell, -1, true);   // 瓦礫を削る
 				}
 				shot.distance_left = 0;
 				break;
@@ -1085,9 +1091,12 @@ void Battle::advance_arc_shots() {
 				shots_blocked++;
 				const Vec2 direction = (shot.landing - shot.origin) / (shot.landing - shot.origin).length();
 				const Vec2 at = shot.origin + direction * (float)std::max(0.0, stop - SHOT_STOP_BACK);
-				resolve_area_impact(units[shot.source], shot.type, at, radius, shot_struck(units[shot.source], cell, shot.type));
+				Unit &source = units[shot.source];
+				const int struck = shot_struck(source, cell, shot.type);
+				resolve_area_impact(source, shot.type, at, radius, struck, 1,
+						struck < 0 && !rubble_hp.empty() ? rubble_struck(source, cell, shot.type) : -1);
 			} else {
-				resolve_area_impact(units[shot.source], shot.type, shot.landing, radius);
+				resolve_area_impact(units[shot.source], shot.type, shot.landing, radius, -1, 1);   // 上から落ちる（橋の上の面）
 			}
 		}
 	}
@@ -1104,10 +1113,14 @@ bool Battle::splash_hits(const Unit &source, const Unit &target, int profile) co
 
 // 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
 //   struck：弾を止めた物（#3117 の続き。−1＝無し）。円の外でも当たる相手に入れる（当たるかの決まり splash_hits はほかと同じ）。
-void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius, int struck) {
+//   爆風は壁を越えない（#3117 の続き、blast_reaches）：止める物も下を通れる橋も無い地図では見ない（今までと同じ道）。
+//   layer は爆発の面の手がかり（−1＝撃った人の面）。worn は円の外でも削る瓦礫（山なりの弾を止めた瓦礫）。
+void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius, int struck, int layer, int worn) {
 	const UnitType &type = types[profile < 0 ? source.type : profile];
 	const float damage = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk);
 	impacts.push_back({center, radius, damage, source.id, false, profile});
+	const bool walls = shot_lines_matter();
+	const int blast = walls ? blast_layer(center, layer < 0 ? source.lv : layer) : 0;
 	if (type.target_enabled) {
 		// #1792：技に対象の指定（target）があれば、当てる相手を共通の対象選びで決める。
 		//   基準 impact ＝ この当たりの中心。半径を書いていなければ範囲の半径。扇・線の向きは使う人から中心へ。
@@ -1118,30 +1131,43 @@ void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float r
 		std::vector<int> chosen;
 		select_targets(source, profile, type.target, base, toward.length_sq() > 0 ? toward : source.facing,
 				chosen, nullptr, radius);
+		if (walls) blast_filter(center, blast, chosen);
 		for (int id : chosen) {
 			if (units[id].alive) attack(source, units[id], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
 		if (struck >= 0 && std::find(chosen.begin(), chosen.end(), struck) == chosen.end() && splash_hits(source, units[struck], profile)) {
 			attack(source, units[struck], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
+		if (!rubble_hp.empty()) blast_wears_rubble(source, profile, center, radius, blast, worn);
 		return;
 	}
-	// 番号の順に当てる。止めた物があるときだけ、その物を円の外でも入れる（無いときは今までと同じ道・同じ重さ）
-	const auto hit_circle = [&](auto with_struck) {
+	// 番号の順に当てる。止めた物があるときだけ、その物を円の外でも入れる。壁（止める物・下を通れる橋）がある地図だけ、
+	//   円の中の相手に線が届くかを見る（どちらも無いときは今までと同じ道・同じ重さ）
+	const auto hit_circle = [&](auto with_struck, auto with_walls) {
 		for (Unit &target : units) {
 			if (!splash_hits(source, target, profile)) continue;
 			const float extent = radius + target.radius;
 			bool hit = (target.pos - center).length_sq() <= extent * extent;
+			if constexpr (decltype(with_walls)::value) hit = hit && blast_reaches(center, blast, target);
 			if constexpr (decltype(with_struck)::value) hit = hit || target.id == struck;
 			if (hit) attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
 	};
-	if (struck >= 0) hit_circle(std::true_type{});
-	else hit_circle(std::false_type{});
+	if (walls) {
+		if (struck >= 0) hit_circle(std::true_type{}, std::true_type{});
+		else hit_circle(std::false_type{}, std::true_type{});
+		if (!rubble_hp.empty()) blast_wears_rubble(source, profile, center, radius, blast, worn);
+	} else if (struck >= 0) {
+		hit_circle(std::true_type{}, std::false_type{});
+	} else {
+		hit_circle(std::false_type{}, std::false_type{});
+	}
 }
 
 // 動いた後の区画から円に触れる敵を集め、効果を与える順番をそろえる。
-void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims, int profile) {
+//   当てる相手を集めるとき（profile が SPLASH_SEARCH でない）だけ、壁（止める物・下を通れる橋）のある地図では
+//   中心から線の届かない相手を外す（爆風は壁を越えない、blast_reaches。layer は爆発の面の手がかり、−1＝撃った人の面）。
+void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims, int profile, int layer) {
 	const float extent = radius + prepare_projectile_grid();
 	const int left = std::clamp((int)std::floor(center.x - extent), 0, W - 1);
 	const int right = std::clamp((int)std::floor(center.x + extent), 0, W - 1);
@@ -1167,6 +1193,9 @@ void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded,
 		}
 	}
 	std::sort(victims.begin(), victims.end());
+	if (profile != SPLASH_SEARCH && !victims.empty() && shot_lines_matter()) {
+		blast_filter(center, blast_layer(center, layer < 0 ? source.lv : layer), victims);
+	}
 }
 
 // 設置技は中心を固定する。周回技は移動後の術者を基準に、発動からの時間で中心を決める。

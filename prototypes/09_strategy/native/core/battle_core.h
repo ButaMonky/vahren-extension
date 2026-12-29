@@ -641,6 +641,9 @@ struct Hazard {
 	float dps = 0;
 	Vec2 push;
 	bool hit_fly = false;                 // 飛んでいるユニットにも当たるか
+	// 爆風として壁を越えない（物の爆発 break_blast）。円だけ。中心から相手への線が blocks_shots の物・橋の板に
+	//   遮られたら当たらない（決まりは battle_shot_block.cpp の blast_reaches）。止める物も下を通れる橋も無い地図では見ない。
+	bool walls = false;
 	// 流されている間の自分の歩き（#818）。0 = 今まで通り（押されながら歩ける）、1 = 弱まる（歩きの速さ×walk_scale）、
 	// 2 = 運ばれる（中にいる間は自分で歩けない。押す力だけで動く）。押す向きが 0 でも中では効く。
 	int sweep = 0;
@@ -1122,6 +1125,10 @@ public:
 	void set_shot_grid(const std::vector<uint8_t> &block, const std::vector<uint8_t> &cover);
 	// 止められた弾が当たる物（#3117 の続き）：マスごとの耐久物のユニットの番号（−1＝いない）。空・長さ違いなら無し。
 	void set_shot_owners(const std::vector<int> &owners);
+	// 瓦礫の体力（#3117 の続き、battle_shot_block.cpp）：壊れた物 unit の瓦礫が止めた弾で削れる体力と守り。
+	//   rubble_left は残り（−1＝瓦礫でない、0＝削れきって弾を通す）。
+	void set_rubble(int unit, float hp, float armor);
+	float rubble_left(int unit) const { return unit >= 0 && unit < (int)rubble_hp.size() ? rubble_hp[unit] : -1.0f; }
 	// 橋の上と下の足場（#49）：下を通れる橋のマスの「下の面」を丸ごと入れ替える（scripts/object_under.gd が作る）。
 	//   cells：マス番号、heights：下の面の高さ、nm：動き方の数（2＋追加の動き方）、
 	//   walk・cost・speed：マス×動き方の並び（マス k・動き方 mt の値は [k * nm + mt]）。
@@ -1406,6 +1413,20 @@ private:
 	std::vector<int> shot_owner;
 	int shot_struck(const Unit &source, int cell, int profile) const;   // cell で止められた source の弾が当たる物（いなければ −1）
 	void hit_stopping_object(Unit &source, int cell, int profile, bool impact_only);
+	// 爆風（範囲の当たり）は壁を越えない（#3117 の続き、決まりは battle_shot_block.cpp の頭）。
+	int blast_layer(Vec2 center, int hint) const;                          // 爆発の面（0 ふつう・1 橋の上・2 橋の下）
+	bool blast_reaches(Vec2 center, int layer, const Unit &o) const;       // 中心から o に爆風が届くか
+	void blast_filter(Vec2 center, int layer, std::vector<int> &victims) const;   // 届かない相手を外す（番号の順は保つ）
+	bool classic_blast(const ClassicShot &shot, const ClassicPart &part) const;   // 原作式の弾の当たりが爆風の決まりを使うか
+	// 瓦礫の体力（#3117 の続き）：壊れた後も弾を止める瓦礫（定義の broken の rubble_hp）は、止められた弾で削れ、
+	//   体力が 0 になると弾を止めなくなる。ユニットの番号 → 残りの体力（空・−1＝瓦礫でない、0＝削れきった）と守り。
+	//   GDScript（structures.gd）が壊れたときに set_rubble で入れる。止める物も下を通れる橋も無い戦闘では空のまま。
+	std::vector<float> rubble_hp, rubble_armor;
+	int rubble_struck(const Unit &source, int cell, int profile) const;    // cell で止められた弾が削る瓦礫（いなければ −1）
+	template <class F> float rubble_guarded(Unit &o, F damage);           // 瓦礫の守りでダメージの式を使う
+	void wear_rubble(int id, float damage);                                // 削る（0 になったら止めるマスを消す）
+	void wear_stopping_rubble(Unit &source, int cell, int profile, bool impact_only);   // 止めた瓦礫をふつうの式で削る
+	void blast_wears_rubble(Unit &source, int profile, Vec2 center, float radius, int layer, int forced);
 	// 止められた弾が爆発する所：止まった所から少しだけ手前（撃った側）。物のマスの外・手前の側に置く。
 	static constexpr double SHOT_STOP_BACK = 0.05;
 	double shot_eye_at(Vec2 origin, const Unit &source) const;
@@ -1601,7 +1622,9 @@ private:
 	float prepare_projectile_grid();
 	static constexpr int SPLASH_SEARCH = -2;   // area_victims：当てるのではなく次の相手を探す
 	bool splash_hits(const Unit &source, const Unit &target, int profile) const;
-	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims, int profile = SPLASH_SEARCH);
+	// layer：爆発の面の手がかり（blast_layer。−1＝撃った人の面）。当てる相手を集めるときだけ、壁の向こうを外す（blast_reaches）。
+	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims, int profile = SPLASH_SEARCH,
+			int layer = -1);
 	void advance_piercing_shots();
 	InstantBeam make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const;
 	void launch_instant_beam(const Unit &source, const UnitType &type, int profile);
@@ -1624,7 +1647,8 @@ private:
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
 	void advance_arc_shots();
-	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius, int struck = -1);
+	// layer：爆発の面の手がかり（blast_layer。−1＝撃った人の面）。worn：必ず削る瓦礫（山なりの弾を止めた瓦礫。−1＝無し）。
+	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius, int struck = -1, int layer = -1, int worn = -1);
 	void advance_ground_fields();
 	void resolve_ally_heals(const SkillCastGate &casts, const std::vector<int> &locked_support = {});
 	// #1792：target の欄を書いた回復の技。選んだ人のうち傷のある人を回復する。回復できたら真。

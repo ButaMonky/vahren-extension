@@ -3,6 +3,7 @@ extends RefCounted
 #   材質は記録で、「材質に合わせる」を押すと燃えるか・固さを材質の目安にそろえる。
 #   遮蔽（cover）は戦闘で効く（#3118。物の後ろ・中にいる兵への遠くからの攻撃を減らす。壊れると守らない）。
 #   火の広がり（fire_spread）は燃え移りに効く（#3119）。
+#   瓦礫の体力（broken の rubble_hp、#3117 の続き）は「壊れた後」の欄に出す（rubble_field）。
 
 const Signs := preload("res://scripts/object_signs.gd")
 const MATERIALS := [["決めない", ""], ["木", "wood"], ["石", "stone"], ["金属", "metal"], ["布", "cloth"], ["土", "earth"], ["ガラス", "glass"]]
@@ -59,6 +60,21 @@ func build(form: VBoxContainer) -> void:
 		if int(v) <= 0: maker._drop("fire_spread")
 		else: maker._put("fire_spread", int(v)))
 	_sign_fields(form)
+
+
+# 壊れた後の欄：瓦礫の体力（定義の broken.rubble_hp）。壊れた後も弾を止める瓦礫が、止めた弾で削れて通れるようになるまでの体力。0 で欄を消す
+func rubble_field() -> void:
+	var broken: Dictionary = maker.draft.get("broken", {}) if maker.draft.get("broken") is Dictionary else {}
+	maker._number("ObjectMakerRubbleHp", "瓦礫の体力（弾を止める瓦礫が削れて通れるようになるまで。0 で削れない）",
+		float(broken.get("rubble_hp", 0)), 0, 99999, set_rubble_hp)
+
+
+func set_rubble_hp(v: float) -> void:
+	var b: Dictionary = (maker.draft.get("broken", {}) as Dictionary).duplicate() if maker.draft.get("broken") is Dictionary else {}
+	if int(v) <= 0: b.erase("rubble_hp")
+	else: b["rubble_hp"] = int(v)
+	if b.is_empty(): maker._drop("broken")
+	else: maker._put("broken", b)
 
 
 func _text(node_name: String, caption: String, key: String) -> void:

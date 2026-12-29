@@ -76,6 +76,7 @@ void BattleNative::add_hazard(const Dictionary &h) {
 	Vector2 p = h.get("push", Vector2());
 	z.push = vx::Vec2(p.x, p.y);
 	z.hit_fly = (bool)h.get("hit_fly", false);
+	z.walls = (bool)h.get("walls", false);   // 爆風として壁を越えない（物の爆発 break_blast、#3117 の続き）
 	// 流されている間の歩き（#818）："none"（既定）・"weaken"（walk_scale 倍に弱まる）・"carry"（自分で歩けない）。
 	const String sweep = h.get("sweep", "none");
 	z.sweep = sweep == "carry" ? vx::SWEEP_CARRY : (sweep == "weaken" ? vx::SWEEP_WEAKEN : vx::SWEEP_NONE);

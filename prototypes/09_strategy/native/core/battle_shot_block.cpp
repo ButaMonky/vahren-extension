@@ -42,6 +42,26 @@
 //   原作式の弾は止まった所で当たったものとして当たりの道を通る（当たりで出る次の部品・next_last の爆発など。classic_core.cpp の stop_hit）。
 //   どれも弾が止められたときだけ動くので、止める物も下を通れる橋も無い地図では何も変わらない。
 //
+// 爆風は壁を越えない（#3117 の続き。blast_reaches）：範囲の当たり（Ex の範囲の技・山なりの弾の着弾 resolve_area_impact、
+//   追いかける弾の巻き込み impact_radius と地面の効果の当たり area_victims、原作式の爆発・投げる弾などの当たり ClassicBridge::victims
+//   （まっすぐ飛ぶ矢は除く。classic_blast）、
+//   物の爆発 break_blast の当たり判定 hazard_hits）は、円・四角の中にいても、爆発の中心から相手への線が物・橋の板に
+//   遮られたら当たらない。線の決め方はまっすぐ飛ぶ弾と同じ（shot_block_distance）：
+//   ・線の高さは「中心のマスの立つ面の高さ＋SHOT_EYE」から「相手の立つ面の高さ＋SHOT_EYE」へ。中心のマスと相手のマスは調べない。
+//   ・止めたマスがその相手（体力のある物）のマスなら届く（長い城壁の端で爆発しても、その城壁には当たる）。
+//     弾を止めた物（struck）にも今までどおり必ず当たる。
+//   ・爆発の面（blast_layer）：中心が下を通れる橋のマスでなければ 0。橋のマスなら、手がかり（撃った人・当たった相手の lv）が
+//     橋の下（2）なら 2、ほかは橋の上（1）。山なりの弾の着弾は上から落ちるので 1。橋の上（1）と下（2）の間は届かない（deck_between）。
+//   ・どれも、止める物も下を通れる橋も無い地図では呼ばない（今までと同じ道・同じ重さ・同じ結果）。
+//   次の相手を探すだけのとき（連鎖の飛び移り・子の弾の相手探し SPLASH_SEARCH）は見ない。
+//
+// 瓦礫の体力（#3117 の続き、rubble_hp）：壊れた後も弾を止める瓦礫（定義の broken・states の broken／burnt に blocks_shots）に
+//   rubble_hp を書くと、その瓦礫は止めた弾で削れる。止められた弾は、生きている物に当たるときと同じ式（attack・原作式の当たり）で、
+//   守りだけを瓦礫の守り（broken の armor。書かなければ 0）にしてダメージを出し、瓦礫の体力から引く。0 になったら、
+//   その物が持ち主のマス（shot_owner）の止める値を 0 にする（弾が通る。絵はそのまま）。GDScript は rubble_left を見て
+//   置いた物に rubble_cleared を付け、物の値を送り直す。当たるかの決まりは物に当てるときと同じ（味方の瓦礫は friendly_fire、
+//   原作式は attack_us）。範囲の当たり（resolve_area_impact）も円の中・線の届く瓦礫を削る。rubble_hp の無い瓦礫は今までどおり何も受けない。
+//
 // CPU の狙い（Ex の動き方、battle_tactics_ex.cpp）：遠くへ撃つ兵は、狙いを決めるとき（敵を探し直す刻みだけ）に
 //   相手までの線を1本見る。止まるなら、線の通る次に近い敵を狙う（近い順に AIM_LINE_TRIES 人まで線を見る）。
 //   いなければ狙わずに部隊と一緒に進む。複数の技を持つ兵・原作式の技の兵も、線を見る技をまとめて見る（aim_lines）。
@@ -78,10 +98,130 @@ int Battle::shot_struck(const Unit &source, int cell, int profile) const {
 	return o.fixed && splash_hits(source, o, profile) ? id : -1;
 }
 
-// 止められた弾のふつうの当たりを、止めた物に与える（物がいなければ何もしない）。
+// 止められた弾のふつうの当たりを、止めた物に与える（物がいなければ、止めた瓦礫を削る。どちらも無ければ何もしない）。
 void Battle::hit_stopping_object(Unit &source, int cell, int profile, bool impact_only) {
 	const int id = shot_struck(source, cell, profile);
 	if (id >= 0) attack(source, units[id], impact_only, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+	else if (!rubble_hp.empty()) wear_stopping_rubble(source, cell, profile, impact_only);
+}
+
+// ---- 爆風は壁を越えない（決まりはファイルの頭） ----
+
+int Battle::blast_layer(Vec2 center, int hint) const {
+	if (!has_under()) return 0;
+	const int c = cidx(center);
+	return under_of[c] < 0 ? 0 : (hint == 2 ? 2 : 1);
+}
+
+bool Battle::blast_reaches(Vec2 center, int layer, const Unit &o) const {
+	if (deck_between(layer, o)) return false;   // 橋の上と下の間には板がある
+	const int from = cidx(center), to = cidx(o.pos);
+	if (from == to) return true;
+	const Vec2 delta = o.pos - center;
+	const double length = delta.length();
+	if (!(length > 0)) return true;
+	const double eye = (layer == 2 ? under_h[under_of[from]] : hts[from]) + SHOT_EYE;
+	const bool deck = has_under() && (layer == 2 || o.lv == 2);
+	int cell = -1;
+	const double stop = shot_block_distance(center, delta / (float)length, length, eye, floor_h(o, to) + SHOT_EYE, 1, to, deck, &cell);
+	if (!(stop < length)) return true;
+	// 止めたのが相手の物そのもの（その物が持ち主のマス）なら届く
+	return o.fixed && cell >= 0 && cell < (int)shot_owner.size() && shot_owner[cell] == o.id;
+}
+
+void Battle::blast_filter(Vec2 center, int layer, std::vector<int> &victims) const {
+	size_t kept = 0;
+	for (int id : victims) {
+		if (blast_reaches(center, layer, units[id])) victims[kept++] = id;
+	}
+	victims.resize(kept);
+}
+
+// 原作式の弾の当たりが爆風の決まりを使うか：飛び道具として動く弾（剣・突撃・回復・召喚の光は除く）のうち、
+//   弾そのものが線で止まるまっすぐ飛ぶ弾（classic_shot_line が AIM_LINE_STRAIGHT、#3170）を除くもの。
+//   その場の爆発（速さ 0）・投げる弾（throw・arc）・落とす（drop）・振る（swing）・回る（circle）弾。
+//   まっすぐ飛ぶ矢の当たりは今までどおり（壁の角の近くで矢の四角が向こうの兵に触れても当たる）。
+bool Battle::classic_blast(const ClassicShot &shot, const ClassicPart &part) const {
+	return shot.summon_phase == 0 && part.func != CLASSIC_HEAL && (classic_moves_as_missile(part.func) || shot.plain)
+			&& classic_shot_line(shot, part) != AIM_LINE_STRAIGHT;
+}
+
+// ---- 瓦礫の体力（決まりはファイルの頭） ----
+
+void Battle::set_rubble(int unit, float hp, float armor) {
+	if (unit < 0 || unit >= (int)units.size()) return;
+	if (rubble_hp.size() < units.size()) {
+		rubble_hp.resize(units.size(), -1.0f);
+		rubble_armor.resize(units.size(), 0.0f);
+	}
+	rubble_hp[unit] = std::isfinite(hp) && hp > 0 ? hp : -1.0f;
+	rubble_armor[unit] = std::isfinite(armor) ? std::max(0.0f, armor) : 0.0f;
+}
+
+int Battle::rubble_struck(const Unit &source, int cell, int profile) const {
+	if (cell < 0 || cell >= (int)shot_owner.size() || cell >= (int)shot_block.size() || shot_block[cell] == 0) return -1;
+	const int id = shot_owner[cell];
+	if (id < 0 || id >= (int)rubble_hp.size() || !(rubble_hp[id] > 0) || units[id].alive || id == source.id) return -1;
+	const Unit &o = units[id];
+	if (o.team == source.team && types[profile < 0 ? source.type : profile].friendly_fire < 1) return -1;   // splash_hits と同じ
+	return id;
+}
+
+// 倒れた物のユニットの守りを、そのときだけ瓦礫の守りにして damage() を呼ぶ（ダメージの式は Ex・原作式とも今までのもの）。
+template <class F> float Battle::rubble_guarded(Unit &o, F damage) {
+	const UnitType &ot = types[o.type];
+	const float keep_def = o.stat_bonus[STAT_DEFENSE], keep_mag = o.stat_bonus[STAT_MAGDEF], keep_m = o.m_def;
+	const float armor = rubble_armor[o.id];
+	o.m_def = 0;
+	o.stat_bonus[STAT_DEFENSE] = 0;
+	o.stat_bonus[STAT_DEFENSE] = armor - unit_stat(o, ot, STAT_DEFENSE);
+	o.stat_bonus[STAT_MAGDEF] = 0;
+	o.stat_bonus[STAT_MAGDEF] = armor - unit_stat(o, ot, STAT_MAGDEF);
+	const float dmg = damage();
+	o.stat_bonus[STAT_DEFENSE] = keep_def;
+	o.stat_bonus[STAT_MAGDEF] = keep_mag;
+	o.m_def = keep_m;
+	return dmg;
+}
+
+void Battle::wear_rubble(int id, float damage) {
+	if (!(damage > 0) || !(rubble_hp[id] > 0)) return;
+	rubble_hp[id] -= damage;
+	if (rubble_hp[id] > 0) return;
+	rubble_hp[id] = 0.0f;   // 削れきった：この物が持ち主のマスは弾を止めない
+	for (size_t c = 0; c < shot_owner.size() && c < shot_block.size(); c++) {
+		if (shot_owner[c] == id) shot_block[c] = 0;
+	}
+}
+
+// 止めた瓦礫を、その物に当てたときと同じ式（attack と同じ高い所の補正・ダメージの式）で削る。
+void Battle::wear_stopping_rubble(Unit &source, int cell, int profile, bool impact_only) {
+	(void)impact_only;
+	const int id = rubble_struck(source, cell, profile);
+	if (id < 0) return;
+	Unit &o = units[id];
+	const UnitType &t = types[profile < 0 ? source.type : profile];
+	const int dh = std::clamp(source.h - o.h, 0, rules.high_ground_damage_max_steps);
+	const float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
+	wear_rubble(id, rubble_guarded(o, [&] { return combat().hit_damage(*this, source, o, t, 1.0f, high); }));
+}
+
+// 範囲の当たりが、円に触れて線の届く瓦礫（体力の残るもの）を削る。forced（止めた瓦礫）は円の外でも削る。番号の順。
+void Battle::blast_wears_rubble(Unit &source, int profile, Vec2 center, float radius, int layer, int forced) {
+	const UnitType &t = types[profile < 0 ? source.type : profile];
+	const bool walls = shot_lines_matter();
+	for (int id = 0; id < (int)rubble_hp.size(); id++) {
+		if (!(rubble_hp[id] > 0)) continue;
+		Unit &o = units[id];
+		if (o.alive || id == source.id || (o.team == source.team && t.friendly_fire < 1)) continue;
+		if (id != forced) {
+			const float extent = radius + o.radius;
+			if ((o.pos - center).length_sq() > extent * extent || (walls && !blast_reaches(center, layer, o))) continue;
+		}
+		const int dh = std::clamp(source.h - o.h, 0, rules.high_ground_damage_max_steps);
+		const float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
+		wear_rubble(id, rubble_guarded(o, [&] { return combat().hit_damage(*this, source, o, t, 1.0f, high); }));
+	}
 }
 
 // start から direction（長さ 1）の向きに length まで進む線が、物に止められる距離。止まらなければ無限大。
@@ -341,11 +481,21 @@ bool Battle::classic_shot_stopped(ClassicShot &shot, const ClassicPart &part, Ve
 	shot.pos = (from + direction * (float)std::max(0.0, stop - SHOT_STOP_BACK)) * CLASSIC_PX;
 	if (cell >= 0 && cell < (int)shot_owner.size() && part.func != CLASSIC_HEAL) {
 		const int id = shot_owner[cell];
-		if (id >= 0 && id < (int)units.size() && units[id].alive && units[id].fixed && id != shot.owner) {
+		const bool live = id >= 0 && id < (int)units.size() && units[id].alive && units[id].fixed;
+		const bool rubble = !live && id >= 0 && id < (int)rubble_hp.size() && rubble_hp[id] > 0 && shot_block[cell] != 0;
+		if ((live || rubble) && id != shot.owner) {
 			const Unit &o = units[id];
 			const int us = part.attack_us;   // ClassicBridge::victims と同じ（混乱の入れかえは乱数を引くので見ない）
 			const bool take = us == 0 ? o.team != shot.team : (us != 7 && ((((us & 1) != 0) == (o.team == shot.team)) || (us & 2) != 0));
-			if (take) struck = id;
+			if (take && live) struck = id;
+			// 瓦礫（倒れた物）：当たりを調べて当てる部品（stop_hit が strike するもの）なら、原作式の当たりと同じ式で削る
+			if (take && rubble && part.damage >= 0 && part.has_str && shot.owner >= 0 && shot.owner < (int)units.size()) {
+				Unit &u = units[shot.owner];
+				Unit &r = units[id];
+				const int dh = std::clamp(u.h - r.h, 0, rules.high_ground_damage_max_steps);
+				const float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
+				wear_rubble(id, rubble_guarded(r, [&] { return vt_damage_of(u, r, part.vt, part.range / CLASSIC_PX, 1.0f, true) * high; }));
+			}
 		}
 	}
 	return true;
