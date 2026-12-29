@@ -70,7 +70,7 @@ func run() -> void:
 	if "--pixels" in OS.get_cmdline_user_args():
 		await compare_pixels(view,cam,home,map)
 		return
-	var kinds=["off_pan","long","fog","aurora"]
+	var kinds=["off_pan","long","back","fog","aurora"]
 	var prev=Time.get_ticks_usec()
 	var acc=0.0
 	var elapsed=1./60.
@@ -79,7 +79,7 @@ func run() -> void:
 		if key=="fog":
 			view._weather_art=climate
 			climate.show()
-		sim.weather.setup("clear" if key in ["warm","off_pan","long"] else key)
+		sim.weather.setup("clear" if key in ["warm","off_pan","long","back"] else key)
 		var changes=[]
 		var times=[]
 		var logic=[]
@@ -109,6 +109,8 @@ func run() -> void:
 			var ms=(now-prev)*.001
 			prev=now
 			elapsed=minf(.25,ms*.001);acc=minf(.25,acc+elapsed)
+			# 遠方からの復帰と天候変更直後は定常区間と分けて残す。
+			if i==0: print("START ",key," ",ms)
 			if i>=4:
 				times.append(ms)
 				logic.append((mid-start)*.001)
