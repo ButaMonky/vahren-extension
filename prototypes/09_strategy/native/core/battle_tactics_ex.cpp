@@ -76,6 +76,7 @@ struct SquadTacticsEx final : SquadTactics {
 		}
 		// 遠くへ撃つ兵（#3117・#49）：一番近い敵への線が物・橋の板で止まるなら、線の通る次に近い敵にする（いなければ −1）。
 		//   複数の技を持つ兵・原作式の技の兵も、線を見る技をまとめて見る（aim_lines。battle_shot_block.cpp）。
+		//   線を止めたのが削れる瓦礫（体力の残る瓦礫）だけなら、線の通る敵より後に選ぶ（撃って瓦礫を削る）。
 		//   線を見るのは狙いを決めるこの時だけ。止める物も下を通れる橋も無い地図では今までと同じ探し方。
 		const int lines = b.shot_lines_matter() ? b.aim_lines(t) : 0;
 		const int tgt = lines != 0 ? b.nearest_clear_enemy(u, r, lines) : b.nearest_enemy(u, r);

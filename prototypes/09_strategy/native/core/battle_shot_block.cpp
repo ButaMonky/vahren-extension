@@ -58,13 +58,20 @@
 // 瓦礫の体力（#3117 の続き、rubble_hp）：壊れた後も弾を止める瓦礫（定義の broken・states の broken／burnt に blocks_shots）に
 //   rubble_hp を書くと、その瓦礫は止めた弾で削れる。止められた弾は、生きている物に当たるときと同じ式（attack・原作式の当たり）で、
 //   守りだけを瓦礫の守り（broken の armor。書かなければ 0）にしてダメージを出し、瓦礫の体力から引く。0 になったら、
-//   その物が持ち主のマス（shot_owner）の止める値を 0 にする（弾が通る。絵はそのまま）。GDScript は rubble_left を見て
+//   その物が持ち主のマス（shot_owner）の止める値を 0 にする（弾が通る。絵は表示側が変える：object_states.gd の view_state）。GDScript は rubble_left を見て
 //   置いた物に rubble_cleared を付け、物の値を送り直す。当たるかの決まりは物に当てるときと同じ（味方の瓦礫は friendly_fire、
 //   原作式は attack_us）。範囲の当たり（resolve_area_impact）も円の中・線の届く瓦礫を削る。rubble_hp の無い瓦礫は今までどおり何も受けない。
 //
 // CPU の狙い（Ex の動き方、battle_tactics_ex.cpp）：遠くへ撃つ兵は、狙いを決めるとき（敵を探し直す刻みだけ）に
 //   相手までの線を1本見る。止まるなら、線の通る次に近い敵を狙う（近い順に AIM_LINE_TRIES 人まで線を見る）。
 //   いなければ狙わずに部隊と一緒に進む。複数の技を持つ兵・原作式の技の兵も、線を見る技をまとめて見る（aim_lines）。
+//   瓦礫を削って通す（瓦礫の体力の続き）：線を止めたのが、その兵の弾で削れる瓦礫（体力の残る瓦礫）だけなら「撃てる」とし、
+//   線の通る敵より後に選ぶ（近い順の AIM_LINE_TRIES 人の中に線の通る敵がいなければ、その中で一番近い瓦礫越しの敵）。
+//   撃った弾は瓦礫に止められて瓦礫を削り、0 になると線が通る。体力の無い壁・生きている物（攻める目標の城壁など）・橋の板で
+//   止まる線は今までどおり撃たない。攻める目標の選び方（siege_ai.gd）は変えない。瓦礫の体力を入れていない戦闘は瓦礫を見ない。
+//
+// 景観物（木など）への物の爆発（break_blast）：GDScript の当たり判定（scenery.gd の add_hazard）も、walls の印があれば
+//   中心から景観物の足元への線を blast_reaches_point で見て、壁の向こうの景観物を外す。
 #include "battle_internal.h"
 
 namespace vx {
@@ -127,6 +134,18 @@ bool Battle::blast_reaches(Vec2 center, int layer, const Unit &o) const {
 	if (!(stop < length)) return true;
 	// 止めたのが相手の物そのもの（その物が持ち主のマス）なら届く
 	return o.fixed && cell >= 0 && cell < (int)shot_owner.size() && shot_owner[cell] == o.id;
+}
+
+// 中心から地面の点 point（景観物の足元など、ユニットでない物）に爆風が届くか。面 0 の相手として blast_reaches と同じ決まりで見る
+//   （爆発の面は 0 か 1 なので橋の板は見ない）。止める物も下を通れる橋も無い地図ではいつも届く。
+bool Battle::blast_reaches_point(Vec2 center, Vec2 point) const {
+	if (!shot_lines_matter()) return true;
+	const int from = cidx(center), to = cidx(point);
+	if (from == to) return true;
+	const Vec2 delta = point - center;
+	const double length = delta.length();
+	if (!(length > 0)) return true;
+	return !(shot_block_distance(center, delta / (float)length, length, hts[from] + SHOT_EYE, hts[to] + SHOT_EYE, 1, to) < length);
 }
 
 void Battle::blast_filter(Vec2 center, int layer, std::vector<int> &victims) const {
@@ -354,30 +373,97 @@ int Battle::aim_lines(const UnitType &t) const {
 }
 
 // u が o を撃ったとき、lines の線（aim_lines）がどれも物・橋の板に止められないか。
-//   まっすぐ飛ぶ弾は shot_line_stops（撃つ時と同じ決まり）、山なりの弾は高い物（ARC_SHOT_CLEARANCE 以上）だけで決める。
 bool Battle::aim_line_clear(const Unit &u, int lines, const Unit &o) const {
-	if ((lines & AIM_LINE_STRAIGHT) && shot_line_stops(u, o)) return false;
+	return aim_line_state(u, lines, o, false) == AIM_CLEAR;
+}
+
+// u の弾が cell で止まったとき、その瓦礫を削れるか（体力の残る瓦礫で、当たる決まりは止められた弾と同じ rubble_struck）。
+//   橋の下が関わる線（deck）の、下を通れる橋のマスは板なので瓦礫ではない。
+bool Battle::wearable_rubble_at(const Unit &u, int cell, bool deck) const {
+	if (cell < 0 || (deck && has_under() && under_of[cell] >= 0)) return false;
+	return rubble_struck(u, cell, -1) >= 0;
+}
+
+// 線が stop（start からの距離、止めたマス cell）で止められたとき、そこが u の弾で削れる瓦礫なら、そのマスの先から続きを見る。
+//   削れない物・橋の板で止まればその距離（start から）、最後まで瓦礫にしか止められなければ無限大。
+//   瓦礫のマスへ少しだけ入った所から見直す（shot_block_distance は start のマスを調べないので、その瓦礫は数えない）。
+double Battle::line_past_rubble(const Unit &u, Vec2 start, Vec2 direction, double length, double from_height, double to_height,
+		int min_height, int end_cell, bool deck, double stop, int cell) const {
+	const double infinity = std::numeric_limits<double>::infinity();
+	for (int guard = 0; guard < W + H && stop < infinity; guard++) {   // 1回ごとに1マスは進む
+		if (!wearable_rubble_at(u, cell, deck)) return stop;
+		const double offset = stop + 1e-4;
+		if (!(offset < length)) return infinity;
+		const double height = from_height + (to_height - from_height) * (offset / length);
+		int next = -1;
+		const double more = shot_block_distance(start + direction * (float)offset, direction, length - offset, height, to_height,
+				min_height, end_cell, deck, &next);
+		stop = more < infinity ? offset + more : infinity;
+		cell = next;
+	}
+	return stop;
+}
+
+// u が o を撃ったときの線の様子（AIM_CLEAR・AIM_RUBBLE・AIM_BLOCKED）。決まりは aim_line_clear と同じで、
+//   wear のときだけ、止めたのが u の弾で削れる瓦礫ならその先も見る（瓦礫の先がほかに止められなければ AIM_RUBBLE）。
+//   止まらない線・瓦礫でない物で止まる線は、最初の1本の線だけで決まる（瓦礫が無ければ今までと同じ手間）。
+int Battle::aim_line_state(const Unit &u, int lines, const Unit &o, bool wear) const {
+	const double infinity = std::numeric_limits<double>::infinity();
+	bool rubble = false;
+	if (lines & AIM_LINE_STRAIGHT) {
+		int cell = -1;
+		const double stop = shot_block_units(u, o, &cell);
+		if (stop < infinity) {
+			// shot_line_stops と同じ：橋の下が関わる線はどこで止まっても、ほかは相手の体より手前で止まれば止まる
+			const bool low = has_under() && (u.lv == 2 || o.lv == 2);
+			const double body = std::max(0.0f, u.pos.distance_to(o.pos) - o.radius);
+			if (low || stop < body) {
+				if (!wear || !wearable_rubble_at(u, cell, low)) return AIM_BLOCKED;
+				const int from_cell = cidx(u.pos), to_cell = cidx(o.pos);
+				const Vec2 delta = o.pos - u.pos;
+				const double length = delta.length();
+				const double rest = line_past_rubble(u, u.pos, delta / (float)length, length, floor_h(u, from_cell) + SHOT_EYE,
+						floor_h(o, to_cell) + SHOT_EYE, 1, to_cell, low, stop, cell);
+				if (rest < infinity && (low || rest < body)) return AIM_BLOCKED;
+				rubble = true;
+			}
+		}
+	}
 	if ((lines & AIM_LINE_ARC) && !shot_block.empty()) {
 		const Vec2 delta = o.pos - u.pos;
 		const double length = delta.length();
-		const double below = -1e9;   // arc_shot_blocked と同じ：線の高さは見ない
-		if (length > 0 && shot_block_distance(u.pos, delta / (float)length, length, below, below, ARC_SHOT_CLEARANCE, cidx(o.pos)) < length) {
-			return false;
+		if (length > 0) {
+			const double below = -1e9;   // arc_shot_blocked と同じ：線の高さは見ない
+			const Vec2 direction = delta / (float)length;
+			const int to_cell = cidx(o.pos);
+			int cell = -1;
+			const double stop = shot_block_distance(u.pos, direction, length, below, below, ARC_SHOT_CLEARANCE, to_cell, false, &cell);
+			if (stop < length) {
+				if (!wear || !wearable_rubble_at(u, cell, false)) return AIM_BLOCKED;
+				if (line_past_rubble(u, u.pos, direction, length, below, below, ARC_SHOT_CLEARANCE, to_cell, false, stop, cell) < length) {
+					return AIM_BLOCKED;
+				}
+				rubble = true;
+			}
 		}
 	}
-	return true;
+	return rubble ? AIM_RUBBLE : AIM_CLEAR;
 }
 
-// 半径 r の中で、lines の線が止められない一番近い敵。いなければ -1。
-//   近い順に AIM_LINE_TRIES 人まで（一番近い敵を含む）線を見て、通った所で終わる（壁の向こうに大勢いても全員は見ない）。
-//   一番近い敵の線が通れば nearest_enemy と同じ敵になる。
+// 半径 r の中で、lines の線が止められない一番近い敵。いなければ、線が削れる瓦礫にだけ止められる一番近い敵（瓦礫を撃って削る）。
+//   どちらもいなければ -1。近い順に AIM_LINE_TRIES 人まで（一番近い敵を含む）線を見て、線の通る敵が見つかった所で終わる。
+//   一番近い敵の線が通れば nearest_enemy と同じ敵になる。瓦礫の体力を入れていない戦闘（rubble_hp が空）は瓦礫を見ない。
 int Battle::nearest_clear_enemy(const Unit &u, float r, int lines) const {
 	int near[AIM_LINE_TRIES];
 	const int count = nearest_enemies(u, r, near, AIM_LINE_TRIES);
+	const bool wear = !rubble_hp.empty();
+	int worn = -1;
 	for (int k = 0; k < count; k++) {
-		if (aim_line_clear(u, lines, units[near[k]])) return near[k];
+		const int state = aim_line_state(u, lines, units[near[k]], wear && worn < 0);
+		if (state == AIM_CLEAR) return near[k];
+		if (state == AIM_RUBBLE) worn = near[k];
 	}
-	return -1;
+	return worn;
 }
 
 // nearest_enemy と同じ候補・同じ距離で、近い順（同じ距離なら番号の小さい順）に最大 n 人を out に入れる。入れた人数を返す。

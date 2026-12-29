@@ -319,7 +319,7 @@ func _blast(ob: Dictionary, def: Dictionary) -> void:
 	native_h.t0 = int(h.t0) - int(sim._rewound_ticks)
 	native_h.t1 = int(h.t1) - int(sim._rewound_ticks)
 	sim.native.add_hazard(native_h)
-	sim.scenery.add_hazard(h)
+	sim.scenery.add_hazard(h, sim.native)   # 景観物（木など）も壁の向こうには当たらない
 	sim.view_events.append({"type": "object_blast", "center": center, "radius": float(b.radius), "sound": String(def.get("blast_sound", ""))})
 	sim.rewind_cut("物の爆発")
 
@@ -333,15 +333,18 @@ func _start_rubble(s: Dictionary) -> void:
 	_rubble += 1
 
 
-# C++ が削りきった瓦礫に rubble_cleared を付け、物の値を送り直す（そのマスを弾が通る。絵はそのまま）
+# C++ が削りきった瓦礫に rubble_cleared を付け、物の値を送り直す（そのマスを弾が通る）。
+#   絵は表示側へ object_state（state "cleared"）で知らせて変える：定義の cleared_image があればその絵、無ければ描かない。
 func _step_rubble() -> void:
 	var cleared := false
-	for s: Dictionary in list:
+	for k in list.size():
+		var s: Dictionary = list[k]
 		if not s.get("rubble", false) or float(sim.native.rubble_left(int(s.unit))) != 0.0: continue
 		s.erase("rubble")
 		_rubble -= 1
 		(s.ob as Dictionary)["rubble_cleared"] = true
 		cleared = true
+		sim.view_events.append({"type": "object_state", "index": k, "state": "cleared", "map": sim.map})
 	if cleared:
 		ObjectShots.send(sim)
 		sim.rewind_cut("瓦礫が削れた")

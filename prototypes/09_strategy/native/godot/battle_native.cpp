@@ -120,6 +120,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_shot_owners", "owners"), &BattleNative::set_shot_owners);
 	ClassDB::bind_method(D_METHOD("set_rubble", "unit", "hp", "armor"), &BattleNative::set_rubble);
 	ClassDB::bind_method(D_METHOD("rubble_left", "unit"), &BattleNative::rubble_left);
+	ClassDB::bind_method(D_METHOD("blast_reaches_point", "center", "point"), &BattleNative::blast_reaches_point);
 	ClassDB::bind_method(D_METHOD("set_under_grid", "cells", "heights", "nm", "walk", "cost", "speed"), &BattleNative::set_under_grid);
 	ClassDB::bind_method(D_METHOD("get_under_count"), &BattleNative::get_under_count);
 	ClassDB::bind_method(D_METHOD("get_shots_blocked"), &BattleNative::get_shots_blocked);

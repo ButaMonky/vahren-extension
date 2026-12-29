@@ -19,6 +19,11 @@
 #   壁の向こうの兵は無傷。壁が無ければ向こうの兵も傷つく。
 # ・瓦礫の体力（broken の rubble_hp）：壊れた後も矢を止める瓦礫は、矢で削れて 0 になると矢を通す（その物に rubble_cleared、
 #   マスの値も 0）。rubble_hp が無ければ止め続ける。途中保存から戻しても同じ刻みに削れきる。
+# ・CPU（Ex の動き）の弓も瓦礫を削る（#3117 の続き）：壊れた後の瓦礫（rubble_hp）の向こうの敵を撃って削り、削れきったら当てる。
+#   削れきると表示側へ object_state（state "cleared"）を知らせる。瓦礫の体力が無ければ今までどおり撃たない（止められた弾 0）。
+# ・景観物（木）への物の爆発：壁の手前の樽が壊れて爆発すると、手前の木は傷つき、壁の向こうの木は無傷。壁が無ければ両方。
+# ・削りきった瓦礫の絵（broken の cleared_image）：定義を読むときに絵を読み込み、足元が無ければ絵の下の真ん中。
+#   燃え尽きた瓦礫は states.burnt の絵を先に見る。画面で描くか・消えるかは check_rubble_cleared_look.gd。
 extends SceneTree
 
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -27,6 +32,8 @@ const Sim := preload("res://scripts/battle_sim.gd")
 const ObjectShots := preload("res://scripts/object_shots.gd")
 const SquadAuthoring := preload("res://scripts/strategy/squad_authoring.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
+const ObjectStates := preload("res://scripts/object_states.gd")
+const TilesetRes := preload("res://scripts/tileset.gd")
 
 const BLUE := Vector2i(3, 6)
 const RED := Vector2i(8, 6)
@@ -62,6 +69,9 @@ func _initialize() -> void:
 	_check_stopped_blasts()
 	_check_blast_walls()
 	_check_rubble()
+	_check_ex_rubble()
+	_check_scenery_blast()
+	_check_cleared_art()
 	print("物が弾を止める・守る：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
@@ -83,6 +93,7 @@ func _defs() -> Dictionary:
 		"broken": {"height": 6, "blocks_shots": true, "rubble_hp": 30}}
 	defs.test_rubble_keeps = {"name": "削れない瓦礫の壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true, "hp": 50,
 		"broken": {"height": 6, "blocks_shots": true}}
+	defs.test_tree = {"name": "木", "cells": [[0, 0]], "passable": true, "hp": 50, "scenery": true}
 	return defs
 
 
@@ -327,6 +338,83 @@ func _check_rubble() -> void:
 	_check(keep.hits_before_break == 0 and keep.blue_hits + keep.red_hits == 0,
 		"瓦礫の体力が無ければ、壊れた後もずっと止める（後 %d 回）" % [keep.blue_hits + keep.red_hits])
 	_check_rubble_checkpoint()
+
+
+# CPU（Ex の動き。線を見て狙う）の弓兵どうしで、x=5 の列の壁を 30 刻みで壊す。壊れた後の瓦礫（体力 30）の向こうの敵を撃って
+#   削り、削れきったら当てる。瓦礫の体力が無ければ撃たない（壁に撃ち続けない）。
+func _check_ex_rubble() -> void:
+	var worn := _run(_wall("test_rubble_wall"), 400, 30)
+	var sim: Sim = worn.sim
+	var cleared: Array = []
+	for ob: Dictionary in sim.map.objects:
+		if bool(ob.get("rubble_cleared", false)): cleared.append(Vector2i(int(ob.x), int(ob.y)))
+	var told := sim.view_events.filter(func(e: Dictionary) -> bool: return String(e.get("type", "")) == "object_state" and String(e.get("state", "")) == "cleared")
+	_check(worn.hits_before_break == 0 and worn.blue_hits > 0 and worn.red_hits > 0 and cleared == [Vector2i(5, RED.y)],
+		"CPU の弓は瓦礫の向こうの敵を撃って瓦礫を削り、削れきったら当てる（壊れる前 %d・後 青へ %d・赤へ %d 回・削れた瓦礫 %s）"
+			% [worn.hits_before_break, worn.blue_hits, worn.red_hits, str(cleared)])
+	_check(told.size() == 1 and int(told[0].index) >= 0 and is_same(sim.structures.list[int(told[0].index)].ob, sim.map.objects[RED.y]),
+		"削れきったら表示側へ知らせる（object_state の cleared、%d 件）" % told.size())
+	var keep := _run(_wall("test_rubble_keeps"), 400, 30)
+	var keep_sim: Sim = keep.sim
+	var blocked := int(keep_sim.native.get_shots_blocked())
+	_check(keep.blue_hits + keep.red_hits == 0 and blocked == 0,
+		"瓦礫の体力が無ければ、CPU の弓は今までどおり撃たない（後 %d 回・止められた弾 %d）" % [keep.blue_hits + keep.red_hits, blocked])
+
+
+# 景観物（木）への物の爆発：火薬樽（4, 6）が壊れて半径 3 の爆発。手前の木（3, 7）・壁の向こうの木（6, 6）。
+func _scenery_blast_run(with_wall: bool) -> Array:
+	var objects: Array = _wall("test_shot_wall") if with_wall else []
+	objects.append({"id": "test_bomb", "x": 4, "y": 6})
+	objects.append({"id": "test_tree", "x": 3, "y": 7})
+	objects.append({"id": "test_tree", "x": 6, "y": 6})
+	var raw := BattleMap.blank_dict(16, 12)
+	raw.objects = objects
+	var map := BattleMap.new()
+	map.setup(raw, data.terrains, data.rules, _defs())
+	var stage := {"squads": [
+		{"team": 0, "leader": "soldier", "x": 14, "y": 1, "facing": [-1, 0], "troops": [], "hold": true},
+		{"team": 1, "leader": "soldier", "x": 14, "y": 10, "facing": [-1, 0], "troops": [], "hold": true},
+	]}
+	var sim := Sim.new()
+	sim.setup(map, stage, data.units, data.rules, 7, [], data.effects, data.move_types)
+	for t in 5: sim.step()
+	for st: Dictionary in sim.structures.list:
+		if String(st.ob.id) == "test_bomb": sim.native.adjust_unit_hp(st.unit, -1000.0)
+	for t in 20: sim.step()
+	var lost := [0.0, 0.0]
+	for item: Dictionary in sim.scenery.list:
+		var k := 0 if int(item.ob.x) == 3 else 1
+		lost[k] = float(item.max_hp) - float(item.hp)
+	return lost
+
+
+func _check_scenery_blast() -> void:
+	var open := _scenery_blast_run(false)
+	var walled := _scenery_blast_run(true)
+	_check(open[0] > 0.0 and open[1] > 0.0, "壁が無ければ樽の爆発は手前（%.1f）と向こう（%.1f）の木を傷つける" % [open[0], open[1]])
+	_check(walled[0] > 0.0 and walled[1] == 0.0, "壁の手前の樽の爆発は手前の木（%.1f）だけ傷つけ、壁の向こうの木（%.1f）は無傷" % [walled[0], walled[1]])
+
+
+# 削りきった瓦礫の絵の読み込みと選び方（ObjectStates.cleared_art・view_state・rubble_gone）
+func _check_cleared_art() -> void:
+	var def := {"foot": [1, 1], "broken": {"blocks_shots": true, "rubble_hp": 30, "cleared_image": "objects/street_lamp.png"}}
+	ObjectStates.load_images(def, "res://library/共通", TilesetRes.load_png)
+	var art := ObjectStates.cleared_art(def, false)
+	_check(art.size() == 2 and art[0] is Image and art[1] == Vector2((art[0] as Image).get_width() * 0.5, (art[0] as Image).get_height() - 2),
+		"削りきった絵を読み込み、足元が無ければ絵の下の真ん中")
+	def.broken["cleared_foot"] = [5, 7]
+	_check(ObjectStates.cleared_art(def, false)[1] == Vector2(5, 7), "足元（cleared_foot）を使う")
+	var ob := {"def": def, "state": "broken"}
+	_check(ObjectStates.view_state(ob) == "broken" and not ObjectStates.rubble_gone(ob), "削りきる前は壊れた姿")
+	ob["rubble_cleared"] = true
+	_check(ObjectStates.view_state(ob) == "cleared" and not ObjectStates.rubble_gone(ob) and ObjectStates.art_state(ob) == "broken",
+		"削りきると描く姿は cleared（性質の姿 art_state は broken のまま）")
+	var bare := {"def": {"broken": {"blocks_shots": true, "rubble_hp": 30}}, "state": "broken", "rubble_cleared": true}
+	_check(ObjectStates.rubble_gone(bare) and ObjectStates.view_state(bare) == "broken", "削りきった絵が無ければ描かない印")
+	var burnt_img := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+	var both := {"broken": {"_cleared_img": art[0]}, "states": {"burnt": {"_cleared_img": burnt_img}}}
+	_check(ObjectStates.cleared_art(both, true)[0] == burnt_img and ObjectStates.cleared_art(both, false)[0] == art[0],
+		"燃え尽きた瓦礫は states.burnt の絵を先に見る")
 
 
 # 途中保存：瓦礫が削れる途中で保存し、別の戦闘へ戻す。両方を同じだけ進めると、同じ刻みに削れきって矢が通る。

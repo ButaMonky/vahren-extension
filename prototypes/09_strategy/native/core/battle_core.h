@@ -1129,6 +1129,8 @@ public:
 	//   rubble_left は残り（−1＝瓦礫でない、0＝削れきって弾を通す）。
 	void set_rubble(int unit, float hp, float armor);
 	float rubble_left(int unit) const { return unit >= 0 && unit < (int)rubble_hp.size() ? rubble_hp[unit] : -1.0f; }
+	// 物の爆発が中心から地面の点（景観物の足元など、ユニットでない物）に壁を越えずに届くか（scripts/scenery.gd が使う。決まりは battle_shot_block.cpp）
+	bool blast_reaches_point(Vec2 center, Vec2 point) const;
 	// 橋の上と下の足場（#49）：下を通れる橋のマスの「下の面」を丸ごと入れ替える（scripts/object_under.gd が作る）。
 	//   cells：マス番号、heights：下の面の高さ、nm：動き方の数（2＋追加の動き方）、
 	//   walk・cost・speed：マス×動き方の並び（マス k・動き方 mt の値は [k * nm + mt]）。
@@ -1437,6 +1439,13 @@ private:
 	int profile_aim_line(const UnitType &t) const;   // 1つの技の型が見る線（見ないなら 0）
 	int aim_lines(const UnitType &t) const;          // 兵の技（自分の技＋ほかの技・原作式の技も）が見る線を合わせたもの
 	bool aim_line_clear(const Unit &u, int lines, const Unit &o) const;
+	// 狙いの線の様子：AIM_CLEAR 止まらない・AIM_RUBBLE 削れる瓦礫（体力の残る瓦礫）だけに止められる・AIM_BLOCKED ほかに止められる。
+	//   wear が偽なら瓦礫を見ない（AIM_RUBBLE を返さない）。
+	static constexpr int AIM_CLEAR = 0, AIM_RUBBLE = 1, AIM_BLOCKED = 2;
+	int aim_line_state(const Unit &u, int lines, const Unit &o, bool wear) const;
+	bool wearable_rubble_at(const Unit &u, int cell, bool deck) const;   // cell で止まった u の弾が瓦礫を削れるか
+	double line_past_rubble(const Unit &u, Vec2 start, Vec2 direction, double length, double from_height, double to_height,
+			int min_height, int end_cell, bool deck, double stop, int cell) const;   // 削れる瓦礫の先から続きを見る
 	int nearest_clear_enemy(const Unit &u, float r, int lines) const;
 	// 撃った時の面が layer の弾が、相手 o に当たらないか（橋の下から撃った弾は橋の上の兵に、橋の上からは橋の下の兵に当たらない）
 	static bool deck_between(int layer, const Unit &o) { return (layer | o.lv) == 3; }

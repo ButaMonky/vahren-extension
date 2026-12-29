@@ -81,4 +81,37 @@ func _initialize() -> void:
 	check("0 で瓦礫の体力の欄を消す（壊れた後のほかの欄は残る）", not maker.draft.broken.has("rubble_hp") and maker.draft.broken.has("height"))
 	check("壊れた後も弾を止めるのに瓦礫の体力が無ければ案内（info）", maker.current_problems().any(func(p):
 		return String(p.level) == "info" and String(p.text).contains("ずっと止め続けます")))
+	# 削り切った瓦礫の絵（壊れた後の欄、broken.cleared_image・cleared_foot。#3117 の続き）
+	await settle()
+	var pick: Button = maker.find_child("ObjectMakerRubbleClearedImage", true, false)
+	var shown: Label = maker.find_child("ObjectMakerRubbleClearedPath", true, false)
+	check("壊れた後の欄に削り切った瓦礫の絵がある（はじめは無し・外すボタンも無い）", pick != null and shown != null and shown.text == "（なし）"
+		and maker.find_child("ObjectMakerRubbleClearedClear", true, false) == null)
+	check("削り切った瓦礫の絵を取り込む", maker.combat_section.import_cleared_image("res://library/共通/objects/street_lamp.png"))
+	await settle()
+	var file := lib.path_join(maker.world).path_join("objects/town_house_red_cleared.png")
+	check("絵を世界のフォルダに写し、broken に入れる（足元は絵の下の真ん中）", FileAccess.file_exists(file)
+		and String(maker.draft.broken.cleared_image) == "objects/town_house_red_cleared.png" and _point(maker.draft.broken.cleared_foot) == Vector2(10, 46)
+		and maker.draft.broken.has("height"))
+	var foot_x: Range = maker.find_child("ObjectMakerRubbleClearedFootX", true, false)
+	check("取り込むと足元の欄と外すボタンが出る", foot_x != null and maker.find_child("ObjectMakerRubbleClearedClear", true, false) != null)
+	foot_x.value = 7
+	check("足元（横）を直す", _point(maker.draft.broken.cleared_foot) == Vector2(7, 46))
+	check("削り切った瓦礫の絵を保存できる", maker.save_current())
+	maker.draft.broken.erase("cleared_image")   # 保存した定義から読み直すことを確かめる
+	maker.select_object("town_house_red")
+	await settle()
+	var again: Label = maker.find_child("ObjectMakerRubbleClearedPath", true, false)
+	check("読み直しても削り切った瓦礫の絵が出る", again != null and again.text == "objects/town_house_red_cleared.png"
+		and _point(maker.draft.broken.cleared_foot) == Vector2(7, 46))
+	check("新しい知らせは出ない（検査は増やさない）", not maker.current_problems().any(func(p): return String(p.text).contains("削り切")))
+	maker.combat_section.clear_cleared_image()
+	await settle()
+	check("絵を外すと欄から消える（壊れた後のほかの欄は残る）", not maker.draft.broken.has("cleared_image") and not maker.draft.broken.has("cleared_foot")
+		and maker.draft.broken.has("height") and (maker.find_child("ObjectMakerRubbleClearedPath", true, false) as Label).text == "（なし）")
 	await finish("物の戦いの欄と看板")
+
+
+# 足元の [横, 縦]（保存して読み直すと小数になる）を点にする
+static func _point(v: Variant) -> Vector2:
+	return Vector2(float(v[0]), float(v[1])) if v is Array and (v as Array).size() >= 2 else Vector2(-1, -1)
