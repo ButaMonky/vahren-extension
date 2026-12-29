@@ -2371,6 +2371,10 @@ func _add_statics() -> void:
 			at = rect.position
 		else:
 			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
+		# 地面の自動装飾を、先に描かれる橋板の上に生やさない。
+		var tile := Vector2i(floori(p.x), floori(p.y))
+		if sim.map.in_bounds(tile) and sim.map.obj_walk[sim.map.idx(tile)] != 0:
+			continue
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	var under_mark: bool = batcher.has_method("set_last_static_under")
 	for ob in sim.map.objects:
