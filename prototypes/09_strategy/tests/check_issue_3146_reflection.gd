@@ -96,6 +96,31 @@ func run():
 	var house := await shot()
 	print("HOUSE ",layer._reflection_base(im,Vector2(20,40),0.5),house.get_used_rect(),house.get_pixel(47,54),house.get_pixel(64,54),house.get_pixel(80,54))
 	check(house.get_pixel(47,54).a>0 and house.get_pixel(64,54).a==0 and house.get_pixel(80,54).a>0,"まとめ絵差替えと左右の壁")
+	# 緑の天板は映さず、赤い側面だけが手前に接する。
+	var deck := Image.create_empty(64,40,false,Image.FORMAT_RGBA8)
+	deck.fill(Color.GREEN)
+	deck.fill_rect(Rect2i(0,36,64,4),Color.RED)
+	var footprint := [[0,0],[0,1],[1,0],[1,1]]
+	var props := {"cells":footprint,"walkable":true,"height":2}
+	check(layer._deck_band(deck,props)>0 and layer._deck_band(deck,{"cells":footprint})==0,"歩行床と建物の分離")
+	m.object_defs = {"platform":props}
+	state._obj_slot = {"platform":0}
+	state._obj_img = {"platform":deck}
+	state._reflection_feet = [Vector2(32,40)]
+	state._atlas = ImageTexture.create_from_image(deck)
+	mm.set_instance_transform_2d(0,Transform2D(Vector2(64,0),Vector2(0,40),Vector2(32,20)))
+	var reflection := await shot()
+	check(reflection.get_pixel(64,60).r>0.4 and reflection.get_used_rect().end.y<=63,"側面の厚み")
+	var green := 0
+	for x in 128:
+		for y in 128:
+			if reflection.get_pixel(x,y).g>0.01: green+=1
+	check(green==0,"天板の映り込みなし")
+	props.anim = "floating"
+	state._obj_slot = {"@anim/floating/1":0}
+	state._obj_img = {"@anim/floating/1":deck}
+	state._atlas = ImageTexture.create_from_image(deck)
+	check((await shot()).get_data()==reflection.get_data(),"揺れる床のコマも同じ側面")
 	m.terrain_defs.mirror.reflection = "none"
 	layer.changed([Vector2i(3,3)])
 	check(not (await shot()).get_used_rect().has_area(),"反射定義の差替え")
