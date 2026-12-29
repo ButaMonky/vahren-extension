@@ -191,6 +191,14 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	_append_active_gimmicks()
 
 
+# 初期天候の標準台本だけを識別する。技で天候が変わっても開始時の判定を使う。
+static func native_precipitation(data: Dictionary, initial: String) -> bool:
+	if initial not in ["rain","snow","storm"]: return false
+	var path := "res://data/gimmicks/weather_%s.json" % initial
+	if not FileAccess.file_exists(path): return false
+	return data == JSON.parse_string(FileAccess.get_file_as_string(path))
+
+
 # 戦闘開始後に条件を満たした台本も、再生中の台本を残したまま表示に加える。
 func _append_active_gimmicks() -> void:
 	while _seen_gimmicks < runner.gimmicks.size():
@@ -209,6 +217,9 @@ func _append_active_gimmicks() -> void:
 			var it := {"g": start, "tr": tr}
 			match String(tr["type"]):
 				"rain":
+					# 音、雷、独自台本、編集用の下見は従来どおり。
+					if not timeline_preview and view != null and view.get("_weather_art") != null:
+						if native_precipitation(g.data, str(sim._weather_start.get("kind",""))): continue
 					var kind := "snow" if tr.get("kind", "rain") == "snow" else "rain"
 					it["weather"] = kind
 					if not _weather.has(kind): _weather[kind] = _make_rain(kind)

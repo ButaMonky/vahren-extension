@@ -1,6 +1,7 @@
 // GDExtension の入り口。Godot が .dll / .so を読み込んだときに、BattleNative を登録する。
 #include "battle_native.h"
 #include "sprite_batch.h"
+#include "weather_field.h"
 #include "terrain_native.h"
 #include "paint_native.h"
 #include "layer_native.h"
@@ -20,6 +21,7 @@ static void initialize_battle_module(ModuleInitializationLevel p_level) {
 	}
 	GDREGISTER_CLASS(BattleNative);
 	GDREGISTER_CLASS(SpriteBatcher);
+	GDREGISTER_CLASS(WeatherField);
 	GDREGISTER_CLASS(TerrainNative);
 	GDREGISTER_CLASS(PaintNative);
 	GDREGISTER_CLASS(LayerNative);
