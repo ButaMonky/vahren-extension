@@ -2457,7 +2457,7 @@ func _add_statics() -> void:
 			batcher.set_last_static_order(minf(depth, deck_depth - 0.1))
 		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵より手前の板の所だけが影絵になる（sprite_batch.cpp の sort_under）。
 		# 深度の絵には draw_object_depth が画素ごとの奥行きで書く。いちばん手前は占めるマスの手前の角 x1 + y1
-		if under_mark and ObjectUnder.object_clearance(ob) >= 0:
+		if under_mark and ObjectUnder.has_under_cell(sim.map, ob):
 			_has_under_deck = true
 			var cells_rect := _cells_rect(ob)
 			batcher.set_last_static_under(cells_rect, float(cells_rect.end.x + cells_rect.end.y))
@@ -3077,7 +3077,8 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
 			continue
-		var plane: Variant = _under_deck_depth_color(ob, p) if ObjectUnder.object_clearance(ob) >= 0 else null
+		# 下を通れる板（下の面のあるマスがある物。橋下の描画順と同じ判定、#3174）だけ画素ごとの奥行きで書く
+		var plane: Variant = _under_deck_depth_color(ob, p) if ObjectUnder.has_under_cell(sim.map, ob) else null
 		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob), ob, plane])
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	var dm := canvas.material as ShaderMaterial

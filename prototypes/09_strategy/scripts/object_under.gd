@@ -33,18 +33,29 @@ static func object_clearance(ob: Dictionary) -> int:
 	return clearance_of(BattleMap.obj_props(ob).get("under"))
 
 
+# 通行と描画で同じ足場を判定する。描画では最初の1マスで終了する。
+static func has_under_cell(map: BattleMap, ob: Dictionary) -> bool:
+	return _collect_under(map, ob, {}, true)
+
+
+static func _collect_under(map: BattleMap, ob: Dictionary, seen: Dictionary, first_only: bool) -> bool:
+	var clearance := object_clearance(ob)
+	if clearance < 0: return false
+	for e: Array in map.object_footprint(ob):
+		var c: Vector2i = e[0]
+		if String(e[1]) != "walk" or not map.in_bounds(c): continue
+		var i := map.idx(c)
+		if i < map.obj_walk.size() and map.obj_walk[i] == 1 and map.obj_add[i] >= clearance:
+			if first_only: return true
+			seen[i] = true
+	return false
+
+
 # 下の面のあるマスの番号の一覧（昇順）。物の無い地図ではすぐ空を返す
 static func under_cells(map: BattleMap) -> PackedInt32Array:
 	var seen := {}
 	for ob: Dictionary in map.objects:
-		var clearance := object_clearance(ob)
-		if clearance < 0: continue
-		for e: Array in map.object_footprint(ob):
-			var c: Vector2i = e[0]
-			if String(e[1]) != "walk" or not map.in_bounds(c): continue
-			var i := map.idx(c)
-			if i < map.obj_walk.size() and map.obj_walk[i] == 1 and map.obj_add[i] >= clearance:
-				seen[i] = true
+		_collect_under(map, ob, seen, false)
 	var out := PackedInt32Array(seen.keys())
 	out.sort()
 	return out
