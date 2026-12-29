@@ -161,7 +161,7 @@ func _deck_band(im: Image, props: Dictionary) -> float:
 	var walk := bool(props.get("walkable",false))
 	if not walk and not props.get("passable",false): return 0.0
 	var cells: Array = props.get("cells",[])
-	if cells.size()<4 or im.get_height()>im.get_width()*0.81: return 0.0
+	if cells.size()<4 or (not walk and im.get_height()>im.get_width()*0.81): return 0.0
 	var lo := Vector2i(100000,100000)
 	var hi := -lo
 	for c in cells:
@@ -175,15 +175,9 @@ func _deck_band(im: Image, props: Dictionary) -> float:
 	if absf(im.get_width()-width)>width*0.22: return 0.0
 	return clampf(float(props.get("height",2))*1.4,2.0,minf(10.0,im.get_height()*0.10))
 
-func _deck_edges(im: Image, band: float, edges: PackedVector2Array) -> void:
-	for x in im.get_width():
-		var y := im.get_height()
-		while y>0 and im.get_pixel(x,y-1).a<0.5: y-=1
-		edges.append(Vector2(y,band))
+const Structure := preload("res://scripts/reflection_structure.gd")
 
 
-# まとめ絵が変わった時だけ、画像の左上座標から接地線を引く小さな表を作る。
-# スプライトの並びや登録番号は変更しない。
 func _bind_reflection_planes(mat: ShaderMaterial) -> void:
 	var atlas: Texture2D = view._atlas
 	if atlas == null or atlas.get_instance_id() == _reflection_atlas_id: return
@@ -199,7 +193,7 @@ func _bind_reflection_planes(mat: ShaderMaterial) -> void:
 			owners[clip] = {}
 		else:
 			owners[clip] = props
-	var edges := PackedVector2Array()
+	var edges := PackedColorArray()
 	var active := {}
 	var ratio: float = float(view.ts.tile_h)/view.ts.tile_w
 	for slot in view._reflection_feet.size():
@@ -215,17 +209,20 @@ func _bind_reflection_planes(mat: ShaderMaterial) -> void:
 		if im != null and not im.is_empty() and not im.is_compressed():
 			var props: Dictionary = owners.get(key.get_base_dir().trim_prefix("@anim/"),{}) if key.begins_with("@anim/") else def
 			var band := _deck_band(im,props)
-			if band>0:
+			var columns := Structure.columns(im,props,ratio,band)
+			if not columns.is_empty():
 				decks[slot] = edges.size()
-				_deck_edges(im,band,edges)
-				line = Vector3(line.x,line.y,ratio)
+				edges.append_array(columns)
+				var offset := Structure.rail_offset(columns) if band>0 else 0.0
+				if band>0 and im.get_height()>im.get_width()*0.81: offset = -1.0
+				line = Vector3(line.x,line.y,offset)
 		if line.y>0 and line.y<=im.get_height(): entries[slot] = line
 	_lines = active
 	var count := nearest_po2(maxi(16,entries.size()*4))
 	var table_rows := ceili(count/512.0)
 	var rows := Image.create_empty(1024,table_rows+ceili(edges.size()/1024.0),false,Image.FORMAT_RGBAF)
 	for i in edges.size():
-		rows.set_pixel(i%1024,table_rows+(i>>10),Color(edges[i].x,edges[i].y,0,1))
+		rows.set_pixel(i%1024,table_rows+(i>>10),edges[i])
 	var longest := 0
 	for slot: int in entries:
 		if slot>=view._reflection_uv.size(): continue

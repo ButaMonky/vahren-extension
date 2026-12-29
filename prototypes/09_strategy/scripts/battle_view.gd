@@ -46,6 +46,8 @@ var anim_time := 0.0
 
 const Glint = preload("res://scripts/glint_effect.gd")
 var _glints: Glint
+const Festival = preload("res://scripts/festival_fireworks.gd")
+var _festival: Festival
 
 
 # 光は通常絵の明るい面だけに載せ、反射・影の入力画像には加えない。
@@ -1600,6 +1602,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_glints = Glint.new()
 	_glints.z_index = 1
 	add_child(_glints)
+	_festival = null
+	if sim.map.name == "河川敷の花火大会・双葉川大橋" and sim.map.objects.any(Festival.is_site):
+		_festival = Festival.new()
+		_festival.z_index = 2
+		add_child(_festival)
 	_falls_root = Node2D.new()
 	add_child(_falls_root)
 	_fall_nodes.clear()
@@ -1891,7 +1898,11 @@ func inherit_batch_assets(previous) -> void:
 	_loop_clips = previous._loop_clips.duplicate()
 	_rig_view.inherit_atlas(previous._rig_view)
 
+var _bridge_rail := preload("res://scripts/bridge_rail.gd").new()
+
+
 func _build_batch() -> void:
+	_bridge_rail.clear()
 	_build_batch_sprites()
 	_sync_object_lights()
 
@@ -2321,8 +2332,37 @@ func _object_render_anchor(ob: Dictionary) -> Vector2:
 	return Vector2(float(ob.x) + float(anchor[0]) + float(ob.dx), float(ob.y) + float(anchor[1]) + float(ob.dy))
 
 
+# 広い一枚絵の歩行床は、手前の画像基準点で比較すると上の兵まで隠す。
+# 実際の占有マスの奥端を、描画順と遮蔽判定に共通で使う。単独マスは従来どおり。
+func _deck_depth(ob: Dictionary, props: Dictionary, anchor_depth: float) -> float:
+	if not props.get("walkable", false) or props.get("above", false) or sim.map.object_lift(ob) > 0:
+		return anchor_depth
+	# 通常の足場では座標配列の生成を省く。変形・欠損・向き別の足場は地図側で解決する。
+	if not ob.has("prefab_pose") and not ob.has("holes231") and not props.has("dirs") and not props.has("states"):
+		var offsets: Array = props.get("cells", [])
+		if offsets.size() < 2: return anchor_depth
+		var first := 1 << 30
+		for c in offsets:
+			first = mini(first, int(c[0]) + int(c[1]))
+		return minf(anchor_depth, float(ob.x + ob.y + first))
+	var cells: Array[Vector2i] = sim.map.object_cells(ob)
+	if cells.size() < 2: return anchor_depth
+	var back := anchor_depth
+	for cell in cells:
+		back = minf(back, float(cell.x + cell.y))
+	return back
+
+
+# 橋下がある地図の足場でだけ、同じ描画中の全兵の層を一度取得。
+var _has_under_deck := false
+var _foot_layers := PackedByteArray()
+var _foot_tick := -1
+
 func _add_statics() -> void:
+	_has_under_deck = false
+	_foot_tick = -1
 	_glints.begin_batch()
+	if _festival != null: _festival.sites.clear()
 	_leaf_bins.clear()
 	_leaf_extent = Vector2.ZERO
 	_has_looks = -1
@@ -2343,12 +2383,22 @@ func _add_statics() -> void:
 			at = rect.position
 		else:
 			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
+		# 地面の自動装飾を、先に描かれる橋板の上に生やさない。
+		var tile := Vector2i(floori(p.x), floori(p.y))
+		if sim.map.in_bounds(tile) and sim.map.obj_walk[sim.map.idx(tile)] != 0:
+			continue
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	var under_mark: bool = batcher.has_method("set_last_static_under")
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
 		if sim.map.hidden_in_editor(ob): continue   # エディターで隠している種類
 		var leaf_id := String(ob.id)
+		if _festival != null:
+			if Festival.placeholder(leaf_id): continue
+			if Festival.launcher(leaf_id) and not sim.map.hidden_in_editor(ob):
+				var origin := _object_render_anchor(ob)
+				var level := renderer.ground_at(origin.x, origin.y) + float(ob.base) + float(sim.map.object_lift(ob))
+				_festival.register_site(ob, world(origin.x, origin.y, level) - Vector2(0, float(ob.def.get("height", 8))))
 		if LeafFall.old_overlay(leaf_id): continue
 		var leaf_kind := LeafFall.species(leaf_id)
 		if leaf_kind != 0: _leaf_index(ob, leaf_kind)
@@ -2400,10 +2450,17 @@ func _add_statics() -> void:
 		var box := solid_box(ob)
 		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
 			batcher.set_last_static_order(box.x + box.y - 0.6)
-		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵に掛かる所だけが影絵になる（sprite_batch.cpp の sort_under）。
-		# 深度の絵には draw_object_depth が物の土台の奥行き p.x + p.y で書くので、同じ値を渡す
-		if under_mark and ObjectUnder.object_clearance(ob) >= 0:
-			batcher.set_last_static_under(_cells_rect(ob), p.x + p.y)
+		var deck_depth := p.x + p.y
+		if def.get("walkable", false) or def.has("states"):
+			deck_depth = _deck_depth(ob, sim.map.obj_props(ob), deck_depth)
+		if deck_depth < p.x + p.y and batcher.has_method("set_last_static_order"):
+			batcher.set_last_static_order(minf(depth, deck_depth - 0.1))
+		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵より手前の板の所だけが影絵になる（sprite_batch.cpp の sort_under）。
+		# 深度の絵には draw_object_depth が画素ごとの奥行きで書く。いちばん手前は占めるマスの手前の角 x1 + y1
+		if under_mark and ObjectUnder.has_under_cell(sim.map, ob):
+			_has_under_deck = true
+			var cells_rect := _cells_rect(ob)
+			batcher.set_last_static_under(cells_rect, float(cells_rect.end.x + cells_rect.end.y))
 		_add_sign_static(ob, p, depth, margin)
 	_glints.end_batch()
 	_add_child_statics()
@@ -2730,6 +2787,7 @@ func _break_key(clip_id: String, frame: int) -> String:
 
 
 func object_loop_active(ob: Dictionary) -> bool:
+	if _festival != null and Festival.placeholder(str(ob.get("id", ""))): return false
 	var leaf_id := String(ob.get("id", ""))
 	if LeafFall.old_overlay(leaf_id): return false
 	if leaf_id.begins_with("tr171_maple171_") and LeafFall.species(leaf_id) == 2 and _loop_id(ob) == "maple_fall_" + leaf_id: return false
@@ -2976,6 +3034,29 @@ func _make_fire(ob: Dictionary) -> Array:
 	return pair
 
 
+# 下を通れる橋の板（#49）を深度の絵に書くときの値（object_depth.gdshader の「板」の書き方）。
+# 画素ごとに、そこに見える板の上の面の地図の x + y を書く（手前の横の面の所はその面の奥行き）。
+# 橋の下の兵は、兵より手前の板の所だけが影絵になる（横や奥の板の所はふつうの色）。
+# 返り値の色：R・G = 手前の角の下位8ビット、B・A = 上の面の高さの段と上位ビット。書けない大きさなら null（今までの平らな奥行き）
+func _under_deck_depth_color(ob: Dictionary, p: Vector2) -> Variant:
+	var r := _cells_rect(ob)
+	var x1 := r.end.x
+	var y1 := r.end.y
+	var top := 0
+	var has_walk := false
+	for e: Array in sim.map.object_footprint(ob):
+		if String(e[1]) == "walk":
+			top = int(e[2]) if not has_walk else maxi(top, int(e[2]))
+			has_walk = true
+	if not has_walk: top = sim.map.object_height(ob)
+	var height := renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(top)
+	var steps := roundi(height * float(step) / (ts.tile_h / 2.0) * 8.0)   # 上の面の x + y のずれ（c）の 8 倍
+	if x1 < 0 or y1 < 0 or x1 >= 1024 or y1 >= 1024 or steps < 0 or steps >= 1024:
+		return null
+	var hi := 128 + (x1 >> 8) + ((y1 >> 8) << 2) + ((steps >> 7) << 4)
+	return Color((x1 & 255) / 255.0, (y1 & 255) / 255.0, (steps & 127) / 255.0, hi / 255.0)
+
+
 # 固い物（通れない物・足場の物）の形を、深度の絵に書く。奥の物から順に、物の土台の奥行きで塗る
 func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 	var items: Array = []
@@ -2996,19 +3077,25 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
 			continue
-		items.append([p.x + p.y, key, img, at, solid_box(ob)])
+		# 下を通れる板（下の面のあるマスがある物。橋下の描画順と同じ判定、#3174）だけ画素ごとの奥行きで書く
+		var plane: Variant = _under_deck_depth_color(ob, p) if ObjectUnder.has_under_cell(sim.map, ob) else null
+		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob), ob, plane])
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
 		dm.set_shader_parameter("off", off - _terrain_window.position)
 		dm.set_shader_parameter("hw", ts.tile_w / 2.0)
+		dm.set_shader_parameter("hh", ts.tile_h / 2.0)
 		dm.set_shader_parameter("bias", renderer.DEPTH_BIAS)
 	for it in items:
 		var key: String = it[1]
 		if not _obj_tex.has(key):
 			_obj_tex[key] = ImageTexture.create_from_image(it[2])
 		var box: Vector4 = it[4]
-		if box.z >= 0.0 and box.w >= 0.0:
+		if it[6] != null:
+			canvas.draw_texture(_obj_tex[key], it[3], it[6])   # 下を通れる橋の板：画素ごとの奥行き
+			_bridge_rail.draw(canvas, it[2], it[3], it[5])   # 手前の欄干（#3171）は板より手前の奥行きで上に書く
+		elif box.z >= 0.0 and box.w >= 0.0:
 			# 手前の面の角。RとGに各座標の下位8ビット、Bに上位各3ビット。
 			var x := int(box.z)
 			var y := int(box.w)
@@ -3018,6 +3105,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 			var d: float = it[0] + renderer.DEPTH_BIAS
 			var whole := floori(d)
 			canvas.draw_texture(_obj_tex[key], it[3], Color((whole & 255) / 255.0, d - whole, 1.0 - (whole >> 8) / 255.0))
+			_bridge_rail.draw(canvas, it[2], it[3], it[5])
 func batcher_foot(key: String, def: Dictionary) -> Vector2:
 	if _obj_foot.has(key):
 		return _obj_foot[key]
@@ -3449,6 +3537,9 @@ func advance(delta: float) -> void:
 	_sync_effect_wind()
 	_leaf_update(delta)
 	_glints.advance(delta)
+	if _festival != null:
+		_festival.area = cull_rect
+		_festival.advance(0.0 if get_parent() != null and get_parent().get("paused") == true else delta, _effect_wind)
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	if object_lights != null: object_lights.update_lights(darkness, anim_time)
@@ -3521,6 +3612,19 @@ func foot_of(i: int) -> Vector2:
 # 発射済みの演出も、発射地点からユニットと同じ高さで投影する。
 func project_foot(p: Vector2, i: int) -> Vector2:
 	var lift := 14.0 if sim.fly[i] == 1 else 0.0
+	# 兵本体の ground_corners と同じ床に選択印・状態表示を置く。
+	var cell := Vector2i(floori(p.x), floori(p.y))
+	var m = sim.map
+	if m.in_bounds(cell):
+		var at: int = m.idx(cell)
+		if at < m.obj_add.size() and m.obj_add[at] > 0:
+			if _has_under_deck:
+				if _foot_tick != sim.tick or _foot_layers.size() != sim.pos.size():
+					_foot_layers = sim.native.get_unit_layers()
+					_foot_tick = sim.tick
+				if i < _foot_layers.size() and _foot_layers[i] == 2:
+					return world(p.x, p.y, m.heights[at]) - Vector2(0, lift)
+			return world(p.x, p.y, m.surface_at(at)) - Vector2(0, lift)
 	return world(p.x, p.y, renderer.ground_at(p.x, p.y)) - Vector2(0, lift)
 
 
