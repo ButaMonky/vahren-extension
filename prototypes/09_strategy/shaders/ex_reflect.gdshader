@@ -14,20 +14,20 @@ uniform float clock_s;
 varying vec2 pos;
 varying flat vec2 anchor;
 varying vec4 region;
-varying vec3 contact;
+varying flat vec4 contact;
 varying vec2 local_px;
 varying vec3 source_test;
 
-vec3 contact_line(ivec2 xy, vec2 size) {
+vec4 contact_line(ivec2 xy, vec2 size) {
  int key=int((uint(xy.x)*73856093u) ^ (uint(xy.y)*19349663u)) & index_mask;
  for(int n=0;n<max_probes;n++){
   ivec2 at=ivec2((key%512)*2,key/512);
   vec4 entry=texelFetch(planes,at,0);
   if(entry.w<0.5)break;
-  if(all(equal(ivec2(entry.xy),xy)))return texelFetch(planes,at+ivec2(1,0),0).xyz;
+  if(all(equal(ivec2(entry.xy),xy)))return texelFetch(planes,at+ivec2(1,0),0);
   key=(key+1)&index_mask;
  }
- return vec3(size.x*0.5,size.y,0.0);
+ return vec4(size.x*0.5,size.y,0.,0.);
 }
 
 void vertex(){
@@ -37,6 +37,7 @@ void vertex(){
  contact=contact_line(ivec2(round(region.xy/TEXTURE_PIXEL_SIZE)),size);
  // 壁の両端から手前の角の鏡像までを覆う。左右反転した兵の向きは保つ。
  float top=max(0.,contact.y-max(contact.x,size.x-contact.x)*abs(contact.z));
+ if(contact.w>0.)top=0.;
  local_px=vec2(UV.x*size.x,mix(top,min(contact.y*2.0+size.y*0.4,size.y*1.83),UV.y));
  VERTEX=local_px/size;
  source_test=vec3(MODEL_MATRIX[1].xy/size.y,floor(COLOR.r*255.0+0.5)+COLOR.g+COLOR.a*4.0);
@@ -67,7 +68,14 @@ void fragment(){
  // 高さだけを反転。左右の壁で接地線が異なるので、窓枠や軒の勾配を保てる。
  vec2 size=round(region.zw/TEXTURE_PIXEL_SIZE);
  float base=contact.y-abs(local_px.x-contact.x)*abs(contact.z);
- if(contact.z<0.){
+ float band=0.;
+ if(contact.w>0.){
+  int column=int(contact.w)+clamp(int(local_px.x),0,int(size.x)-1);
+  vec2 edge=texelFetch(planes,ivec2(column%1024,column/1024),0).xy;
+  base=edge.x;
+  band=edge.y;
+  if(base<1.)discard;
+ }else if(contact.z<0.){
   float radius=size.x*0.46;
   float u=clamp((local_px.x-contact.x)/radius,-1.,1.);
   base=contact.y-abs(contact.z)*radius*(1.-sqrt(max(0.,1.-u*u)));
@@ -105,7 +113,11 @@ void fragment(){
  }
  float extent=base;
  float under=1.;
- if(contact.z>0.){
+ if(band>0.){
+  if(height>=band)discard;
+  extent=band;
+  under=0.78;
+ }else if(contact.z>0.){
   // 壁の見える高さから奥行きを引く。下面から見えない屋根の上面を映さない。
   float wall=max(contact.y*0.34,contact.y-size.x*contact.z);
   float dx=local_px.x-contact.x;
@@ -121,17 +133,20 @@ void fragment(){
   wave=sin(pos.y*0.83+pos.x*0.043+clock_s*2.9)+sin(pos.y*0.26-pos.x*0.021-clock_s*1.7);
   src+=vec2(wave*1.15,0.45*sin(pos.y*0.68+clock_s*2.1))*smoothstep(0.,8.,height);
  }
+ // 薄い側面では波とぼかしが床の色を拾わないようにする。
+ if(band>0.)src=vec2(local_px.x,clamp(src.y,base-band+0.5,base-0.5));
  vec4 c=sample_art(TEXTURE,src,size,TEXTURE_PIXEL_SIZE);
- if(id!=2){
-  float spread=(id==4?2.6:(id==3?1.5:0.85))*smoothstep(0.,0.75,t);
+ if(id!=2 && band==0.){
+  float spread=(id==4?2.6:(id==3?1.1:0.85))*smoothstep(0.,0.75,t);
   vec2 d=vec2(spread,0.);
   vec2 edge=min(fract(src),1.-fract(src));
   if(spread>=min(edge.x,edge.y))c=c*0.4+0.15*(sample_art(TEXTURE,src+d,size,TEXTURE_PIXEL_SIZE)+sample_art(TEXTURE,src-d,size,TEXTURE_PIXEL_SIZE)+sample_art(TEXTURE,src+d.yx,size,TEXTURE_PIXEL_SIZE)+sample_art(TEXTURE,src-d.yx,size,TEXTURE_PIXEL_SIZE));
  }
  if(c.a<=0.001)discard;
- float a=id==1?0.41+wave*0.038:(id==2?0.74:(id==3?0.45:0.28));
+ float a=id==1?0.41+wave*0.038:(id==2?0.74:(id==3?0.54:0.28));
  float fade=id==2?1.-0.20*t:1.-smoothstep(0.02,id==4?0.82:1.10,t)*(id==1?0.79:0.94);
+ if(id==3)fade=1.-0.68*smoothstep(0.12,1.0,t);
  // 画面外破壊の既存の除外範囲を超えない。像が長い時だけ遠端を減衰。
  if(contact.y*2.0+2.*lift>size.y*1.83)fade*=1.-smoothstep(1.69,1.83,local_px.y/size.y);
- COLOR=vec4(c.rgb/c.a*under*(id==3?vec3(0.76,0.9,1.):vec3(1.)),c.a*a*fade);
+ COLOR=vec4(c.rgb/c.a*under*(id==3?vec3(0.94,0.97,1.):vec3(1.)),c.a*a*fade);
 }

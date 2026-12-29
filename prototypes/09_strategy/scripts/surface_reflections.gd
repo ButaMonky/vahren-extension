@@ -155,6 +155,33 @@ func _reflection_base(im: Image, foot: Vector2, ratio: float) -> Vector3:
 	return Vector3(foot.x,bottom,0)
 
 
+# 水平な足場を壁と区別する。占有矩形の投影幅と実画像の幅を照合し、
+# 各列で不透明な下端から厚みの範囲だけを拾う。天板を裏面に転写しない。
+func _deck_band(im: Image, props: Dictionary) -> float:
+	var walk := bool(props.get("walkable",false))
+	if not walk and not props.get("passable",false): return 0.0
+	var cells: Array = props.get("cells",[])
+	if cells.size()<4 or im.get_height()>im.get_width()*0.81: return 0.0
+	var lo := Vector2i(100000,100000)
+	var hi := -lo
+	for c in cells:
+		var p := Vector2i(c[0],c[1])
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var span := hi-lo+Vector2i.ONE
+	if cells.size()<0.85*span.x*span.y: return 0.0
+	if not walk and (maxi(span.x,span.y)<mini(span.x,span.y)*2 or not props.get("scenery",false)): return 0.0
+	var width: float = (span.x+span.y)*view.ts.tile_w*0.5
+	if absf(im.get_width()-width)>width*0.22: return 0.0
+	return clampf(float(props.get("height",2))*1.4,2.0,minf(10.0,im.get_height()*0.10))
+
+func _deck_edges(im: Image, band: float, edges: PackedVector2Array) -> void:
+	for x in im.get_width():
+		var y := im.get_height()
+		while y>0 and im.get_pixel(x,y-1).a<0.5: y-=1
+		edges.append(Vector2(y,band))
+
+
 # まとめ絵が変わった時だけ、画像の左上座標から接地線を引く小さな表を作る。
 # スプライトの並びや登録番号は変更しない。
 func _bind_reflection_planes(mat: ShaderMaterial) -> void:
@@ -162,6 +189,17 @@ func _bind_reflection_planes(mat: ShaderMaterial) -> void:
 	if atlas == null or atlas.get_instance_id() == _reflection_atlas_id: return
 	var dims := atlas.get_size()
 	var entries := {}
+	var decks := {}
+	# アニメは画像キーと物のIDが異なる。異なる占有範囲で共有する素材は推定を控える。
+	var owners := {}
+	for props: Dictionary in view.sim.map.object_defs.values():
+		var clip := str(props.get("anim",""))
+		if clip.is_empty(): continue
+		if owners.has(clip) and owners[clip]!=props:
+			owners[clip] = {}
+		else:
+			owners[clip] = props
+	var edges := PackedVector2Array()
 	var active := {}
 	var ratio: float = float(view.ts.tile_h)/view.ts.tile_w
 	for slot in view._reflection_feet.size():
@@ -174,10 +212,20 @@ func _bind_reflection_planes(mat: ShaderMaterial) -> void:
 		var im: Image = view._obj_img.get(key,def.get("_img"))
 		if im == null or im.is_empty() or im.is_compressed(): continue
 		var line := _cached_base(im,view._reflection_feet[slot],ratio,active)
+		if im != null and not im.is_empty() and not im.is_compressed():
+			var props: Dictionary = owners.get(key.get_base_dir().trim_prefix("@anim/"),{}) if key.begins_with("@anim/") else def
+			var band := _deck_band(im,props)
+			if band>0:
+				decks[slot] = edges.size()
+				_deck_edges(im,band,edges)
+				line = Vector3(line.x,line.y,ratio)
 		if line.y>0 and line.y<=im.get_height(): entries[slot] = line
 	_lines = active
 	var count := nearest_po2(maxi(16,entries.size()*4))
-	var rows := Image.create_empty(1024,ceili(count/512.0),false,Image.FORMAT_RGBAF)
+	var table_rows := ceili(count/512.0)
+	var rows := Image.create_empty(1024,table_rows+ceili(edges.size()/1024.0),false,Image.FORMAT_RGBAF)
+	for i in edges.size():
+		rows.set_pixel(i%1024,table_rows+(i>>10),Color(edges[i].x,edges[i].y,0,1))
 	var longest := 0
 	for slot: int in entries:
 		if slot>=view._reflection_uv.size(): continue
@@ -191,7 +239,7 @@ func _bind_reflection_planes(mat: ShaderMaterial) -> void:
 			hops+=1
 		longest = maxi(longest,hops)
 		rows.set_pixel((index%512)*2,index>>9,Color(xy.x,xy.y,0,1))
-		rows.set_pixel((index%512)*2+1,index>>9,Color(v.x,v.y,v.z,1))
+		rows.set_pixel((index%512)*2+1,index>>9,Color(v.x,v.y,v.z,table_rows*1024+int(decks[slot]) if decks.has(slot) else 0))
 	_profiles_tex = ImageTexture.create_from_image(rows)
 	mat.set_shader_parameter("planes",_profiles_tex)
 	mat.set_shader_parameter("index_mask",count-1)
