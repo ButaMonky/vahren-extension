@@ -15,6 +15,10 @@
 #   向こうの赤を撃つと、矢は壁に当たり、壁の体力が壁を直に撃ったときと同じだけ減る。体力の無い壁・味方の壁は何も受けない。
 #   Ex の山なりの範囲の弾は高い塔で止まった所で爆発し、手前の樽（体力のある物）と塔に当たる。
 #   原作式の矢の next_last（爆発）は壁の所で出て、手前の樽に当たる。どちらも向こうの赤には当たらない。
+# ・爆風は壁を越えない（#3117 の続き）：壁の手前で樽が壊れて爆発（break_blast）すると、手前の兵は傷つき、
+#   壁の向こうの兵は無傷。壁が無ければ向こうの兵も傷つく。
+# ・瓦礫の体力（broken の rubble_hp）：壊れた後も矢を止める瓦礫は、矢で削れて 0 になると矢を通す（その物に rubble_cleared、
+#   マスの値も 0）。rubble_hp が無ければ止め続ける。途中保存から戻しても同じ刻みに削れきる。
 extends SceneTree
 
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -56,6 +60,8 @@ func _initialize() -> void:
 	_check_classic_bullets()
 	_check_stopped_hits()
 	_check_stopped_blasts()
+	_check_blast_walls()
+	_check_rubble()
 	print("物が弾を止める・守る：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
@@ -72,6 +78,11 @@ func _defs() -> Dictionary:
 	defs.test_hp_target = {"name": "狙える丈夫な壁", "cells": [[0, 0]], "passable": false, "height": 12, "hp": 400, "siege_target": true}
 	defs.test_hp_tower = {"name": "丈夫な塔", "cells": [[0, 0]], "passable": false, "height": 25, "blocks_shots": true, "hp": 400}
 	defs.test_barrel = {"name": "樽", "cells": [[0, 0]], "passable": false, "height": 4, "hp": 100}
+	defs.test_bomb = {"name": "火薬樽", "cells": [[0, 0]], "passable": false, "height": 4, "hp": 10, "break_blast": {"radius": 3, "damage": 300}}
+	defs.test_rubble_wall = {"name": "削れる瓦礫の壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true, "hp": 50,
+		"broken": {"height": 6, "blocks_shots": true, "rubble_hp": 30}}
+	defs.test_rubble_keeps = {"name": "削れない瓦礫の壁", "cells": [[0, 0]], "passable": false, "height": 12, "blocks_shots": true, "hp": 50,
+		"broken": {"height": 6, "blocks_shots": true}}
 	return defs
 
 
@@ -84,7 +95,7 @@ func _wall(id: String) -> Array:
 
 
 # 戦闘を ticks 刻み回し、矢の当たった回数・最初のダメージ・残りの体力を返す。break_at 刻みで壁をすべて壊す。
-func _run(objects: Array, ticks: int, break_at := -1) -> Dictionary:
+func _run(objects: Array, ticks: int, break_at := -1, style := "") -> Dictionary:
 	var raw := BattleMap.blank_dict(16, 12)
 	raw.objects = objects
 	var map := BattleMap.new()
@@ -93,6 +104,8 @@ func _run(objects: Array, ticks: int, break_at := -1) -> Dictionary:
 		{"team": 0, "leader": "archer", "x": BLUE.x, "y": BLUE.y, "facing": [1, 0], "troops": [], "hold": true},
 		{"team": 1, "leader": "archer", "x": RED.x, "y": RED.y, "facing": [-1, 0], "troops": [], "hold": true},
 	]}
+	if style != "":
+		for sq: Dictionary in stage.squads: sq["move_style"] = style
 	var sim := Sim.new()
 	sim.setup(map, stage, data.units, data.rules, 7, [], data.effects, data.move_types)
 	sim.want_events = true
@@ -117,6 +130,7 @@ func _run(objects: Array, ticks: int, break_at := -1) -> Dictionary:
 	r.blue_hp = hp[0]
 	r.red_hp = hp[1]
 	r.max_hp = float(data.units.archer.hp)
+	r.sim = sim
 	return r
 
 
@@ -263,6 +277,116 @@ func _check_stopped_blasts() -> void:
 				% [c[0], barrel_hits, wall_hits, r.hits_on[1], r.blocked])
 
 
+# 爆風は壁を越えない：火薬樽（4, 6）が壊れて半径 3 の爆発。手前の兵（3, 6）・壁の向こうの兵（6, 6）。青の兵は離れた所（14, 1）。
+#   兵はみな近接でその場に止まる（爆発のほかには傷つかない）。
+func _blast_run(with_wall: bool) -> Array:
+	var objects: Array = _wall("test_shot_wall") if with_wall else []
+	objects.append({"id": "test_bomb", "x": 4, "y": 6})
+	var raw := BattleMap.blank_dict(16, 12)
+	raw.objects = objects
+	var map := BattleMap.new()
+	map.setup(raw, data.terrains, data.rules, _defs())
+	var stage := {"squads": [
+		{"team": 0, "leader": "soldier", "x": 14, "y": 1, "facing": [-1, 0], "troops": [], "hold": true},
+		{"team": 1, "leader": "soldier", "x": 3, "y": 6, "facing": [1, 0], "troops": [], "hold": true},
+		{"team": 1, "leader": "soldier", "x": 6, "y": 6, "facing": [-1, 0], "troops": [], "hold": true},
+	]}
+	var sim := Sim.new()
+	sim.setup(map, stage, data.units, data.rules, 7, [], data.effects, data.move_types)
+	for t in 5: sim.step()
+	for st: Dictionary in sim.structures.list:
+		if String(st.ob.id) == "test_bomb": sim.native.adjust_unit_hp(st.unit, -1000.0)
+	for t in 20: sim.step()
+	var hp: PackedFloat32Array = sim.native.get_hp()
+	var full := float(data.units.soldier.hp)
+	return [full - hp[1], full - hp[2]]
+
+
+func _check_blast_walls() -> void:
+	var open := _blast_run(false)
+	var walled := _blast_run(true)
+	_check(open[0] > 0.0 and open[1] > 0.0, "壁が無ければ樽の爆発は手前（%.1f）と向こう（%.1f）の兵を傷つける" % [open[0], open[1]])
+	_check(walled[0] > 0.0 and walled[1] == 0.0, "壁の手前の樽の爆発は手前（%.1f）だけ傷つけ、壁の向こう（%.1f）は無傷" % [walled[0], walled[1]])
+
+
+# 瓦礫の体力：x=5 の列の壁を 30 刻みで壊す。壊れた後、青と赤の矢は (5, 6) の瓦礫に止められて削り、削れきったら当たる。
+#   弓兵は原作の動き（線を見ずに一番近い敵を狙う。Ex の動きは線の止まる敵を撃たない）。
+func _check_rubble() -> void:
+	var worn := _run(_wall("test_rubble_wall"), 400, 30, "classic")
+	var sim: Sim = worn.sim
+	var at := sim.map.idx(Vector2i(5, RED.y))
+	var cleared: Array = []
+	for ob: Dictionary in sim.map.objects:
+		if bool(ob.get("rubble_cleared", false)): cleared.append(Vector2i(int(ob.x), int(ob.y)))
+	var block: PackedByteArray = ObjectShots.grids(sim.map)[0]
+	_check(worn.hits_before_break == 0 and worn.blue_hits + worn.red_hits > 0 and cleared == [Vector2i(5, RED.y)] and block[at] == 0
+		and block[sim.map.idx(Vector2i(5, 0))] > 0,
+		"瓦礫の体力 30：矢で削れきって矢が通る（壊れる前 %d・後 %d 回・削れた瓦礫 %s・ほかの瓦礫は止めたまま）"
+			% [worn.hits_before_break, worn.blue_hits + worn.red_hits, str(cleared)])
+	var keep := _run(_wall("test_rubble_keeps"), 400, 30, "classic")
+	_check(keep.hits_before_break == 0 and keep.blue_hits + keep.red_hits == 0,
+		"瓦礫の体力が無ければ、壊れた後もずっと止める（後 %d 回）" % [keep.blue_hits + keep.red_hits])
+	_check_rubble_checkpoint()
+
+
+# 途中保存：瓦礫が削れる途中で保存し、別の戦闘へ戻す。両方を同じだけ進めると、同じ刻みに削れきって矢が通る。
+func _rubble_sim() -> Sim:
+	var raw := BattleMap.blank_dict(16, 12)
+	raw.objects = _wall("test_rubble_wall")
+	var map := BattleMap.new()
+	map.setup(raw, data.terrains, data.rules, _defs())
+	var stage := {"squads": [
+		{"team": 0, "leader": "archer", "x": BLUE.x, "y": BLUE.y, "facing": [1, 0], "troops": [], "hold": true, "move_style": "classic"},
+		{"team": 1, "leader": "archer", "x": RED.x, "y": RED.y, "facing": [-1, 0], "troops": [], "hold": true, "move_style": "classic"},
+	]}
+	var sim := Sim.new()
+	sim.setup(map, stage, data.units, data.rules, 7, [], data.effects, data.move_types)
+	return sim
+
+
+func _rubble_left(sim: Sim) -> float:
+	for st: Dictionary in sim.structures.list:
+		if int(st.ob.x) == 5 and int(st.ob.y) == RED.y: return float(sim.native.rubble_left(int(st.unit)))
+	return -2.0
+
+
+func _check_rubble_checkpoint() -> void:
+	var a := _rubble_sim()
+	var b := _rubble_sim()
+	if not _check(a.prepare_checkpoint() and b.prepare_checkpoint(), "瓦礫の地図を途中保存の対象にする"):
+		return
+	for t in 30: a.step()
+	for st: Dictionary in a.structures.list: a.native.adjust_unit_hp(st.unit, -10000.0)
+	var guard := 0
+	while not (_rubble_left(a) > 0.0 and _rubble_left(a) < 30.0) and guard < 300:
+		a.step()
+		guard += 1
+	var bytes := a.capture_checkpoint()
+	if not _check(_rubble_left(a) > 0.0 and _rubble_left(a) < 30.0 and not bytes.is_empty() and b.restore_checkpoint(bytes),
+			"瓦礫が削れる途中（残り %.1f）で保存して別の戦闘へ戻す" % _rubble_left(a)):
+		return
+	_check(_rubble_left(b) == _rubble_left(a) and b.structures._rubble == a.structures._rubble and a.structures._rubble > 0,
+		"戻した戦闘も同じ残りの体力と削れる途中の印（%.1f・%d）" % [_rubble_left(b), b.structures._rubble])
+	var same := true
+	var cleared_a := -1
+	var cleared_b := -1
+	for t in 300:
+		a.step()
+		b.step()
+		same = same and _rubble_left(a) == _rubble_left(b)
+		if cleared_a < 0 and _rubble_left(a) == 0.0: cleared_a = t
+		if cleared_b < 0 and _rubble_left(b) == 0.0: cleared_b = t
+	_check(same and cleared_a >= 0 and cleared_a == cleared_b, "両方が同じ刻みに削れきる（%d・%d 刻み目）" % [cleared_a, cleared_b])
+	var after := a.capture_checkpoint()
+	var c := _rubble_sim()
+	if _check(c.prepare_checkpoint() and c.restore_checkpoint(after), "削れきった後の保存も戻せる"):
+		var ob: Dictionary = {}
+		for o: Dictionary in c.map.objects:
+			if int(o.x) == 5 and int(o.y) == RED.y: ob = o
+		_check(bool(ob.get("rubble_cleared", false)) and ObjectShots.grids(c.map)[0][c.map.idx(Vector2i(5, RED.y))] == 0,
+			"削れきった印（rubble_cleared）も保存から戻る")
+
+
 # 戦闘を ticks 刻み回し、ユニットごとの当てられた回数と、止められた弾の数を返す。
 #   through_wall：撃った人と当たった相手の間の線が x=5 の壁（y=0〜7）を通る当たり（原作式の弾は物に止められないので数える）
 func _run_aim(objects: Array, squads: Array, ticks: int) -> Dictionary:
@@ -388,10 +512,11 @@ func _check_owner_grid() -> void:
 	_check(ObjectShots.owners(none_sim).is_empty(), "弾を止める体力のある物が無ければ空（止められた弾は何にも当たらない）")
 
 
-func _check(ok: bool, label: String) -> void:
+func _check(ok: bool, label: String) -> bool:
 	if ok:
 		passed += 1
 		print("OK ", label)
 	else:
 		failed += 1
 		print("NG ", label)
+	return ok

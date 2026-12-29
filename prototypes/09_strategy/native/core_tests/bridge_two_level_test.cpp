@@ -10,6 +10,8 @@
 // 続き：原作式の矢（classic_core.cpp の弾）も同じ（橋の下から撃てば板の下を飛び橋の上の兵に当たらない・地面の低い壁に止められる、
 //   橋の上から撃てば橋の下の兵に当たらない、撃った人が橋の下から出て途中保存から読み戻しても撃った時の高さ）。
 //   変える前のコードで組むと（-DBEFORE_CLASSIC_STOP）、数を出すだけで確かめない（前と後の比べ用）。
+// 続き：爆風も橋の上と下を分ける（#3117 の続き）。橋の下で爆発すると橋の上の兵には当たらず、橋の下と岸の兵には当たる。
+//   橋の上で爆発（山なりの弾の着弾）すると橋の下の兵には当たらない。変える前のコードで組むと（-DBEFORE_BLAST）数を出すだけ。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -603,6 +605,53 @@ static void check_troops_climb() {
 	CHECK(below == 0 && hitters >= 3, msg);
 }
 
+
+// 爆風の面（#3117 の続き）：橋の下の兵（10.5, 7.5、lv 2）が撃ち手。橋の上の敵（11.5, 7.5）・橋の下の敵（12.5, 7.5）・
+//   南の岸の敵（11.0, 9.5）。中心（11.0, 7.5）・半径 2.5 の範囲の当たりを、爆発の面の手がかり layer で起こす。
+struct LayerBlast { float deck = 0, under = 0, ground = 0; };
+static LayerBlast run_layer_blast(int layer, bool bridge) {
+	World w;
+	make(w, true);
+	UnitType idle; idle.hp = 100; idle.atk = 30; idle.reach = 0.3f; idle.speed = 0; idle.cooldown = 1000;
+	const int ti = w.b.add_unit_type(idle);
+	const int sa = w.b.add_squad(0, ti, Vec2(10.5f, Y + 0.5f), Vec2(1, 0));
+	const int sd = w.b.add_squad(1, ti, Vec2(11.5f, Y + 0.5f), Vec2(-1, 0));
+	const int su = w.b.add_squad(1, ti, Vec2(12.5f, Y + 0.5f), Vec2(-1, 0));
+	const int sg = w.b.add_squad(1, ti, Vec2(11.0f, 9.5f), Vec2(0, -1));
+	for (int s : { sa, sd, su, sg }) w.b.set_squad_hold(s, true);
+	finish(w, bridge);
+	Unit &caster = w.b.units[w.b.squads[sa].leader];
+	Unit &deck = w.b.units[w.b.squads[sd].leader];
+	Unit &under = w.b.units[w.b.squads[su].leader];
+	Unit &ground = w.b.units[w.b.squads[sg].leader];
+	if (bridge) { caster.lv = 2; under.lv = 2; }
+	w.b.build_grid();
+#ifndef BEFORE_BLAST
+	w.b.resolve_area_impact(caster, -1, Vec2(11.0f, Y + 0.5f), 2.5f, -1, layer);
+#else
+	(void)layer;
+	w.b.resolve_area_impact(caster, -1, Vec2(11.0f, Y + 0.5f), 2.5f, -1);
+#endif
+	return {100 - deck.hp, 100 - under.hp, 100 - ground.hp};
+}
+
+#ifdef BEFORE_BLAST
+#define CHECK_LAYER(c, msg) do { std::printf("前 %s\n", msg); if (!(c)) fails++; } while (0)
+#else
+#define CHECK_LAYER(c, msg) CHECK(c, msg)
+#endif
+
+static void check_blast_layers() {
+	char msg[220];
+	const LayerBlast low = run_layer_blast(2, true), top = run_layer_blast(1, true), plain = run_layer_blast(2, false);
+	std::snprintf(msg, sizeof msg, "橋の下の爆発は橋の上の兵に当たらず（%.0f）、橋の下（%.0f）と岸（%.0f）には当たる", low.deck, low.under, low.ground);
+	CHECK_LAYER(low.deck == 0 && low.under > 0 && low.ground > 0, msg);
+	std::snprintf(msg, sizeof msg, "橋の上の爆発は橋の下の兵に当たらず（%.0f）、橋の上（%.0f）と岸（%.0f）には当たる", top.under, top.deck, top.ground);
+	CHECK_LAYER(top.under == 0 && top.deck > 0 && top.ground > 0, msg);
+	std::snprintf(msg, sizeof msg, "下を通れる橋の無い地図では全員に当たる（%.0f・%.0f・%.0f）", plain.deck, plain.under, plain.ground);
+	CHECK(plain.deck > 0 && plain.under > 0 && plain.ground > 0, msg);
+}
+
 int main() {
 	check_paths();
 	check_walking();
@@ -612,6 +661,7 @@ int main() {
 	check_shot_heights();
 	check_launch_heights();
 	check_classic_launch();
+	check_blast_layers();
 	check_regions();
 	check_troops_climb();
 	std::printf("%s\n", fails ? "失敗あり" : "すべて成功");

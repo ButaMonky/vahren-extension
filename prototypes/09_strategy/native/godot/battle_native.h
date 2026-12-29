@@ -177,6 +177,9 @@ public:
 	void set_shot_owners(const PackedInt32Array &owners) {
 		battle.set_shot_owners(std::vector<int>(owners.ptr(), owners.ptr() + owners.size()));
 	}
+	// 瓦礫の体力（#3117 の続き）：壊れた物 unit の瓦礫が、止めた弾で削れる体力と守り。rubble_left は残り（−1＝瓦礫でない、0＝削れきった）。
+	void set_rubble(int unit, double hp, double armor) { battle.set_rubble(unit, (float)hp, (float)armor); }
+	double rubble_left(int unit) const { return battle.rubble_left(unit); }
 	// 橋の上と下の足場（#49、scripts/object_under.gd が作る）。cells が空なら「無し」。並びは battle_core.h の set_under_grid。
 	void set_under_grid(const PackedInt32Array &cells, const PackedInt32Array &heights, int nm,
 			const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {

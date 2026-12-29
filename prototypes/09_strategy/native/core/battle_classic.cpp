@@ -146,10 +146,16 @@ struct Battle::ClassicBridge : ClassicWorld {
 		// 橋の上と下（#49）：橋の下から撃ったまっすぐ飛ぶ弾は橋の上の兵に、橋の上から撃った弾は橋の下の兵に当たらない（板が間にある）。
 		//   layer は止める物か下を通れる橋がある地図で出た弾だけが持つ（ほかは −1）。下を通れる橋の上か下で出た弾だけ下の道で外す。
 		const int deck = shot.layer > 0 && b.has_under() && b.classic_shot_line(shot, part) == Battle::AIM_LINE_STRAIGHT ? shot.layer : 0;
-		if (us == 0 && !flip && !beam.count && deck == 0) {
+		// 爆風は壁を越えない（#3117 の続き）：止める物か下を通れる橋がある地図だけ、爆発・投げる弾などの当たりは
+		//   弾の真ん中から相手への線が物・橋の板に遮られたら外す（Battle::blast_reaches・classic_blast。
+		//   まっすぐ飛ぶ矢・光線の形の弾は今までどおり）。
+		const bool blast = shot_lines && !beam.count && b.classic_blast(shot, part);
+		if (us == 0 && !flip && !beam.count && deck == 0 && !blast) {
 			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
 			return;
 		}
+		const Vec2 center = blast ? shot.pos * (1.0f / CLASSIC_PX) : Vec2();
+		const int blast_layer = blast ? b.blast_layer(center, shot.layer) : 0;
 		for (const Unit &o : b.units) {
 			if (!o.alive || (deck != 0 && Battle::deck_between(deck, o))) continue;
 			bool take;
@@ -173,6 +179,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 			const float dx = std::max(0.0f, std::abs(p.x - shot.pos.x) - shot.w * 0.5f);
 			const float dy = std::max(0.0f, std::abs(p.y - shot.pos.y) - shot.h * 0.5f);
 			if (dx * dx + dy * dy <= rad * rad) {
+				if (blast && !b.blast_reaches(center, blast_layer, o)) continue;
 				out.push_back(o.id);
 				if (first) return;
 			}

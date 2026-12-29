@@ -362,6 +362,9 @@ struct BattleCheckpoint {
 			io(b.shot_owner);
 			for (auto &shot : b.shots) io(shot.stop_cell);
 			for (auto &shot : b.chains) io(shot.stop_cell);
+			// 爆風が壁を越えない物の爆発の印と、瓦礫の体力・守り（#3117 の続き。同じ条件・同じ版35の末尾）
+			for (auto &hazard : b.hazards) io(hazard.walls);
+			io(b.rubble_hp, b.rubble_armor);
 		}
 	}
 
@@ -506,6 +509,10 @@ struct BattleCheckpoint {
 			const ClassicSlide &s = u.classic_slide;
 			if (s.pending < -1 || s.pending_target < -1 || s.pending_target >= (int)b.units.size() ||
 					!std::isfinite(s.pending_aim.x) || !std::isfinite(s.pending_aim.y)) return false;
+		}
+		if (b.rubble_hp.size() != b.rubble_armor.size() || b.rubble_hp.size() > b.units.size()) return false;   // 瓦礫（#3117 の続き）
+		for (size_t k = 0; k < b.rubble_hp.size(); k++) {
+			if (!std::isfinite(b.rubble_hp[k]) || !std::isfinite(b.rubble_armor[k])) return false;
 		}
 		for (float base : b.army_cav_base) if (!std::isfinite(base) || base < 0.0f) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
