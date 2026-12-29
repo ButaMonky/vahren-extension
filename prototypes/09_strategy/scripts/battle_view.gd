@@ -1451,6 +1451,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	if _summon_skill_particles != null and sim == p_sim and _summon_render_map != p_sim.map_switches:
 		previous_summons = _summon_skill_particles
 	_break_plays.clear()
+	_fires.clear()
 	sim = p_sim
 	# 戦闘の途中で型が足されたら、絵を読み足す（BATTLE-SUMMON-SKILLS §8、段階 S1）。
 	if sim.has_signal(&"types_added") and not sim.types_added.is_connected(_on_types_added):
@@ -2770,6 +2771,8 @@ var _break_clips := {}               # 破壊連番のID → 登録済みの絵
 var _loop_clips := {}                # ループする物の連番のID → 登録済みの絵
 var _loop_sig := PackedInt32Array()  # ループする物の、前に描いたコマ（変わったら描き直す）
 var _break_plays: Array[Dictionary] = []   # この戦場で再生中の物だけを覚える
+var _fire_art := preload("res://scripts/fire_smoke.gd").new()
+var _effect_wind := 0.0
 var _fires := {}                     # 燃えている物の番号 → 火と煙の粒子
 
 
@@ -2791,16 +2794,33 @@ func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) 
 	if collision_layer != null: collision_layer.object_changed()
 	if sign_layer != null: sign_layer.queue_redraw()
 	var id := "%s:%d:%d" % [ob.get("_initial_id", ob.id), int(ob.x), int(ob.y)]
-	if st == "burning" and not _fires.has(id):
-		_fires[id] = _make_fire(ob)
-	elif st == "broken" and _fires.has(id):
-		var f: Array = _fires[id]
-		(f[0] as GPUParticles2D).emitting = false      # 火は消え、煙だけしばらく残る
-		get_tree().create_timer(8.0).timeout.connect(func() -> void:
-			for n in f:
-				if is_instance_valid(n):
-					n.queue_free())
+	_update_fire(id, ob, st)
+
+
+# 出火の登録と消火を同じキーで扱う。再燃時に古い粒子だけが消えるようにする。
+func _update_fire(id: String, ob: Dictionary, st: String) -> void:
+	if st == "burning":
+		if not _fires.has(id):
+			_fires[id] = _make_fire(ob)
+	elif _fires.has(id):
+		var pair: Array = _fires[id]
 		_fires.erase(id)
+		(pair[0] as GPUParticles2D).emitting = false
+		if st != "broken":
+			(pair[1] as GPUParticles2D).emitting = false
+		get_tree().create_timer(8.0 if st == "broken" else 2.7).timeout.connect(_release_fire.bind(pair))
+
+
+func _release_fire(pair: Array) -> void:
+	for particle in pair:
+		if is_instance_valid(particle):
+			particle.queue_free()
+
+
+# 風のない地図では0。右向きが正、強風は絶対値1。
+func set_effect_wind(value: float) -> void:
+	_effect_wind = clampf(value, -1.0, 1.0)
+	_fire_art.set_wind(_effect_wind)
 
 
 # 当たった物：光る（定義の hit_flash。明かりの層に物の絵を足し算で重ねる）・揺れる（hit_shake。壊れかけ・燃えている間だけ）
@@ -2855,48 +2875,10 @@ func _make_fire(ob: Dictionary) -> Array:
 	var p := _object_render_anchor(ob)
 	var foot := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]))
 	var size := float(def.get("cells", [[0, 0]]).size())
-	var dot := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
-	dot.fill(Color(1, 1, 1, 1))
-	dot.set_pixel(0, 0, Color(0, 0, 0, 0))
-	dot.set_pixel(3, 3, Color(0, 0, 0, 0))
-	var tex := ImageTexture.create_from_image(dot)
-	var out: Array = []
-	for kind in 2:   # 0 火 1 煙
-		var pt := GPUParticles2D.new()
-		pt.texture = tex
-		pt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		pt.amount = int((60 if kind == 0 else 30) * sqrt(size))
-		pt.lifetime = 0.9 if kind == 0 else 2.6
-		pt.position = foot + Vector2(0, -10 * sqrt(size))
-		pt.z_index = 2
-		pt.visibility_rect = Rect2(-200, -400, 400, 500)
-		var m := ParticleProcessMaterial.new()
-		m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-		m.emission_box_extents = Vector3(10.0 * sqrt(size), 5.0 * sqrt(size), 0)
-		m.direction = Vector3(0, -1, 0)
-		m.spread = 15.0
-		m.gravity = Vector3(0, -30 if kind == 0 else -12, 0)
-		m.initial_velocity_min = 15 if kind == 0 else 8
-		m.initial_velocity_max = 35 if kind == 0 else 18
-		m.scale_min = 0.8
-		m.scale_max = 2.0 if kind == 0 else 3.5
-		var g := Gradient.new()
-		if kind == 0:
-			g.set_color(0, Color(1.0, 0.95, 0.5, 1.0))
-			g.set_color(1, Color(0.9, 0.2, 0.05, 0.0))
-			g.add_point(0.4, Color(1.0, 0.5, 0.1, 0.9))
-		else:
-			g.set_color(0, Color(0.3, 0.28, 0.26, 0.0))
-			g.set_color(1, Color(0.4, 0.4, 0.4, 0.0))
-			g.add_point(0.2, Color(0.25, 0.23, 0.22, 0.55))
-		var gt := GradientTexture1D.new()
-		gt.gradient = g
-		m.color_ramp = gt
-		pt.process_material = m
-		pt.emitting = true
-		add_child(pt)
-		out.append(pt)
-	return out
+	var pair := _fire_art.create_pair(foot, size, _fire_art.style_for(def, str(ob.get("id", ""))))
+	for particle in pair:
+		add_child(particle)
+	return pair
 
 
 # 固い物（通れない物・足場の物）の形を、深度の絵に書く。奥の物から順に、物の土台の奥行きで塗る
