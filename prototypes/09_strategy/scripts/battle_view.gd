@@ -2457,7 +2457,7 @@ func _add_statics() -> void:
 			batcher.set_last_static_order(minf(depth, deck_depth - 0.1))
 		# 下を通れる橋の板（#49）：印を付けると、橋の下の兵に掛かる所だけが影絵になる（sprite_batch.cpp の sort_under）。
 		# 深度の絵には draw_object_depth が床の奥行きで書くので、橋下の判定にも同じ値を渡す
-		if under_mark and ObjectUnder.object_clearance(ob) >= 0:
+		if under_mark and ObjectUnder.has_under_cell(sim.map, ob):
 			_has_under_deck = true
 			batcher.set_last_static_under(_cells_rect(ob), deck_depth)
 		_add_sign_static(ob, p, depth, margin)
