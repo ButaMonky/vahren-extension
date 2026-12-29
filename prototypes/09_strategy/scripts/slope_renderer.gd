@@ -49,6 +49,7 @@ var surface_height_ceiling := 0         # 現在の描画器が扱う地形の�
 var _shore_images_needed := true
 var _chunk_bases := PackedInt32Array()
 var _prepared_chunks := Rect2i()
+var _recent_capacity := 0
 var _uniform_images := {}
 var _decorated_cells := Rect2i()
 var _decoration_guard := 0
@@ -73,6 +74,7 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_blend_images.clear()
 	_chunk_tex.clear()
 	_prepared_chunks = Rect2i()
+	_recent_capacity = 0
 	_uniform_images.clear()
 	if windowed_chunks:
 		decos.clear()
@@ -216,11 +218,18 @@ func prepare_surface(area: Rect2, off: Vector2) -> bool:
 	if needed == _prepared_chunks:
 		return false
 	_prepared_chunks = needed
-	var retained := needed.grow(2).intersection(Rect2i(Vector2i.ZERO, chunks)) if needed.has_area() else needed
-	for k: int in _blend_images.keys():
+	# 地図端で窓の外接矩形が縮んでも、直前の区画を一斉に捨てない。
+	# 窓の外は最後に使った順で残す。
+	# 縮小表示から戻った後も巨大な窓を持ち続けない。退避枠は最大224区画（通常の13×13と周囲1列）。
+	_recent_capacity = maxi(_recent_capacity, mini(224, needed.grow(1).get_area()))
+	var spare := maxi(0, _recent_capacity - needed.get_area())
+	var outside := []
+	for k: int in _blend_images:
 		var pos := Vector2i(k % chunks.x, floori(float(k) / chunks.x))
-		if retained.has_point(pos):
-			continue
+		if not needed.has_point(pos):
+			outside.append(k)
+	for i in maxi(0, outside.size() - spare):
+		var k: int = outside[i]
 		for kind in 3:
 			_chunk_tex.erase(Vector2i(kind, k))
 			_textures[_chunk_bases[kind] + k] = null
@@ -230,6 +239,11 @@ func prepare_surface(area: Rect2, off: Vector2) -> bool:
 			var k := y * chunks.x + x
 			if not _blend_images.has(k):
 				_load_chunk(k)
+			else:
+				# Dictionary の挿入順を利用し、使用した画像を末尾へ送る。
+				var image: Image = _blend_images[k]
+				_blend_images.erase(k)
+				_blend_images[k] = image
 	_bind_textures()
 	if not fixed_decos:
 		var decoration := Rect2i(needed.position * span, needed.size * span)
