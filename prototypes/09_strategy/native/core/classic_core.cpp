@@ -1,6 +1,7 @@
 // 原作式の技の弾（#1493 段階2）。仕様：docs/codex/tasks/CLASSIC-SKILL.md §2.2、
 // 解析資料 REF_SIMPLE_BATTLE_ENGINE §11（飛び道具の1反復）。
 #include "battle_core.h"
+#include "classic_visual.h"
 #include "classic_support_arc.h"
 
 #include <algorithm>
@@ -1266,6 +1267,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		// #2316 原作 0x54C728–768：止まっている弾の周期は、更新前の経過が time 以下なら、足した後の経過を周期で割って
 		// 余り0のときに出す（初回は経過1。終わる更新でも出す）。追尾・onehit などで step_chain を通らない
 		// 止まった弾も同じにする（step_chain は既に同じ数え方）。time の無い弾・動く弾・落ちる型は従来どおり。
+		if (classic_visual_tail(part)) {
+			if (by_time || by_range) shot.done = true;
+			continue;
+		}
 		const bool still_period = part.next_interval > 0 && part.time >= 0 && part.speed == 0.0f &&
 				part.movetype == CLASSIC_MOVE_STRAIGHT && !landing && !rising_untimed;
 		if (still_period && f <= limit && shot.frame % part.next_interval == 0)

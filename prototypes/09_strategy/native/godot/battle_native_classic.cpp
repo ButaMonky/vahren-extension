@@ -2,6 +2,7 @@
 // 技の欄（辞書）から C++ の部品へ直すのは classic_part_from。欄を足すときはここと scripts/classic_skill.gd の FIELDS。
 // 全体の地図：docs/battle-code-map.md
 #include "battle_native.h"
+#include "../core/classic_visual.h"
 
 #include <godot_cpp/core/class_db.hpp>
 
@@ -385,4 +386,38 @@ PackedInt32Array BattleNative::get_classic_shot_activity() const {
 		result.push_back(s.frame);
 	}
 	return result;
+}
+
+// 戦闘の弾を直接描画しない。待機・終了を一度だけ除き、同じ添字の表示データをまとめる。
+Array BattleNative::get_classic_visual_frame() const {
+	const auto &all = battle.classic_shots();
+	const auto &parts = battle.classic_parts().parts;
+	int64_t n = 0;
+	for (const auto &s : all) if (!s.done && s.wait <= 0) ++n;
+	PackedFloat32Array shots, looks, rays;
+	PackedInt32Array ids, frames;
+	PackedByteArray visual;
+	if (shots.resize(8*n)!=OK || looks.resize(4*n)!=OK || rays.resize(8*n)!=OK ||
+			ids.resize(n)!=OK || frames.resize(n)!=OK || visual.resize(n)!=OK) return Array();
+	auto *xy=shots.ptrw(), *light=looks.ptrw(), *ray=rays.ptrw();
+	auto *id=ids.ptrw(), *clock=frames.ptrw();
+	auto *role=visual.ptrw();
+	for (const auto &s : all) {
+		if (s.done || s.wait > 0) continue;
+		const auto &p = parts[s.part];
+		const bool thrown = p.movetype == vx::CLASSIC_MOVE_THROW || p.movetype == vx::CLASSIC_MOVE_ARC;
+		const auto &dir = s.dir;
+		*xy++ = float(s.part);
+		*xy++ = s.pos.x/32.f; *xy++ = s.pos.y/32.f;
+		*xy++ = dir.x; *xy++ = dir.y; *xy++ = s.w; *xy++ = s.h; *xy++ = float(s.owner);
+		*light++ = vx::classic_shot_render_height(p,s); *light++ = s.alpha; *light++ = float(p.movetype);
+		*light++ = thrown ? vx::classic_shot_climb(p,s) : s.drop_degree;
+		const uint32_t c = p.ray_color;
+		*ray++ = c ? 1.f : 0.f; *ray++ = s.start.x/32.f; *ray++ = s.start.y/32.f;
+		for (int shift : {24,16,8,0}) *ray++ = float((c >> shift)&255);
+		*ray++ = p.force_ray ? 1.f : 0.f;
+		*id++ = s.id; *clock++ = s.frame;
+		*role++ = vx::classic_visual_tail(p) && !c && !p.force_ray;
+	}
+	return Array::make(shots,looks,rays,ids,frames,visual);
 }
