@@ -5,7 +5,7 @@
 実編成はローカルのみ。保存データ・配布素材・戦闘計算・乱数は変更しない。独立レビューと回帰検査を行う。
 原作式の弾の見た目の照会を ClassicShotLayer 内で共用し、未登録・後からの登録・同じ番号への複数の参照を検査する。
 大編成で65535を超えた部品番号も見た目の登録・初期化と照会に限定して疎に保持する。戦闘の計算は変えない。
-`scope
+```scope
 allow: prototypes/09_strategy/scripts/battle_sim.gd
 allow: prototypes/09_strategy/scripts/battle_view.gd
 allow: prototypes/09_strategy/tests/check_classic_part_looks.gd
