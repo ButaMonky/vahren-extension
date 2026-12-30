@@ -1,6 +1,7 @@
 // 地形の作り直しと描く三角形づくり（native/core/terrain_mesh.*）を Godot につなぐ役。
 // GDScript からは TerrainNative として使う（scripts/slope_renderer.gd が窓口）。
 #pragma once
+#include "shot_gpu.h"
 
 #include "../core/terrain_mesh.h"
 
@@ -50,6 +51,10 @@ public:
 	PackedFloat32Array corners(int x, int y) const;
 	PackedFloat32Array corners_rect(const Rect2i &r) const;
 	int compact_dense(Array rows, const PackedFloat32Array &shots, const PackedFloat32Array &looks, const PackedInt32Array &frames, const Dictionary &families, const Dictionary &waves, Vector2 off, Vector3 scale) const;
+	mutable ShotGpu shot_gpu;
+	void begin_gpu_images(RID item, bool enabled) { shot_gpu.begin(item, enabled); }
+	void gpu_texture(const Ref<Texture2D> &tex) { shot_gpu.remember(tex); }
+	Vector3 gpu_image_stats() const { return shot_gpu.stats(); }
 	int draw_image_run(const RID &item, const Array &images) const;
 	float ground_at(float cx, float cy) const { return mesh.ground_at(cx, cy); }
 	Rect2 screen_rect(const Rect2i &r, Vector2 off) const;

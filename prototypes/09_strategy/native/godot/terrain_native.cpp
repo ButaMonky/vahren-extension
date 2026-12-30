@@ -24,13 +24,20 @@ int TerrainNative::draw_image_run(const RID &item, const Array &images) const {
 				!Vector2(images[i+2]).is_finite() || !Vector2(images[i+3]).is_finite() ||
 				!std::isfinite(double(images[i+4]))) return -1;
 	}
-	ShotBatch batch(item);
+	ShotBatch batch(item, &shot_gpu);
 	for (int i = 0; i < images.size(); i += 8)
+	{
+		if (Rect2(images[i+1]).get_area() > 0) shot_gpu.remember(images[i+7]);
 		batch.append(images[i], images[i+1], images[i+2], images[i+3], images[i+4], images[i+5], images[i+6]);
+	}
 	return batch.flush();
 }
 
 void TerrainNative::_bind_methods() {
+	ClassDB::bind_static_method("TerrainNative",D_METHOD("shot_coverage","image"), &ShotGpu::coverage);
+	ClassDB::bind_method(D_METHOD("begin_gpu_images","item","enabled"), &TerrainNative::begin_gpu_images);
+	ClassDB::bind_method(D_METHOD("gpu_texture","texture"), &TerrainNative::gpu_texture);
+	ClassDB::bind_method(D_METHOD("gpu_image_stats"), &TerrainNative::gpu_image_stats);
 	ClassDB::bind_method(D_METHOD("draw_image_run", "item", "images"), &TerrainNative::draw_image_run);
 	ClassDB::bind_method(D_METHOD("floor_opaque", "image"), &TerrainNative::floor_opaque);
 	ClassDB::bind_method(D_METHOD("decal_block", "cells", "width", "rect", "lookup"), &TerrainNative::decal_block);
