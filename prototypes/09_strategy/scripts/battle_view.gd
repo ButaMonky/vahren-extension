@@ -3700,7 +3700,12 @@ func _break_frame_events(play: Dictionary, from: int, to: int) -> void:
 func _advance_loops() -> bool:
 	if _loop_clips.is_empty(): return false
 	var sig := PackedInt32Array()
-	for ob in sim.map.objects:
+	# 通常向きの静止物には状態別・向き別の連番探索が不要。壊れた物と子の飾りは従来通り。
+	var blank := _loop_clips.has("")
+	for ob: Dictionary in sim.map.objects:
+		if not blank and not ob.def.has("anim") and int(ob.get("dir",0)) == 0:
+			var state := String(ob.get("state",""))
+			if state == "" or state == "normal": continue
 		if object_loop_active(ob):
 			sig.append(_loop_frame(ob))
 	for child: Dictionary in sim.map.child_objects:   # 子の物（風車の羽・旗など）も動かす
