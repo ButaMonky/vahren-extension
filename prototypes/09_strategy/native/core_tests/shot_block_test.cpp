@@ -24,6 +24,9 @@
 // 続き（CPU の弓が瓦礫を削って通す）：x=8 の列を1つの瓦礫（体力 100）にすると、CPU の Ex の弓は瓦礫の向こうの敵を撃って瓦礫を削り、
 //   削りきってから当てる。線の通る敵がいればそちらが先。瓦礫の体力が無い・瓦礫の先にほかの壁がある・味方の瓦礫なら撃たない。
 //   景観物への物の爆発（blast_reaches_point）は壁の向こうに届かない。
+// 続き（瓦礫そのものを狙う）：瓦礫越しの敵が届かない所にいる・敵が探す距離の外にいる（部隊が攻める敵の隊長を見る）とき、
+//   線を届く所の削れる瓦礫だけがふさぐなら、Ex のふつうの弓はその瓦礫を撃って削りきる（途中保存から読み戻しても続ける）。
+//   体力の無い瓦礫・先にほかの壁・味方の瓦礫・攻めていない部隊・人が動かす陣営は撃たない。届かない瓦礫は届いてから撃つ。
 #define private public
 #include "battle_core.h"
 #undef private
@@ -862,8 +865,12 @@ static void check_rubble() {
 //   x=8 の列すべてを1つの壁の物（(8.5, 12.5)、持ち主は列すべて）にして始めに倒し、rubble_hp を入れる（rubble < 0 なら入れない）。
 //   second_wall：x=10 の列に体力の無い壁（高さ 12）も置く。wall_team：壁の物の陣営（0 なら撃つ人の味方の瓦礫）。
 //   撃つ人は CPU の Ex の弓（その場で止まる部隊。狙いは choose_target）。
-struct AimRubbleSetup { float rubble = 100; bool far_enemy = false, second_wall = false; int wall_team = 1, ticks = 150; };
-struct AimRubbleRun { float near_damage = 0, far_damage = 0, left = -1; int blocked = 0; bool cleared_cells = false; };
+struct AimRubbleSetup {
+	float rubble = 100; bool far_enemy = false, second_wall = false; int wall_team = 1, ticks = 150;
+	// 瓦礫そのものを狙う試験：敵の x（12.5 なら瓦礫の向こうの近い敵）、撃つ人の部隊がその場で止まるか、陣営 0 を CPU が動かすか、弓の届く距離
+	float enemy_x = 12.5f; bool hold = true, cpu = true; float reach = 10; int casts = 0;
+};
+struct AimRubbleRun { float near_damage = 0, far_damage = 0, left = -1, first_cast_x = -1; int blocked = 0, casts = 0; bool cleared_cells = false, checkpoint_ok = false; };
 static AimRubbleRun run_aim_rubble(const AimRubbleSetup &s) {
 	Battle b; const int W = 24, H = 24;
 	std::vector<int> hts(W * H, 0); std::vector<uint8_t> walk(W * H, 1);
@@ -871,16 +878,18 @@ static AimRubbleRun run_aim_rubble(const AimRubbleSetup &s) {
 	for (int y = 0; y < H; y++) walk[y * W + 8] = 0;
 	b.set_map(W, H, hts, walk, mc, te);
 	b.rules.damage_random = 0;
-	UnitType caster; caster.hp = 1000; caster.atk = 50; caster.reach = 10; caster.ranged = true; caster.cooldown = 0.5f; caster.speed = 2.0f;
+	b.auto_team[0] = s.cpu;
+	UnitType caster; caster.hp = 1000; caster.atk = 50; caster.reach = s.reach; caster.ranged = true; caster.cooldown = 0.5f; caster.speed = 2.0f;
+	caster.notify_cast = true;
 	UnitType dummy; dummy.hp = 1000; dummy.atk = 0; dummy.speed = 0; dummy.cooldown = 100;
 	UnitType wt; wt.hp = 500; wt.atk = 0; wt.def = 2; wt.speed = 0; wt.cooldown = 1000; wt.radius = 0.2f;
 	const int tc = b.add_unit_type(caster), td = b.add_unit_type(dummy), tw = b.add_unit_type(wt);
 	b.begin(1);
 	const int sc = b.add_squad(0, tc, Vec2(4.5f, 12.5f), Vec2(1, 0));
-	const int sn = b.add_squad(1, td, Vec2(12.5f, 12.5f), Vec2(-1, 0));
+	const int sn = b.add_squad(1, td, Vec2(s.enemy_x, 12.5f), Vec2(-1, 0));
 	const int sf = s.far_enemy ? b.add_squad(1, td, Vec2(4.5f, 21.5f), Vec2(0, -1)) : -1;
 	const int sw = b.add_squad(s.wall_team, tw, Vec2(8.5f, 12.5f), Vec2(-1, 0));
-	for (int sq : {sc, sn, sf, sw}) if (sq >= 0) b.set_squad_hold(sq, true);
+	for (int sq : {sc, sn, sf, sw}) if (sq >= 0) b.set_squad_hold(sq, sq != sc || s.hold);
 	b.finish_setup();
 	const int near = b.squads[sn].leader, wall_id = b.squads[sw].leader;
 	b.set_unit_flags(wall_id, true, false);
@@ -895,8 +904,19 @@ static AimRubbleRun run_aim_rubble(const AimRubbleSetup &s) {
 	b.set_shot_owners(owner);
 	b.kill(b.units[wall_id]);   // 壊れた後も弾を止める瓦礫
 	if (s.rubble >= 0) b.set_rubble(wall_id, s.rubble, 0);
-	for (int i = 0; i < s.ticks; i++) b.step();
 	AimRubbleRun r;
+	const int shooter = b.squads[sc].leader;
+	for (int i = 0; i < s.ticks; i++) {
+		b.step();
+		for (const Event &e : b.events) {
+			if (e.type != EV_CAST || e.a != shooter) continue;
+			if (r.casts++ == 0) r.first_cast_x = b.units[shooter].pos.x;
+		}
+		if (i == s.ticks / 2 && s.casts < 0) {   // 途中保存して読み戻しても、瓦礫を狙ったまま続ける
+			const std::vector<uint8_t> bytes = b.capture_checkpoint();
+			r.checkpoint_ok = b.restore_checkpoint(bytes.data(), bytes.size());
+		}
+	}
 	r.near_damage = 1000 - b.units[near].hp;
 	if (sf >= 0) r.far_damage = 1000 - b.units[b.squads[sf].leader].hp;
 	r.left = b.rubble_left(wall_id);
@@ -929,6 +949,48 @@ static void check_aim_rubble() {
 	const AimRubbleRun o = run_aim_rubble(own);
 	std::snprintf(msg, sizeof msg, "味方の瓦礫は削れない（friendly_fire なし）ので撃たない（止められた弾 %d・瓦礫の残り %.1f）", o.blocked, o.left);
 	CHECK(o.blocked == 0 && o.left == 100 && o.near_damage == 0, msg);
+}
+
+// 瓦礫そのものを狙う：敵（20.5, 12.5）は弓の探す距離（engage_radius 5＋届く距離 10）の端で届かない。(23.5, 12.5) なら探す距離の外。
+//   撃つ人の部隊は CPU が攻めて行く。x=8 の列の瓦礫は、撃つ人から届く所で、敵への線をふさぐ。
+static void check_aim_rubble_itself() {
+	char msg[260];
+	AimRubbleSetup wear; wear.enemy_x = 20.5f; wear.hold = false;
+	const AimRubbleRun a = run_aim_rubble(wear);
+	std::snprintf(msg, sizeof msg, "CPU の弓は、瓦礫越しの敵が届かない所なら瓦礫そのものを撃って削りきる（止められた弾 %d・残り %.1f・技 %d 回）",
+			a.blocked, a.left, a.casts);
+	CHECK(a.blocked >= 2 && a.casts == a.blocked && a.left == 0 && a.cleared_cells && a.near_damage == 0, msg);
+	AimRubbleSetup farther = wear; farther.enemy_x = 23.5f;
+	const AimRubbleRun fa = run_aim_rubble(farther);
+	std::snprintf(msg, sizeof msg, "敵が探す距離の外でも、攻める敵の隊長への線をふさぐ瓦礫を撃って削りきる（止められた弾 %d・残り %.1f）", fa.blocked, fa.left);
+	CHECK(fa.blocked >= 2 && fa.left == 0, msg);
+	AimRubbleSetup saved = wear; saved.casts = -1; saved.ticks = 80;
+	const AimRubbleRun cp = run_aim_rubble(saved);
+	std::snprintf(msg, sizeof msg, "途中保存を読み戻しても瓦礫を撃ち続ける（読み戻し %s・技 %d 回・残り %.1f）",
+			cp.checkpoint_ok ? "ok" : "NG", cp.casts, cp.left);
+	CHECK(cp.checkpoint_ok && cp.left == 0, msg);
+	struct Case { const char *what; AimRubbleSetup s; };
+	std::vector<Case> none;
+	{ AimRubbleSetup c = wear; c.rubble = -1; none.push_back({"体力の無い瓦礫", c}); }
+	{ AimRubbleSetup c = wear; c.second_wall = true; none.push_back({"瓦礫の先に体力の無い壁もある", c}); }
+	{ AimRubbleSetup c = wear; c.wall_team = 0; none.push_back({"味方の瓦礫", c}); }
+	{ AimRubbleSetup c = wear; c.hold = true; none.push_back({"その場で止まる部隊（攻める敵がいない）", c}); }
+	{ AimRubbleSetup c = wear; c.cpu = false; none.push_back({"人が動かす陣営", c}); }
+	for (const Case &c : none) {
+		const AimRubbleRun n = run_aim_rubble(c.s);
+		std::snprintf(msg, sizeof msg, "%s は撃たない（止められた弾 %d・残り %.1f・技 %d 回）", c.what, n.blocked, n.left, n.casts);
+		CHECK(n.blocked == 0 && n.casts == 0 && (c.s.rubble < 0 || n.left == 100), msg);
+	}
+	AimRubbleSetup shortbow = wear; shortbow.reach = 2;
+	const AimRubbleRun sb = run_aim_rubble(shortbow);
+	std::snprintf(msg, sizeof msg, "届かない瓦礫は撃たず、部隊と進んで届いてから撃つ（初めて撃った所 x=%.2f・瓦礫の列 x=8・残り %.1f）",
+			sb.first_cast_x, sb.left);
+	CHECK(sb.casts > 0 && sb.first_cast_x >= 8.0f - 2.0f - 0.5f && sb.left < 100, msg);
+	AimRubbleSetup near = wear; near.enemy_x = 12.5f;
+	const AimRubbleRun k = run_aim_rubble(near);
+	std::snprintf(msg, sizeof msg, "瓦礫越しの敵が探す距離の中なら今までどおりその敵を撃つ（止められた弾 %d・残り %.1f・敵へ %.0f）",
+			k.blocked, k.left, k.near_damage);
+	CHECK(k.blocked == 2 && k.left == 0 && k.near_damage > 0, msg);
 }
 
 // 景観物への物の爆発（scenery.gd の add_hazard が使う blast_reaches_point）：壁の手前の点には届き、壁の向こうの点には届かない。
@@ -997,6 +1059,7 @@ int main() {
 	check_blasts();
 	check_rubble();
 	check_aim_rubble();
+	check_aim_rubble_itself();
 	check_blast_point();
 	std::printf(fails ? "FAIL\n" : "ok 全部\n");
 	return fails;

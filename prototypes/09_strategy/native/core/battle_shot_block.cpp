@@ -69,6 +69,12 @@
 //   線の通る敵より後に選ぶ（近い順の AIM_LINE_TRIES 人の中に線の通る敵がいなければ、その中で一番近い瓦礫越しの敵）。
 //   撃った弾は瓦礫に止められて瓦礫を削り、0 になると線が通る。体力の無い壁・生きている物（攻める目標の城壁など）・橋の板で
 //   止まる線は今までどおり撃たない。攻める目標の選び方（siege_ai.gd）は変えない。瓦礫の体力を入れていない戦闘は瓦礫を見ない。
+//   瓦礫そのものを狙う（rubble_target）：CPU のほかの技を持たないふつうの弓・鉄砲（rubble_bow）は、選んだ瓦礫越しの敵が
+//   届かない所にいるとき、または敵を選べないとき（部隊が攻める敵の隊長を見る）、その敵への線を届く所の削れる瓦礫だけがふさぐなら
+//   （瓦礫の先は線が通る）、その瓦礫の物を狙いにする（倒れた物でも狙いのまま持つ：keeps_rubble_target）。技が使える刻みに、
+//   瓦礫の真ん中への線で最初に止めるのがその瓦礫で届くなら、止められた矢と同じに削る（shoot_rubble）。立ち止まらず部隊と進む。
+//   届く瓦礫越しの敵は今までどおりその敵を撃つ（弾が瓦礫を削る）。味方の瓦礫・人が動かす陣営・攻めていない部隊・
+//   ほかの弾（追う弾・貫通・光線・山なりなど）や複数の技・原作式の技の兵は瓦礫そのものを狙わない。
 //
 // 景観物（木など）への物の爆発（break_blast）：GDScript の当たり判定（scenery.gd の add_hazard）も、walls の印があれば
 //   中心から景観物の足元への線を blast_reaches_point で見て、壁の向こうの景観物を外す。
@@ -464,6 +470,97 @@ int Battle::nearest_clear_enemy(const Unit &u, float r, int lines) const {
 		if (state == AIM_RUBBLE) worn = near[k];
 	}
 	return worn;
+}
+
+// ---- 瓦礫そのものを狙う（決まりはファイルの頭） ----
+
+// ほかの技を持たないふつうの弓・鉄砲（弾の無い遠くからの攻撃。start_attack の最後の道）か。
+bool Battle::rubble_bow(const UnitType &t) const {
+	return t.ranged && t.ally_heal_amount <= 0 && !t.ally_buff.enabled && t.classic_skill < 0 && t.classic_charge < 0
+			&& t.classic_alternates.empty() && t.skill_alternates.empty()
+			&& t.homing.speed <= 0 && t.piercing.speed <= 0 && t.ricochet.speed <= 0 && t.chain.speed <= 0
+			&& t.instant_beam.width <= 0 && t.area_burst.windup <= 0 && t.ground_field.duration <= 0 && t.summon_wave.unit_type < 0;
+}
+
+// u の弓が cell（start からの距離 stop で止まるマス）まで届くか。届く距離は can_attack と同じ（高い所からは少し遠くへ届く）。
+bool Battle::rubble_in_reach(const Unit &u, const UnitType &t, int cell, double stop) const {
+	const float reach = t.reach + u.m_range + rules.ranged_range_per_step * (float)std::max(0, u.h - hts[cell]);
+	return stop - u.radius <= reach;
+}
+
+// u から敵 o への線が、削れる敵の瓦礫だけにふさがれ（瓦礫の先は通る）、最初にふさぐ瓦礫が届く所にあれば、その瓦礫の物の番号。ほかは −1。
+int Battle::rubble_in_the_way(const Unit &u, const Unit &o, const UnitType &t) const {
+	if (rubble_hp.empty() || !o.alive || o.team == u.team) return -1;
+	if (aim_line_state(u, AIM_LINE_STRAIGHT, o, true) != AIM_RUBBLE) return -1;
+	int cell = -1;
+	const double stop = shot_block_units(u, o, &cell);
+	if (!(stop < std::numeric_limits<double>::infinity()) || cell < 0 || cell >= (int)shot_owner.size()) return -1;
+	const int id = shot_owner[cell];
+	if (id < 0 || units[id].team == u.team || !rubble_in_reach(u, t, cell, stop)) return -1;
+	return id;
+}
+
+// CPU の Ex のふつうの弓の狙いの続き（choose_target が線を見て選んだ後）：瓦礫そのものを狙うなら、その瓦礫の物の番号。
+//   ・選んだ敵が届かない所にいて、その敵への線を削れる瓦礫だけがふさぐなら、届く所の瓦礫を撃つ（瓦礫越しの敵は届くまで撃てない）。
+//   ・敵を選べなければ、部隊が攻める敵の隊長への線をふさぐ瓦礫を撃つ（敵は探す距離の外）。
+//   どちらでもなければ tgt のまま。
+int Battle::rubble_target(const Unit &u, const Squad &sq, const UnitType &t, int tgt) const {
+	if (rubble_hp.empty() || !rubble_bow(t) || !cpu_drives(sq) || sq.manual) return tgt;
+	if (tgt >= 0) {
+		if (can_attack(u, units[tgt], 0.0f)) return tgt;
+		const int id = rubble_in_the_way(u, units[tgt], t);
+		return id >= 0 ? id : tgt;
+	}
+	if (sq.order != ORDER_ATTACK || sq.target_squad < 0 || sq.target_squad >= (int)squads.size() || !squads[sq.target_squad].alive) return tgt;
+	const Unit &o = units[squads[sq.target_squad].leader];
+	if (untargetable(o)) return tgt;
+	const int id = rubble_in_the_way(u, o, t);
+	return id >= 0 ? id : tgt;
+}
+
+// u から瓦礫の物 id の真ん中へ撃つ線で、最初に止めるのがその瓦礫（削れるもの）で、届く所なら、止めるマス。ほかは −1。
+//   瓦礫の真ん中のマスも調べる（ふつうの弓の線は狙う相手のマスを調べないが、ここでは瓦礫そのものが相手）。
+int Battle::rubble_aim_cell(const Unit &u, const UnitType &t, int id) const {
+	if (id < 0 || id >= (int)rubble_hp.size() || !(rubble_hp[id] > 0) || units[id].alive || units[id].team == u.team) return -1;
+	const Unit &o = units[id];
+	const Vec2 delta = o.pos - u.pos;
+	const double length = delta.length();
+	if (!(length > 0)) return -1;
+	const int from_cell = cidx(u.pos), to_cell = cidx(o.pos);
+	const bool deck = has_under() && u.lv == 2;
+	int cell = -1;
+	const double stop = shot_block_distance(u.pos, delta / (float)length, length, floor_h(u, from_cell) + SHOT_EYE,
+			hts[to_cell] + SHOT_EYE, 1, -1, deck, &cell);
+	if (!(stop < std::numeric_limits<double>::infinity()) || cell < 0 || cell >= (int)shot_owner.size()) return -1;
+	if (shot_owner[cell] != id || !wearable_rubble_at(u, cell, deck) || !rubble_in_reach(u, t, cell, stop)) return -1;
+	return cell;
+}
+
+// 倒れた物を狙いのまま持ち続けてよいか（CPU の Ex のふつうの弓が、体力の残る敵の瓦礫を狙っているとき）。
+bool Battle::keeps_rubble_target(const Unit &u, const Squad &sq, const UnitType &t, int id) const {
+	if (rubble_hp.empty() || id < 0 || id >= (int)rubble_hp.size() || !(rubble_hp[id] > 0)) return false;
+	return !units[id].alive && units[id].team != u.team && rubble_bow(t) && cpu_drives(sq) && !sq.manual && tactics(sq).aims_at_rubble();
+}
+
+// 瓦礫を狙う兵の1刻み：技が使えて、瓦礫へ撃つ線が最初にその瓦礫で止まり届くなら、止められた矢と同じに瓦礫を削る
+//   （hit_stopping_object。ダメージの式・守りは瓦礫に当たる矢と同じ）。線が変わって届かなければ狙いを外す。
+//   撃っても撃たなくても、立ち止まらずに部隊と一緒に進む（部隊の行き先は変えない）。
+void Battle::shoot_rubble(Unit &u, Squad &sq, const UnitType &t, int id, const SkillCastGate &casts) {
+	if (skill_ready(u) && casts.permits(u, nullptr, tick)) {
+		const int cell = rubble_aim_cell(u, t, id);
+		if (cell < 0) {
+			u.target = -1;   // 次の狙いの回で選び直す
+		} else {
+			const Vec2 d = Vec2((float)(cell % W) + 0.5f, (float)(cell / W) + 0.5f) - u.pos;
+			if (d.length_sq() > 0.0f) u.set_facing(d.normalized());
+			note_cast(u, -1, u.type);
+			shots_blocked++;
+			hit_stopping_object(u, cell, -1, false);
+			spend_skill(u, t.cooldown * u.m_cooldown);
+			vt_spend_mp(u, t);
+		}
+	}
+	move_by_style(u, sq, -1);
 }
 
 // nearest_enemy と同じ候補・同じ距離で、近い順（同じ距離なら番号の小さい順）に最大 n 人を out に入れる。入れた人数を返す。
