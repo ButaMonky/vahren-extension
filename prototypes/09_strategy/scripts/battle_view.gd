@@ -1845,8 +1845,9 @@ var _last_focus := Vector2.INF
 var _last_pan := Vector2.ZERO
 
 
-func _update_terrain_window() -> void:
+func _update_terrain_window(rebuild_statics := false) -> void:
 	if not _terrain_windowed:
+		if rebuild_statics: _add_statics()
 		return
 	var area := cull_rect
 	if area.size.x > 100000.0 or area.size.y > 100000.0:
@@ -1856,6 +1857,7 @@ func _update_terrain_window() -> void:
 	_last_pan = motion
 	_last_focus = area.get_center()
 	if _terrain_window.encloses(area):
+		if rebuild_statics: _add_statics()
 		if continuous and _terrain_window.get_area() <= 6291456.0:
 			_prefetch_strip(area, motion)
 		return
@@ -1881,8 +1883,8 @@ func _update_terrain_window() -> void:
 	_terrain_window = Rect2(origin, size)
 	renderer.prepare_surface(_terrain_window, off)
 	# 一括登録した地図では、描画先の選別はバッチ側に任せる。地形変更・破壊・状態変更時は従来通り再登録。
-	if first_window or not renderer.fixed_decos:
-		_add_statics(true)
+	if rebuild_statics or first_window or not renderer.fixed_decos:
+		_add_statics(not rebuild_statics)
 	_bg_display.position = origin
 	_bg_full.position = -origin
 	_depth_full.position = -origin
@@ -3738,13 +3740,15 @@ func _advance_loops() -> bool:
 func advance(delta: float) -> void:
 	var children_changed: bool = not sim.map.child_objects.is_empty() and (darkness >= ObjectChildren.NIGHT) != _children_night
 	children_changed = _looks_changed() or children_changed
+	var rebuild_statics := false
 	var shaken := _advance_shakes(delta)
 	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed or shaken:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
-		else: _add_statics()
+		# 地形の更新でも静物を再登録する。移動時は新しい描画窓だけに登録する。
+		elif _pending_cells.is_empty(): rebuild_statics = true
 	_apply_terrain_changes()
-	_update_terrain_window()
+	_update_terrain_window(rebuild_statics)
 	_sync_effect_wind()
 	_leaf_update(delta)
 	_glints.advance(delta)
