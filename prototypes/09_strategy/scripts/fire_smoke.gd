@@ -107,7 +107,10 @@ func create_pair(foot: Vector2, size: float, style: int) -> Array:
 		pt.lifetime = 0.9 if index < 0 else 2.6
 		pt.position = foot + Vector2(0, -10 * width)
 		pt.z_index = 2
-		pt.visibility_rect = Rect2(-320, -400, 640, 500)
+		# 放出域、寿命中の最大速度・風・画像の半径を含む。従来の固定矩形で画面外の火まで更新しない。
+		var span := roundi(width)
+		var extent := Vector2(10*span+26,5*span+54) if index<0 else Vector2(10*span+194,5*span+162)
+		pt.visibility_rect = Rect2(-extent,2.0*extent)
 		pt.process_material = _material(index, roundi(width))
 		result.append(pt)
 	return result
