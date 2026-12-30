@@ -1,4 +1,5 @@
 #include "terrain_native.h"
+#include "shot_batch.h"
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/callable.hpp>
 #include <cstring>
@@ -11,7 +12,26 @@
 
 using namespace godot;
 
+// 8項目ごとの並びを検査してから送る。失敗時は呼び出し元が従来の描画を行う。
+int TerrainNative::draw_image_run(const RID &item, const Array &images) const {
+	if (!item.is_valid() || images.size() % 8) return -1;
+	const Variant::Type types[] = {Variant::RID, Variant::RECT2, Variant::VECTOR2, Variant::VECTOR2,
+			Variant::FLOAT, Variant::COLOR, Variant::BOOL, Variant::OBJECT};
+	for (int i = 0; i < images.size(); ++i) if (images[i].get_type() != types[i % 8]) return -1;
+	for (int i = 0; i < images.size(); i += 8) {
+		const Rect2 src = images[i+1];
+		if (!RID(images[i]).is_valid() || !src.position.is_finite() || !src.size.is_finite() ||
+				!Vector2(images[i+2]).is_finite() || !Vector2(images[i+3]).is_finite() ||
+				!std::isfinite(double(images[i+4]))) return -1;
+	}
+	ShotBatch batch(item);
+	for (int i = 0; i < images.size(); i += 8)
+		batch.append(images[i], images[i+1], images[i+2], images[i+3], images[i+4], images[i+5], images[i+6]);
+	return batch.flush();
+}
+
 void TerrainNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("draw_image_run", "item", "images"), &TerrainNative::draw_image_run);
 	ClassDB::bind_method(D_METHOD("floor_opaque", "image"), &TerrainNative::floor_opaque);
 	ClassDB::bind_method(D_METHOD("decal_block", "cells", "width", "rect", "lookup"), &TerrainNative::decal_block);
 	ClassDB::bind_method(D_METHOD("setup", "w", "h", "tw", "th", "px", "climb", "ring", "heights", "layers", "edge", "liquid", "tiles"), &TerrainNative::setup);
