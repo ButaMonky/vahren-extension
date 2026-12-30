@@ -164,6 +164,7 @@ var _timers := BattleTimers.new()      # 時限の印の係（#1468 段階B）�
 # 編成画面・シナリオから渡された表示設定。戦闘計算には使わない。
 # 戦闘上は無降水でも、日差しは明示した晴天だけに表示する。
 var sunny_sky := false
+var _sunny_start := false
 var field_light := "day"
 var fog_density := 1.0
 var weather := BattleWeather.new()
@@ -1112,6 +1113,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	field_light = str(stage.get("initial_light","day"))
 	fog_density = clampf(float(stage.get("fog_density",1.0)),0.,2.)
 	season = String(stage.get("season", map.season))   # 物の季節の見た目（定義の looks）に使う
+	_sunny_start = sunny_sky
 	_weather_start = weather.to_dict()
 	_objective_marks.clear()
 	for mark_i in stage["squads"].size():
@@ -7200,7 +7202,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	unit_skills.carried = unit_passives
 	weather.from_dict(weather_state)
 	# 旧保存の天気は空文字と晴れを共に clear とする。開始時の指定と移行記録で復元する。
-	sunny_sky = weather.target == BattleWeather.CLEAR and (sunny_sky or weather.to_tick>0 or _weather_start.get("kind")!=BattleWeather.CLEAR)
+	sunny_sky = weather.target == BattleWeather.CLEAR and (_sunny_start or weather.to_tick>0 or _weather_start.get("kind")!=BattleWeather.CLEAR)
 	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
@@ -7344,7 +7346,7 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	candidate._battle_person_slots = _battle_person_slots.duplicate(true)
 	candidate._battle_chapter_values = _battle_chapter_values.duplicate()
 	candidate._weather_start = _weather_start
-	candidate.sunny_sky = sunny_sky
+	candidate._sunny_start = _sunny_start
 	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
 	candidate._reserve_growth = _reserve_growth
