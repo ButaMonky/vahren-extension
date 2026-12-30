@@ -301,9 +301,10 @@ local function run(lookup, context, fn, ...)
     begin_run(0, now_tick, nil, nil, lookup, {place = "ai", now = context.now, rate = rate})
     move_requests, pending_moves, logs = {}, {}, {}
     event_name_request, say_requests = nil, {}
+    local budget = context.start_budget or INSTRUCTION_LIMIT
     sethook(function()
-        error("AI の台本の命令数が多すぎます（1回の呼び出しで " .. INSTRUCTION_LIMIT .. " まで）", 2)
-    end, "", INSTRUCTION_LIMIT)
+        error("AI の台本の命令数が多すぎます（1回の呼び出しで " .. budget .. " まで）", 2)
+    end, "", budget)
     local ok, reason = pcall(fn, ...)
     sethook()
     stop_read()
@@ -721,8 +722,11 @@ func _run(team: int, kind: String, arg: Variant = null) -> void:
 	var info: Dictionary = teams[team]
 	var runner: SkillHitLua = info.runner
 	_team = team
-	var raw: Variant = runner.call_extension("ai_run", [kind, arg, _reader, {"tick": sim.tick, "now": sim.native_tick,
-		"rate": sim.rate()}])
+	var context := {"tick": sim.tick, "now": sim.native_tick, "rate": sim.rate()}
+	# 初回の全軍分類にだけ、大編成の部隊数に応じた有限の枠を設ける。
+	if kind == "on_start" and sim.squad_n > 128:
+		context["start_budget"] = INSTRUCTION_LIMIT + mini(400000,(sim.squad_n-128)*1024)
+	var raw: Variant = runner.call_extension("ai_run", [kind, arg, _reader, context])
 	_team = -1
 	if not raw is Dictionary:
 		_problem(team, "台本を動かせませんでした（Lua のメモリが足りないなど）。")
@@ -880,7 +884,12 @@ func _can_move(team: int, squad: int) -> bool:
 		return false
 	if sim.squad_team[squad] != team or not bool(sim.auto_teams[team]) or sim.scripted_squad_holds.has(squad):
 		return false
-	if not _squads(team, true).has(squad):
+	# 対象の隊長だけ検査する。各部隊の移動可否を調べるたびに全軍を列挙しない。
+	var leader: int = sim.squad_leader[squad]
+	if leader < 0 or leader >= sim.n or sim.alive[leader] == 0:
+		return false
+	var fixed: PackedByteArray = sim.native.get_fixed_units() if sim.native.has_method("get_fixed_units") else PackedByteArray()
+	if (leader < fixed.size() and fixed[leader] != 0) or (leader < sim.summon_sources.size() and sim.summon_sources[leader] >= 0):
 		return false
 	if sim.native.has_method("get_following_squads") and Array(sim.native.get_following_squads()).has(squad):
 		return false
