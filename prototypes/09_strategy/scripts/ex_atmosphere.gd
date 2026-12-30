@@ -90,6 +90,11 @@ func setup(v) -> void:
 
 # 表示範囲が変わっても粒子の時刻と位置を保つ。
 func sync(delta: float) -> void:
+	# 入力で移動した直後は Camera2D の描画変換が前のコマのまま。
+	if view.is_inside_tree():
+		var camera: Camera2D = view.get_viewport().get_camera_2d()
+		if camera != null and not camera.position_smoothing_enabled:
+			camera.force_update_scroll()
 	time += delta
 	var w = view.sim.weather
 	var k := maxi(0,ClimateTypes.IDS.find(w.kind))
@@ -119,7 +124,9 @@ func sync(delta: float) -> void:
 		_dusk.material.set_shader_parameter("state",Vector3(time,minf(strength,1.0),_gold))
 	sky.material.set_shader_parameter("coverage",ClimateTypes.cloud(view.sim))
 	sky.position = area.position
-	sky.size = area.size*Vector2(.52,.65) if k==0 and hour==0 else area.size
+	sky.size = area.size
+	var sunny: bool = view.sim.sunny_sky and w.kind=="clear" and hour!=3
+	sky.material.set_shader_parameter("sunny",sunny)
 	sky.material.set_shader_parameter("params",Vector4(time,k,strength,hour))
 	sky.material.set_shader_parameter("breeze",view._effect_wind)
 	var limit := 0.0
@@ -129,6 +136,7 @@ func sync(delta: float) -> void:
 		sky.material.set_shader_parameter("surface",view.depth_tex)
 		sky.material.set_shader_parameter("metric",Vector4(view.renderer.DEPTH_BIAS,view.ts.tile_h*0.5,view.off.y,view._weather_floor*view.ts.step_px))
 	# 夜空の帯は移動・ズームに依存しない。朝の靄は戦場基準。
-	var air_key := [k,strength,hour,time] if w.kind=="aurora" and hour!=1 else [area,k,strength,hour,time,view._effect_wind]
+	var air_key := [k,strength,hour,time] if w.kind=="aurora" and hour!=1 else [area,k,strength,hour,time,view._effect_wind,sunny]
 	_air_pass(not is_fog and (k>0 or hour==1),area,air_key)
+	if k==0 and hour==0 and not sunny: sky.hide()
 	climate.update_field(area,time,k,minf(1.0,strength),tint.color,null)

@@ -42,7 +42,9 @@ func _init() -> void:
 func restore(saved: Dictionary) -> void:
 	for menu: OptionButton in [weather,hour]:
 		for i in menu.item_count:
-			if menu.get_item_metadata(i)==saved.get("weather" if menu==weather else "initial_light",""):
+			var choice: String = saved.get("weather" if menu==weather else "initial_light","")
+			if menu==weather and saved.has("weather") and choice=="": choice="none"
+			if menu.get_item_metadata(i)==choice:
 				menu.select(i)
 				break
 	density.value = float(saved.get("fog_density",1.0))*100
@@ -50,7 +52,10 @@ func restore(saved: Dictionary) -> void:
 # 未選択時はシナリオの指定を維持する。
 func apply_to(battle: Dictionary, saved: Dictionary) -> void:
 	var env := {"fog_density":density.value/100.0}
-	if weather.selected>0: env.weather = weather.get_item_metadata(weather.selected)
+	if weather.selected>0:
+		var choice: String = weather.get_item_metadata(weather.selected)
+		# 省略は地図を継承、空文字は地図の天候を解除する。
+		env.weather = "" if choice=="none" else choice
 	if hour.selected>0: env.initial_light = hour.get_item_metadata(hour.selected)
 	saved.environment = env
 	battle.merge(env,true)
