@@ -93,6 +93,7 @@ var _recovered := {}
 var _last_autosave := 0
 var _trial_dialog := ConfirmationDialog.new()
 var trial_options := ObjectTrial.defaults()   # 試しの戦場の選び（開いている間は覚えておく）
+var _trial_hint: Label   # 試しの戦場の、選んでいる物に合わせた案内（火をつけられない・下をくぐれる橋）
 
 
 # 足元のマスと高さ、物の絵を斜めから見た形で描く。state の姿（差し替え先・壊れた絵・通れるか）で描く。
@@ -365,8 +366,8 @@ func setup(ed) -> void:
 	var trial := Button.new()
 	trial.name = "ObjectMakerTrial"
 	trial.text = "試しの戦場で見る…"
-	trial.tooltip_text = "編集中の物（保存前でも）を小さな戦場に置き、本物の戦闘画面で兵を歩かせ、壊し方・燃え方・夜の明かり・描く順を確かめます"
-	trial.pressed.connect(func(): _trial_dialog.popup_centered(Vector2i(460, 260)))
+	trial.tooltip_text = "編集中の物（保存前でも）を小さな戦場に置き、本物の戦闘画面で兵を歩かせ、壊し方・燃え方・夜の明かり・描く順・弓兵の撃ち合い・橋の上と下を確かめます"
+	trial.pressed.connect(open_trial_dialog)
 	bar.add_child(trial)
 	_build_trial_dialog()
 	_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
@@ -1579,8 +1580,9 @@ func _build_trial_dialog() -> void:
 	_trial_dialog.ok_button_text = "戦闘画面で開く"
 	var grid := GridContainer.new()
 	grid.columns = 2
-	for key: String in ["ground", "time", "season", "weather", "layout", "damage"]:
-		grid.add_child(editor.make_label({"ground": "地面", "time": "時間", "season": "季節", "weather": "天気", "layout": "置き方", "damage": "壊す"}[key]))
+	for key: String in ["ground", "time", "season", "weather", "layout", "damage", "troops", "fire"]:
+		grid.add_child(editor.make_label({"ground": "地面", "time": "時間", "season": "季節", "weather": "天気", "layout": "置き方", "damage": "壊す",
+			"troops": "兵", "fire": "火"}[key]))
 		var pick := OptionButton.new()
 		pick.name = "ObjectMakerTrial_" + key
 		for item in ObjectTrial.OPTIONS[key]:
@@ -1591,10 +1593,37 @@ func _build_trial_dialog() -> void:
 		grid.add_child(pick)
 	var box := VBoxContainer.new()
 	box.add_child(grid)
-	box.add_child(editor.make_note("兵が両側から物のまわりを通ります。戦闘画面では B キーで当たり（赤：通れない、青：足場、黄：進む重さ）と描く順の点を出し入れできます。"))
+	box.add_child(editor.make_note("兵が両側から物のまわりを通ります。戦闘画面では B キーで当たり（赤：通れない、青：足場、黄：進む重さ）と描く順の点を出し入れできます。\n"
+		+ "弓兵：物をはさんで、その場から撃ちます（壁があっても撃つので、矢を止める物・物の体力・瓦礫の体力・物の後ろの守りを見られます）。"
+		+ "物を狙うのは体力のある物だけで、無ければ撃ち合いになります。物の厚みが 4 マス以上だと矢が届きません。\n"
+		+ "火：物に始めから火をつけます。「物と隣に」は隣にもう一つ置き、燃え移りを見ます（燃え移りの見込みが無い物は、試しの間だけ 100 にした写しを置きます）。"))
+	_trial_hint = editor.make_note("")
+	_trial_hint.name = "ObjectMakerTrialHint"
+	_trial_hint.add_theme_color_override("font_color", Color("#ffd166"))
+	box.add_child(_trial_hint)
 	_trial_dialog.add_child(box)
 	_trial_dialog.confirmed.connect(func(): start_trial(trial_options))
 	add_child(_trial_dialog)
+
+
+# 試しの戦場の窓を開く（選んでいる物に合わせて火の選びと案内を出し直す）
+func open_trial_dialog() -> void:
+	refresh_trial_dialog()
+	_trial_dialog.popup_centered(Vector2i(520, 360))
+
+
+# 火は燃える・体力のある物だけ選べる。下をくぐれる橋なら、橋の上と下を歩く部隊のことを知らせる
+func refresh_trial_dialog() -> void:
+	var fire := _trial_dialog.find_child("ObjectMakerTrial_fire", true, false) as OptionButton
+	var burn := ObjectTrial.can_burn(draft)
+	if fire != null: fire.disabled = not burn
+	var notes: Array[String] = []
+	if not burn:
+		notes.append("火：この物は「燃える」か体力が無いので、火をつけられません（燃える・体力の欄を入れると選べます）。")
+	if not ObjectTrial.under_cells(draft).is_empty():
+		notes.append("下をくぐれる橋：兵が「歩く兵だけ」のとき、橋の上を渡る部隊と橋の下をくぐる部隊が行き来します地面は、橋の下に道（まわりが水なら浅瀬）、その両わきに入れない川になります）。")
+	_trial_hint.text = "\n".join(notes)
+	_trial_hint.visible = not notes.is_empty()
 
 
 # 試しの戦場の地図（保存前の定義も入れる）
