@@ -37,6 +37,31 @@ func _initialize() -> void:
 	d.compact(rows, shots, PackedFloat32Array(),self,PackedInt32Array())
 	check(rows[0].size()==24 and rows[0][0]==0 and rows[0][1]==1 and rows[0][2]==2 and rows[0][3]==3 and rows[0][4]==300 and rows[0][-1]==319,"順序・実弾")
 	check(rows[0]==rows[2] and shots.size()==2560,"影・入力")
+	d.clear()
+	var wave := {"func":"missile","center":true,"far":true,"force_fire":true,"resize_x":96,"resize_y":48,"resize_a":-3}
+	d.register(10,wave,look)
+	var other := look.duplicate()
+	other.color = Color.RED
+	d.register(12,wave,other)
+	other = look.duplicate()
+	other.ground = not look.ground
+	d.register(13,wave,other)
+	wave.center="off"
+	d.register(14,wave,look)
+	wave.center=true
+	wave.speed = 10
+	d.register(11,wave,look)
+	var alpha := PackedFloat32Array()
+	rows = [[0,1,2,3,4,5,6,7,8],[],[0,1,2,3,4,5,6,7,8],[],[]]
+	for i in 9:
+		shots[i*8]=i+6 if i>=5 else 10
+		shots[i*8+1]=1 if i==4 else 0
+		shots[i*8+5]=800 if i==2 else 1200
+		shots[i*8+6]=400 if i==2 else 600
+		shots[i*8+7]=4 if i==3 else 2
+		alpha.append_array(PackedFloat32Array([0,20+i,0,0]))
+	d.compact(rows,shots,alpha,self,PackedInt32Array())
+	check(rows[0]==[1,2,3,4,5,6,7,8] and rows[2]==rows[0] and d.removed==1,"同心波の外縁・強度・別の発生元と中心・飛翔弾")
 	var probe := AI.new()
 	probe.data = AI.Loader.load_all()
 	var squads := []

@@ -3,16 +3,18 @@ extends RefCounted
 const Looks = preload("res://scripts/classic_shot_looks.gd")
 const THRESHOLD := 256
 var families := {}
+var _waves := {}
 var _keys := {}
 var removed := 0
 
 func clear() -> void:
 	families.clear()
 	_keys.clear()
+	_waves.clear()
 	removed = 0
 
 func register(part: int, fields: Dictionary, look: Dictionary) -> void:
-	if fields.has("str") or not str(fields.get("func","")) in ["effect","effect2","dummy","none",""]:
+	if fields.has("str") or not str(fields.get("func","")) in ["effect","effect2","dummy","none","","missile"]:
 		return
 	if look.image.is_empty() or look.caster_image or look.stretch_from_owner or look.ring_radius > 0.0:
 		return
@@ -26,6 +28,15 @@ func register(part: int, fields: Dictionary, look: Dictionary) -> void:
 		return
 	if not puff and (look.anime>1 or look.face or look.wave_face or look.spin != 0.0 or look.fixed_face):
 		return
+	if fields.get("func","")=="missile":
+		# 静止した中心から拡大・減衰する装飾波。飛翔弾は対象外。
+		if Looks._on(fields.get("center",false)) and Looks._on(fields.get("far",false)) and Looks._on(fields.get("force_fire",false)) and not fields.has("speed") and not fields.has("homing"):
+			if float(str(fields.get("resize_a",0)))<0 and float(str(fields.get("resize_x",0)))>0 and float(str(fields.get("resize_y",0)))>0:
+				var image_key := str([look.image,look.color,look.ground,look.get("center_offset067",Vector2.ZERO),look.bright,look.texture_add])
+				if not _keys.has(image_key):
+					_keys[image_key] = _keys.size()+1
+				_waves[part] = _keys[image_key]
+		return
 	var key := str([look.image,look.color,look.anime,look.bright,look.ground,look.texture_add,look.get("center_offset067",Vector2.ZERO),look.anime_interval])
 	if not _keys.has(key):
 		_keys[key] = _keys.size()+1
@@ -33,10 +44,12 @@ func register(part: int, fields: Dictionary, look: Dictionary) -> void:
 
 func compact(rows: Array, shots: PackedFloat32Array, looks: PackedFloat32Array, view, frames: PackedInt32Array) -> void:
 	removed = 0
-	if shots.size() < THRESHOLD*8 or families.is_empty():
+	if shots.size() < THRESHOLD*8 or (families.is_empty() and _waves.is_empty()):
 		return
 	var skip := PackedByteArray()
 	skip.resize(shots.size()/8)
+	if not _waves.is_empty():
+		_collect_waves(rows[0],shots,looks,skip)
 	for layer in [0,1,3,4,2]:
 		var list = rows[layer]
 		if list.is_empty(): continue
@@ -78,3 +91,35 @@ func compact(rows: Array, shots: PackedFloat32Array, looks: PackedFloat32Array, 
 		if kept<list.size():
 			list.resize(kept)
 			rows[layer]=list
+
+# 同一の発生元・中心・画像について外縁と最も強い波を残す。元の色と透明度は維持。
+func _collect_waves(rows, shots: PackedFloat32Array, looks: PackedFloat32Array, skip: PackedByteArray) -> void:
+	var groups := {}
+	for i: int in rows:
+		var k := i*8
+		if shots[k+5]<256 or shots[k+6]<256 or shots[k+7]<0 or looks.size()<=i*4+1 or looks[i*4]!=0:
+			continue
+		var wave: int = _waves.get(int(shots[k]),0)
+		if wave==0 or looks[i*4+1]<=0:
+			continue
+		var key := Vector4(shots[k+1],shots[k+2],shots[k+7],wave)
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(i)
+	for group: Array in groups.values():
+		if group.size()<3:
+			continue
+		var strongest: int = group[0]
+		var outer := strongest
+		var largest := 0.0
+		for i: int in group:
+			var area := shots[i*8+5]*shots[i*8+6]
+			if area>largest or (area==largest and looks[i*4+1]>looks[outer*4+1]):
+				outer = i
+				largest = area
+			if looks[i*4+1]>looks[strongest*4+1]:
+				strongest = i
+		for i: int in group:
+			if i!=outer and i!=strongest:
+				skip[i] = 1
+				removed += 1
