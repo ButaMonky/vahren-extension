@@ -509,6 +509,9 @@ class ClassicShotLayer extends Node2D:
 		var direct: Variant = view.sim.get("classic_part_looks")   # 番号 → 欄の表があれば使う（無ければ下の引き方）
 		if direct is Array and part >= 0 and part < (direct as Array).size() and direct[part] is Dictionary:
 			return direct[part]
+		if part > 65535:
+			var extra: Variant = view.sim.get("classic_extra_looks")
+			if extra is Dictionary and extra.has(part): return extra[part]
 		var index: Variant = view.sim.get("_classic_ref_index")
 		var skills: Variant = view.sim.get("_classic_skills")
 		if not index is Dictionary or not skills is Dictionary:

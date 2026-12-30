@@ -117,6 +117,8 @@ var _learn_floor := {}   # leader_level の無い隊長のユニット → 兵�
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
 #   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
 var classic_part_looks: Array = []
+# 大編成では部品番号が65535を超える。飛び番で巨大な配列を確保しない。
+var classic_extra_looks := {}
 var classic_devour_flash_parts: Dictionary = {}
 var classic_drop_landing_parts := {}
 var classic_native_anime_parts := {}
@@ -925,6 +927,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_classic_calls.clear()
 	classic_devour_flash_parts.clear()
 	classic_part_looks = []
+	classic_extra_looks.clear()
 	classic_drop_landing_parts.clear()
 	classic_native_anime_parts.clear()
 	classic_ru_laser_render_parts.clear()
@@ -3330,11 +3333,14 @@ func _apply_fire_requests(rows: Variant, source: int, type_number: int) -> void:
 
 # 部品の番号 number の見た目の欄を覚える（classic_part_looks）。番号が飛んでも入るよう、足りない分は空で埋める。
 func _note_classic_look(number: int, fields: Variant) -> void:
-	if number < 0 or number > 65535 or not fields is Dictionary:
+	if number < 0 or not fields is Dictionary:
 		return
-	if classic_part_looks.size() <= number:
-		classic_part_looks.resize(number + 1)
-	classic_part_looks[number] = fields
+	if number > 65535:
+		classic_extra_looks[number] = fields
+	else:
+		if classic_part_looks.size() <= number:
+			classic_part_looks.resize(number + 1)
+		classic_part_looks[number] = fields
 	if is_same(fields.get("vt_native_anime_clock"), true):
 		classic_native_anime_parts[number] = true
 	else:

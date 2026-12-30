@@ -126,6 +126,12 @@ func _two_holders() -> void:
 	later.sim.step()
 	late.refresh()
 	_check(late.style_of(id).bright, "次の刻みで未登録の見た目を更新")
+	later.sim._note_classic_look(65535, {"bright":"on"})
+	later.sim._note_classic_look(65536, {"bright":"on"})
+	later.sim._note_classic_look(135470, {"bright":"on","vt_native_anime_clock":true})
+	_check(late.style_of(65535).bright and late.style_of(65536).bright and late.style_of(135470).bright, "直接表の境界と高い番号の加算表示")
+	_check(later.sim.classic_part_looks.size()==65536 and later.sim.classic_extra_looks.size()==2,"飛び番は配列を広げず登録")
+	_check(later.sim.classic_native_anime_parts.has(135470), "高い番号の連番も記録")
 	late.free()
 	# 先頭の参照に定義がない場合も同じ番号の次の参照を確認する。
 	var test_view = FakeView.new()
