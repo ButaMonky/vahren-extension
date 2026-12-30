@@ -182,6 +182,7 @@ var _bg_full: Node2D                 # 最初に地形を全部描く係（描�
 var _depth_full: Node2D
 var _bg_patch: PatchClip             # 地形が変わった所だけ描き直す係
 var _depth_patch: PatchClip
+var _break_depth := Rect2()
 var _patch_rect := Rect2()           # このフレームに描き直す四角（背景の絵の座標）
 var _pending_cells := {}             # まだ描き直していない、変わったマス
 var _falls_root: Node2D
@@ -1617,6 +1618,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_fixed_strike_particles = null
 	_sprites = null
 	_pending_cells.clear()
+	_break_depth = Rect2()
 	_patch_rect = Rect2()
 	renderer = SlopeRenderer.new()
 	var R: int = renderer.ring
@@ -3568,8 +3570,20 @@ func _cell_bounds(cells:Array) -> Rect2i:
 	return Rect2i(low,high-low+Vector2i.ONE)
 
 
+# 同時に地形そのものも変わったときは、深度側の切り抜きを一つにまとめる。
+func _flush_break_depth(terrain := Rect2()) -> void:
+	var area := _break_depth
+	_break_depth = Rect2()
+	if terrain.has_area(): area = area.merge(terrain) if area.has_area() else terrain
+	if _terrain_windowed: area = area.intersection(_terrain_window)
+	if area.has_area():
+		_depth_patch.show_rect(area, _terrain_window.position)
+		_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
 func _apply_terrain_changes() -> void:
 	if _pending_cells.is_empty():
+		if _break_depth.has_area(): _flush_break_depth()
 		return
 	var t0 := Time.get_ticks_usec()
 	# 変わったマスを「つながったかたまり」ごとに分け、1フレームには1かたまりだけ描き直す。
@@ -3643,9 +3657,8 @@ func _apply_terrain_changes() -> void:
 	var visible_patch := _patch_rect.intersection(_terrain_window) if _terrain_windowed else _patch_rect
 	if visible_patch.has_area():
 		_bg_patch.show_rect(visible_patch, _terrain_window.position)
-		_depth_patch.show_rect(visible_patch, _terrain_window.position)
 		_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-		_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_flush_break_depth(visible_patch)
 	_patch_rect = Rect2()
 	patch_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	patch_count += 1
@@ -3722,6 +3735,19 @@ func on_step() -> void:
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
+# 地面の変更は破壊通知側で処理する。途中の絵は draw_object_depth と同じ画像範囲だけを更新。
+func _mark_break_depth(ob: Dictionary) -> void:
+	var key := ob_key(ob)
+	var image: Image = _obj_img.get(key)
+	if image == null and not ob.def.has("block") and String(ob.get("state","")) in ["","normal"]:
+		image = ob.def.get("_img")
+	if image == null or image.is_empty(): return
+	var p := _object_render_anchor(ob)
+	var at := world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base)+float(sim.map.object_lift(ob))) - batcher_foot(key,ob.def)
+	var bounds := Rect2(at.floor(),Vector2(image.get_size())+Vector2.ONE).grow(2)
+	_break_depth = _break_depth.merge(bounds) if _break_depth.has_area() else bounds
+
+
 func _advance_breaks(delta: float) -> bool:
 	var changed := false
 	for i in range(_break_plays.size()-1,-1,-1):
@@ -3729,14 +3755,19 @@ func _advance_breaks(delta: float) -> bool:
 		play.elapsed += delta
 		var last: int = play.clip.frames.size()-1
 		var frame := mini(floori(play.elapsed*play.clip.fps),last)
+		var redraw := false
+		if frame != play.frame or frame == last:
+			var props: Dictionary = sim.map.obj_props(play.ob)
+			redraw = not props.get("passable",true) or props.get("walkable",false)
+			if redraw: _mark_break_depth(play.ob)
 		if frame != play.frame:
 			_break_frame_events(play, play.frame, frame)
 			play.frame = frame
 			changed = true
-			var props: Dictionary = sim.map.obj_props(play.ob)
-			if not props.get("passable",true) or props.get("walkable",false):
-				terrain_changed(sim.map.object_cells(play.ob))
-		if frame == last: _break_plays.remove_at(i)
+		if frame == last:
+			_break_plays.remove_at(i)
+			changed = true
+		if redraw: _mark_break_depth(play.ob)
 	return changed
 
 
