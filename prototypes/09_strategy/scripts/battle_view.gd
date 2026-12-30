@@ -488,6 +488,9 @@ class ClassicShotLayer extends Node2D:
 			if pass_node.ground:
 				pass_node.z_as_relative = false
 				pass_node.z_index = -1   # 背景（-1）の後に足すので、背景の上・ユニット（0）の下
+			if (k == 0 or k == 4) and ClassDB.class_has_method("TerrainNative", "begin_gpu_images"):
+				pass_node.gpu_images = true
+				pass_node.material = preload("res://scripts/shot_gpu.gd").material(k == 4)
 			passes.append(pass_node)
 			add_child(pass_node)
 
@@ -1025,6 +1028,7 @@ class ClassicShotLayer extends Node2D:
 
 # ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算・原作の画像加算）。描く中身は ClassicShotLayer が持つ。
 class ClassicShotPass extends Node2D:
+	var gpu_images := false
 	var layer
 	var ground := false
 	var bright := false
@@ -1032,7 +1036,12 @@ class ClassicShotPass extends Node2D:
 
 	func _draw() -> void:
 		if layer != null:
+			var native = layer.view.renderer.get("native") if gpu_images else null
+			if native != null:
+				native.begin_gpu_images(get_canvas_item(), true)
 			layer.draw_pass(self, ground, bright, texture_add)
+			if native != null:
+				native.begin_gpu_images(get_canvas_item(), false)
 
 
 # 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。

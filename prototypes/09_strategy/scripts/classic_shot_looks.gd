@@ -320,6 +320,15 @@ static func _prepare_alpha_edges(image: Image) -> void:
 
 
 # 絵を読む（PNG のパス。res://・user://・絶対パス）。読めない絵は null（光の線で描く）。1つのパスは1回だけ読む。
+static func shot_texture_from_image(image: Image) -> ImageTexture:
+	var result := ImageTexture.create_from_image(image)
+	if result != null and ClassDB.class_has_method(&"TerrainNative", &"shot_coverage"):
+		var tiles: PackedByteArray = ClassDB.class_call_static(&"TerrainNative", &"shot_coverage", image)
+		if not tiles.is_empty():
+			result.set_meta(&"_shot_tiles", tiles)
+	return result
+
+
 static func texture(path: String) -> Texture2D:
 	if path.is_empty():
 		return null
@@ -330,7 +339,7 @@ static func texture(path: String) -> Texture2D:
 		var image := Image.load_from_file(ProjectSettings.globalize_path(path))
 		if image != null and not image.is_empty():
 			_prepare_alpha_edges(image)
-			tex = ImageTexture.create_from_image(image)
+			tex = shot_texture_from_image(image)
 	if tex == null:
 		push_warning("原作式の技の弾の絵を読めません（光の線で描きます）：%s" % path)
 	_textures[path] = tex
@@ -494,7 +503,7 @@ static func linear_frame_texture(tex: Texture2D, region: Rect2, scale: float) ->
 			_linear_frames[key] = null   # 読めない絵は毎回読み直さない
 			return null
 		var frame := CanvasTexture.new()
-		frame.diffuse_texture = ImageTexture.create_from_image(image.get_region(rect))
+		frame.diffuse_texture = shot_texture_from_image(image.get_region(rect))
 		frame.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		_linear_frames[key] = frame
 	return _linear_frames[key]
