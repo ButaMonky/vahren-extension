@@ -46,6 +46,18 @@ func compact(rows: Array, shots: PackedFloat32Array, looks: PackedFloat32Array, 
 	removed = 0
 	if shots.size() < THRESHOLD*8 or (families.is_empty() and _waves.is_empty()):
 		return
+	# 旧DLLでも同じ選別を行う。描画以外の弾の状態には触れない。
+	var terrain = view.renderer.get("native")
+	if terrain != null and terrain.has_method(&"compact_dense"):
+		var scale := Vector3(view.renderer._hw,view.renderer._hh,view.renderer._px)
+		removed = terrain.compact_dense(rows,shots,looks,frames,families,_waves,view.off,scale)
+		# 異常値を検出した場合は元の一覧を保持し、不正な座標を再利用しない。
+		removed = maxi(removed,0)
+		return
+	_compact_script(rows,shots,looks,view,frames)
+
+
+func _compact_script(rows: Array, shots: PackedFloat32Array, looks: PackedFloat32Array, view, frames: PackedInt32Array) -> void:
 	var skip := PackedByteArray()
 	skip.resize(shots.size()/8)
 	if not _waves.is_empty():
