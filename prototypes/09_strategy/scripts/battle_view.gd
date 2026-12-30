@@ -460,6 +460,7 @@ class ClassicShotLayer extends Node2D:
 	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
 	var now := 0.0                        # 戦闘の時刻（秒）
 	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
+	var _density := preload("res://scripts/dense_battle_fx.gd").new()
 	var _styles := {}
 	# 空の見た目は同じ更新中だけ共有。後から入る定義を次の更新で再確認する。
 	var _pending_styles := {}
@@ -500,6 +501,7 @@ class ClassicShotLayer extends Node2D:
 		if fields.get("stone_cloud_owner") is String:
 			look["stone_cloud_owner"] = fields.stone_cloud_owner
 		if not fields.is_empty():
+			_density.register(part,fields,look)
 			_styles[part] = look   # 欄が分かったものだけ覚える（途中保存の後など、あとで分かる番号を光の線のまま固めない）
 		else:
 			_pending_styles[part] = look
@@ -557,6 +559,7 @@ class ClassicShotLayer extends Node2D:
 		var changed_source: bool = not is_same(_collapse_sim, sim) or map_generation != _collapse_map_generation
 		if tick < _last_tick or changed_source:
 			_styles.clear()
+			_density.clear()
 			_look_index_size = -1
 			_collapse_history.clear()
 			_collapsed_rows.clear()
@@ -643,6 +646,7 @@ class ClassicShotLayer extends Node2D:
 		shots = next
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
 		_group_shots(ids)
+		_density.compact(_rows,shots,looks,view,_anime_activity)
 		_decorative_queried = false
 		if not _decorative_frames.is_empty():
 			_decorative_frames.clear()
