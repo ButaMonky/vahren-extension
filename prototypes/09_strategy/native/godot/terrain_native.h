@@ -50,6 +50,7 @@ public:
 	PackedFloat32Array corners(int x, int y) const;
 	PackedFloat32Array corners_rect(const Rect2i &r) const;
 	int compact_dense(Array rows, const PackedFloat32Array &shots, const PackedFloat32Array &looks, const PackedInt32Array &frames, const Dictionary &families, const Dictionary &waves, Vector2 off, Vector3 scale) const;
+	int draw_image_run(const RID &item, const Array &images) const;
 	float ground_at(float cx, float cy) const { return mesh.ground_at(cx, cy); }
 	Rect2 screen_rect(const Rect2i &r, Vector2 off) const;
 	Array waterfalls(const Rect2i &r, Vector2 off) const;

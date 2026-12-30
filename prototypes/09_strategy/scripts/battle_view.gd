@@ -801,6 +801,10 @@ class ClassicShotLayer extends Node2D:
 	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
 		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
 		var gradients := preload("res://scripts/classic_visual.gd").new()
+		# 影の層には円などの命令が混在するため、通常画像の並べ替えをしない。
+		var renderer = view.renderer.get("native") if layer != 2 else null
+		if renderer != null and renderer.has_method(&"draw_image_run"):
+			gradients.image_server = renderer
 		for i: int in _rows[layer]:
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
@@ -816,8 +820,11 @@ class ClassicShotLayer extends Node2D:
 			if not view.cull_rect.grow(48.0 + z + reach + look.ring_radius).has_point(foot):
 				continue
 			var batch: bool = layer != 2 and i < _visual_mask.size() and _visual_mask[i] != 0 and look.alpha_butt != look.alpha_tip
+			var ordinary: bool = gradients.image_server != null and look.alpha_butt == look.alpha_tip
 			if not batch:
 				gradients.flush(canvas)
+			if not ordinary:
+				gradients.flush_images(canvas)
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
 			if ground and not bright and not look.ground and z > SHADOW_FROM and ClassicLooks.shadow:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
@@ -892,16 +899,20 @@ class ClassicShotLayer extends Node2D:
 					hitbox_axis = _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], hitbox_axes[i])
 				var mirror_x := bool(look.get("caster_mirror_uv", false)) and ClassicLooks.caster_mirror_for_heading(heading)
 				var angle := ClassicLooks.angle(look, screen_heading, age, hitbox_axis)
-				if batch:
+				if ordinary:
+					gradients.image(canvas, tex, region, center, size, angle, color, look, mirror_x)
+				elif batch:
 					gradients.append(canvas, tex, region, center, size, angle, color, look, mirror_x)
 				else:
 					ClassicLooks.draw_image(canvas, tex, region, center, size, angle, color, look, mirror_x)
 			elif ClassicLooks.blank_style == "line":
+				gradients.flush_images(canvas)
 				gradients.flush(canvas)
 				var tail := center - screen_heading * 10.0
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
 				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)
 				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
+		gradients.flush_images(canvas)
 		gradients.flush(canvas)
 		if not ground and not bright and not texture_add:
 			_draw_rays(canvas)
