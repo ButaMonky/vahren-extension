@@ -115,6 +115,33 @@ func _two_holders() -> void:
 		and String(sim.classic_part_looks[lua_part].get("color", "")) == "#3366ff",
 		"Lua の部品の見た目の欄も入る")
 	_check(layer.style_of(lua_part).get("color") == ClassicLooks.color_of("#3366ff"), "Lua の部品も部品の色で描く")
+	var late = BattleView.ClassicShotLayer.new()
+	var later := FakeView.new()
+	later.sim = _make_sim()
+	late.view = later
+	late.refresh()
+	var id := int(later.sim.classic_part_looks.size()) + 5
+	_check(not late.style_of(id).bright, "未登録時は通常表示")
+	later.sim._note_classic_look(id, {"bright":"on"})
+	later.sim.step()
+	late.refresh()
+	_check(late.style_of(id).bright, "次の刻みで未登録の見た目を更新")
+	later.sim._note_classic_look(65535, {"bright":"on"})
+	later.sim._note_classic_look(65536, {"bright":"on"})
+	later.sim._note_classic_look(135470, {"bright":"on","vt_native_anime_clock":true})
+	_check(late.style_of(65535).bright and late.style_of(65536).bright and late.style_of(135470).bright, "直接表の境界と高い番号の加算表示")
+	_check(later.sim.classic_part_looks.size()==65536 and later.sim.classic_extra_looks.size()==2,"飛び番は配列を広げず登録")
+	_check(later.sim.classic_native_anime_parts.has(135470), "高い番号の連番も記録")
+	late.free()
+	# 先頭の参照に定義がない場合も同じ番号の次の参照を確認する。
+	var test_view = FakeView.new()
+	test_view.sim = {"classic_part_looks":[],"_classic_ref_index":{"missing#p":77777,"found#p":77777},"_classic_skills":{"found":{"parts":{"p":{"bright":1}}}}}
+	layer.view = test_view
+	_check(layer._part_fields(77777).get("bright")==1,"同番号の別参照から見た目を取得")
+	_check(layer._part_fields(77778).is_empty(),"未登録の番号")
+	test_view.sim._classic_ref_index["found#new"] = 77778
+	test_view.sim._classic_skills.found.parts["new"] = {"bright":2}
+	_check(layer._part_fields(77778).get("bright")==2,"追加した参照が次の照会に反映される")
 	layer.free()
 
 	# 見た目の欄は計算に入らない：欄の有無で弾の動きは同じ。

@@ -318,11 +318,23 @@ func advance(delta: float) -> void:
 func _draw() -> void:
 	if _mode == Mode.SUMMON and _view._summon_render_map != _summon_map_switches:
 		return
+	# 同じ描画中の同一プリセット・同一経過時刻だけを共有。座標と重なる順は元のまま。
+	var samples := {}
 	for play in plays:
 		var age := _age(play)
 		if age >= float(play.shot.duration):
 			continue
-		var frames: Array = Cuts.sample(play.shot, age).particles
+		var group: Array = samples.get(age,[])
+		var row: Array = []
+		for previous: Array in group:
+			if is_same(previous[0],play.shot):
+				row = previous
+				break
+		if row.is_empty():
+			row = [play.shot,Cuts.sample(play.shot,age).particles,null]
+			group.append(row)
+			samples[age] = group
+		var frames: Array = row[1]
 		if frames.is_empty():
 			continue
 		var frame: Dictionary = frames[0]
@@ -338,7 +350,8 @@ func _draw() -> void:
 		var color: Color = frame.pose.color
 		var size := Vector2.ONE * float(frame.pose.size)
 		var alpha := color.a
-		for point: Vector3 in Cuts.particle_points(frame):
+		if row[2] == null: row[2] = Cuts.particle_points(frame)
+		for point: Vector3 in row[2]:
 			if point.z <= 0.0:
 				continue
 			var center: Vector2 = play.anchor + Vector2(point.x, point.y)

@@ -11,6 +11,7 @@ uniform vec4 metric;
 uniform vec4 params;
 uniform float breeze;
 uniform float coverage;
+uniform bool sunny = false;
 uniform vec4 reduced_area;
 varying vec2 world;
 void vertex(){world=reduced_area.z>0.?reduced_area.xy+UV*reduced_area.zw:(MODEL_MATRIX*vec4(VERTEX,0.,1.)).xy;}
@@ -22,11 +23,10 @@ void fragment(){
  bool night=hour>2.5;
  bool dusk=hour>1.5 && !night;
  bool morning=hour>0.5 && hour<1.5;
- bool corner=kind==0. && hour<.5;
- vec2 p=corner?UV*vec2(.52,.65):UV;
+ vec2 p=UV;
  float edge=dot(p-.5,p-.5);
  float falloff=clamp(1.-p.x*.63-p.y*.74,0.,1.);
- float sun=1.-smoothstep(.0,.85,coverage);
+ float sun=sunny && kind==0. ? 1.-smoothstep(.0,.85,coverage) : 0.;
  vec3 col=vec3(1.,.87,.57);
  float a=0.;
  if(night){
@@ -34,25 +34,38 @@ void fragment(){
   a=.055+.22*smoothstep(.08,.52,edge);
  }else{
   float light=0.;
-  // 昼の光彩が完全に消える領域は距離とべき乗の計算を省く。
-  if(sun>0. && (hour>=.5 || (p.x<.52 && p.y<.65))){
-  vec2 axis=vec2(.86,.51);
-  vec2 ray=(p-vec2(-.035,-.045))*vec2(1.5,1.);
-  float r=length(ray);
-  float radial=1./(1.+8.*r*r);
-  float broad=pow(max(0.,dot(normalize(ray),axis)),9.);
-  vec2 ghost=ray-axis*.56;
-  float glass=1.-smoothstep(.031,.04,length(ghost));
-  glass+=.7*(1.-smoothstep(.006,.01,abs(length(ray-axis*.39)-.062)));
-  light=(radial*(.58+.42*broad)+.13*glass)*sun;
-  if(hour<.5)light*=1.-smoothstep(.68,1.,max(p.x/.52,p.y/.65));
+  // 太陽は画面の左上の外。投影影と同じ方向へ射す光と、地面に沿って動く薄い雲を分ける。
+  float prism=0.;
+  if(sun>0.){
+   vec2 ray=(p+vec2(.034,.055))*vec2(1.77778,1.);
+   vec2 axis=normalize(vec2(.49,.28));
+   float along=dot(ray,axis);
+   float side=dot(ray,vec2(-axis.y,axis.x));
+   float angle=side/max(.04,along);
+   float r2=dot(ray,ray);
+   float aperture=texture(clouds,vec2(angle*.31+t*.003,.39+.004*t)).r;
+   float grain=texture(clouds,vec2(angle*1.3-t*.001,.58+.003*t)).r;
+   float shafts=smoothstep(.32,.76,aperture*.69+grain*.31);
+   float halo=1./(1.+11.*r2);
+   float fan=exp2(-4.*angle*angle-2.9*along);
+   float silk=exp2(-155.*pow(abs(angle-.045+.025*sin(.13*t)),2.));
+   float shade=texture(clouds,world*vec2(.00067,.0012)-t*vec2(.008,.002)).r;
+   float open_sky=smoothstep(.18,.84,shade);
+   light=(halo*(.83+.22*shafts)+fan*(.1+.93*shafts+.22*silk)+.085*open_sky)*sun;
+   // 虹色の縁は弱く、雲間を光が通る時だけ浮かぶ。
+   float glint=.5+.5*sin(.43*t+.5*sin(t*.19));
+   float ring=length(ray-axis*.43);
+   prism=glint*(.039*exp2(-2200.*abs(ring-.068)*abs(ring-.068))
+       +.027*exp2(-360.*dot(ray-axis*.69,ray-axis*.69)));
   }
   if(dusk){
    col=mix(vec3(.21,.13,.33),vec3(1.,.70,.35),smoothstep(.0,.5,falloff));
-   a=.045+light*.51+.042*falloff;
+   a=.045+min(.46,light*.36)+.042*falloff;
   }else{
    col=morning?vec3(1.,.85,.61):vec3(1.,.935,.68);
-   a=light*(morning?.21:.14);
+   a=min(.32,light*(morning?.23:.195));
+   col=mix(col,vec3(.53,.9,1.),prism/max(.0001,a+prism));
+   a+=prism*(1.-a);
   }
  }
  if(morning){

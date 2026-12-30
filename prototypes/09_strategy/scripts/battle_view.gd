@@ -461,6 +461,11 @@ class ClassicShotLayer extends Node2D:
 	var now := 0.0                        # 戦闘の時刻（秒）
 	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
 	var _styles := {}
+	# 空の見た目は同じ更新中だけ共有。後から入る定義を次の更新で再確認する。
+	var _pending_styles := {}
+	var _look_names := {}
+	var _look_index_size := -1
+	var _look_source := {}
 	var _anime_activity := PackedInt32Array()
 	var _last_tick := -1
 	var _cam_written := Vector2.ZERO      # 前にカメラに書いた offset
@@ -489,25 +494,37 @@ class ClassicShotLayer extends Node2D:
 	func style_of(part: int) -> Dictionary:
 		if _styles.has(part):
 			return _styles[part]
+		if _pending_styles.has(part): return _pending_styles[part]
 		var fields := _part_fields(part)
 		var look := ClassicLooks.style(fields)
 		if fields.get("stone_cloud_owner") is String:
 			look["stone_cloud_owner"] = fields.stone_cloud_owner
 		if not fields.is_empty():
 			_styles[part] = look   # 欄が分かったものだけ覚える（途中保存の後など、あとで分かる番号を光の線のまま固めない）
+		else:
+			_pending_styles[part] = look
 		return look
 
 	func _part_fields(part: int) -> Dictionary:
 		var direct: Variant = view.sim.get("classic_part_looks")   # 番号 → 欄の表があれば使う（無ければ下の引き方）
 		if direct is Array and part >= 0 and part < (direct as Array).size() and direct[part] is Dictionary:
 			return direct[part]
+		if part > 65535:
+			var extra: Variant = view.sim.get("classic_extra_looks")
+			if extra is Dictionary and extra.has(part): return extra[part]
 		var index: Variant = view.sim.get("_classic_ref_index")
 		var skills: Variant = view.sim.get("_classic_skills")
 		if not index is Dictionary or not skills is Dictionary:
 			return {}
-		for name: String in index:
-			if int(index[name]) != part:
-				continue
+		if _look_index_size != index.size() or not is_same(_look_source,index):
+			_look_index_size = index.size()
+			_look_source = index
+			_look_names.clear()
+			for key: String in index:
+				var number := int(index[key])
+				if not _look_names.has(number): _look_names[number] = []
+				_look_names[number].append(key)
+		for name: String in _look_names.get(part,[]):
 			var at := name.find("#")   # 「技ID#部品名」
 			var skill: Variant = skills.get(name.left(at)) if at > 0 else null
 			var piece := name.substr(at + 1)
@@ -540,6 +557,7 @@ class ClassicShotLayer extends Node2D:
 		var changed_source: bool = not is_same(_collapse_sim, sim) or map_generation != _collapse_map_generation
 		if tick < _last_tick or changed_source:
 			_styles.clear()
+			_look_index_size = -1
 			_collapse_history.clear()
 			_collapsed_rows.clear()
 		_collapse_sim = sim
@@ -550,6 +568,7 @@ class ClassicShotLayer extends Node2D:
 			_apply_shake(false)   # 刻みが進まない間（一時停止など）は揺れを動かさない
 			return
 		var rate := float(sim.rate())
+		_pending_styles.clear()
 		var next: PackedFloat32Array = sim.native.get_classic_shots()
 		hitbox_axes = sim.native.get_classic_hitbox_axes() if not next.is_empty() and sim.native.has_method("get_classic_hitbox_axes") else {}
 		var quiet := _last_tick < 0 or tick < _last_tick or replaced_at_same_tick   # 始め・巻き戻しでは光と揺れを出さない
@@ -3700,7 +3719,12 @@ func _break_frame_events(play: Dictionary, from: int, to: int) -> void:
 func _advance_loops() -> bool:
 	if _loop_clips.is_empty(): return false
 	var sig := PackedInt32Array()
-	for ob in sim.map.objects:
+	# 通常向きの静止物には状態別・向き別の連番探索が不要。壊れた物と子の飾りは従来通り。
+	var blank := _loop_clips.has("")
+	for ob: Dictionary in sim.map.objects:
+		if not blank and not ob.def.has("anim") and int(ob.get("dir",0)) == 0:
+			var state := String(ob.get("state",""))
+			if state == "" or state == "normal": continue
 		if object_loop_active(ob):
 			sig.append(_loop_frame(ob))
 	for child: Dictionary in sim.map.child_objects:   # 子の物（風車の羽・旗など）も動かす

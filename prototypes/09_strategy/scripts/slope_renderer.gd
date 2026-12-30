@@ -76,6 +76,7 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_ts = p_ts
 	terrain_blend.setup(_map,_ts)
 	_blend_images.clear()
+	_floor_alpha.clear()
 	_chunk_tex.clear()
 	_prepared_chunks = Rect2i()
 	_released.clear()
@@ -94,8 +95,13 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	var n: int = _map.width * _map.height
 	var layers := PackedInt32Array()
 	layers.resize(n)
+	var by_id := {}
+	var terrain: Array[String] = _map.terrain
+	var cover: Dictionary = _map.cover
 	for i in n:
-		layers[i] = _ts.layer_of(_map.cover.get(i, _map.terrain[i]))
+		var key: String = cover.get(i,terrain[i])
+		if not by_id.has(key): by_id[key] = _ts.layer_of(key)
+		layers[i] = by_id[key]
 	var liquid := PackedByteArray()
 	var tiles: Array = []
 	_shore_images_needed = not windowed_chunks
@@ -334,6 +340,33 @@ func _set_shore_art(indices: PackedInt32Array, redraw: bool) -> void:
 
 
 # 上面の絵は高さ・崖・縁とは独立。変更範囲だけを既存の区画に貼り直す。
+var _floor_alpha := {}
+
+func _solid_floor(ob: Dictionary) -> Image:
+	var top: Image = preload("res://scripts/decal_art.gd").top_image(ob.def,int(ob.get("link",0)),int(ob.get("dir",0)))
+	var area := top.get_width()*top.get_height()
+	if area<4096 or area>65536: return null
+	var key := top.get_instance_id()
+	if not _floor_alpha.has(key): _floor_alpha[key] = native.floor_opaque(top)
+	return top if _floor_alpha[key] else null
+
+
+# 外周一マスに境界を描く地形があるときは、元の合成順を使う。
+func _floor_edges(rect: Rect2i) -> bool:
+	if not _blend_enabled: return false
+	var width: int = _map.width
+	var halo := rect.grow(1).intersection(Rect2i(0,0,width,_map.height))
+	var ground: Array[String] = _map.terrain
+	var checked := {}
+	for y in range(halo.position.y,halo.end.y):
+		for i in range(y*width+halo.position.x,y*width+halo.end.x):
+			var id := ground[i]
+			if checked.has(id): continue
+			if terrain_blend._definition(id).width > 0.0: return true
+			checked[id] = true
+	return false
+
+
 func _chunk_image(kind: int, k: int, dirty := Rect2i()) -> Image:
 	var sz: Vector2i = native.chunk_size()
 	if kind != 0:
@@ -353,9 +386,35 @@ func _chunk_image(kind: int, k: int, dirty := Rect2i()) -> Image:
 		rect = rect.intersection(dirty)
 	var img: Image = _blend_images[k]
 	var source := Rect2i(Vector2i.ZERO,tile)
+	# 縁・積雪・更新中の部分には使わない。複数枚の重ねや透明画素は従来どおり合成する。
+	if (windowed_chunks and not dirty.has_area() and rect.size==span and tile==Vector2i(32,16)
+			and _map.cover.is_empty() and "decal_at" in _map and not _map.decal_at.is_empty() and native.has_method(&"decal_block") and not _floor_edges(rect)):
+		var block: Array = native.decal_block(_map.decal_at,_map.width,rect,_solid_floor)
+		if not block.is_empty():
+			img = block[0]
+			_blend_images[k] = img
+			for n: int in block[1]:
+				var at := Vector2i(n%span.x,n/span.x)
+				img.blit_rect(terrain_blend.tile_for(origin+at,false),source,at*tile)
+			return img
+	# 同じ地形に囲まれ、貼り絵のない内部だけ、同一区画内の合成済み画像を再利用する。
+	var width: int = _map.width
+	var height: int = _map.height
+	var ground: Array[String] = _map.terrain
+	var decals: Dictionary = _map.decal_at if "decal_at" in _map else {}
+	var plain: bool = windowed_chunks and not dirty.has_area() and _map.cover.is_empty() and not _map.has_tile_variants
+	var repeated := {}
 	for y in range(rect.position.y,rect.end.y):
 		for x in range(rect.position.x,rect.end.x):
 			var c := Vector2i(x,y)
+			var i := y*width+x
+			if plain and x>0 and y>0 and x+1<width and y+1<height and not decals.has(i):
+				var id := ground[i]
+				if (id==ground[i-1] and id==ground[i+1] and id==ground[i-width] and id==ground[i+width]
+						and id==ground[i-width-1] and id==ground[i-width+1] and id==ground[i+width-1] and id==ground[i+width+1]):
+					if not repeated.has(id): repeated[id] = terrain_blend.tile_for(c,false)
+					img.blit_rect(repeated[id],source,(c-origin)*tile)
+					continue
 			img.blit_rect(terrain_blend.tile_for(c,_blend_enabled),source,(c-origin)*tile)
 	return img
 

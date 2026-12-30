@@ -52,6 +52,25 @@ func run() -> void:
 	var home=view.world(239,98,4)
 	cam.zoom=Vector2.ONE
 	if view._weather_art==null:quit(3);return
+	# 本体と同じ順序で、入力後にカメラの反映を待たずに天候を更新する。
+	if "--edges" in OS.get_cmdline_user_args():
+		var failures := 0
+		for hour in ["night","evening","morning"]:
+			sim.field_light = hour
+			for i in 12:
+				cam.zoom = Vector2.ONE * [1.0,1.5,2.0][i%3]
+				cam.position = home + Vector2(73,-36)*i
+				var span: Vector2 = root.get_visible_rect().size / cam.zoom
+				view.cull_rect = Rect2(cam.position-span/2,span).grow(64)
+				view.advance(1./60.)
+				await RenderingServer.frame_post_draw
+				for layer in [view._weather_art.tint,view._weather_art.sky,view._weather_art._dusk]:
+					if not layer.visible: continue
+					var bounds: Rect2 = layer.get_global_transform_with_canvas()*Rect2(Vector2.ZERO,layer.size)
+					if not bounds.grow(.01).encloses(root.get_visible_rect()): failures+=1
+		print("EDGE_FAILURES ",failures)
+		quit(int(failures!=0))
+		return
 	var kinds=preload("res://scripts/weather_catalog.gd").IDS
 	var prev=Time.get_ticks_usec()
 	var acc=0.0
@@ -59,6 +78,7 @@ func run() -> void:
 	var n=60
 	for key in ["warm"]+kinds:
 		sim.weather.setup("clear" if key=="warm" else key)
+		sim.sunny_sky = key=="clear"
 		var times=[]
 		var logic=[]
 		var draw=[]

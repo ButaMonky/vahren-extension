@@ -37,6 +37,13 @@ func _initialize() -> void:
 	var blank := {}
 	menu.apply_to(blank,{})
 	_check(not blank.has("weather"),"地図の設定")
+	menu.restore({"weather":""})
+	var disabled := {"weather":"rain"}
+	var remembered := {}
+	menu.apply_to(disabled,remembered)
+	_check(disabled.weather=="" and remembered.environment.weather=="","天気なしで地図の雨を解除")
+	menu.restore(remembered.environment)
+	_check(menu.weather.get_item_metadata(menu.weather.selected)=="none","天気なしの再選択")
 	menu.free()
 	if ClassDB.class_exists("WeatherField"):
 		var field = ClassDB.instantiate("WeatherField")

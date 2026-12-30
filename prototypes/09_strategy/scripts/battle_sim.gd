@@ -117,6 +117,8 @@ var _learn_floor := {}   # leader_level の無い隊長のユニット → 兵�
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
 #   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
 var classic_part_looks: Array = []
+# 大編成では部品番号が65535を超える。飛び番で巨大な配列を確保しない。
+var classic_extra_looks := {}
 var classic_devour_flash_parts: Dictionary = {}
 var classic_drop_landing_parts := {}
 var classic_native_anime_parts := {}
@@ -162,6 +164,9 @@ var _rewind_loaded_used := 0          # 途中保存から読んだ巻き戻し�
 var _timers := BattleTimers.new()      # 時限の印の係（#1468 段階B）。巻き戻しで戻らない。途中保存の版8に入る
 # 天気の種類と強さ（#1558。battle_weather.gd）。物語の時計で進むので巻き戻しで戻らない。途中保存では版を上げずに欄 weather を足す。
 # 編成画面・シナリオから渡された表示設定。戦闘計算には使わない。
+# 戦闘上は無降水でも、日差しは明示した晴天だけに表示する。
+var sunny_sky := false
+var _sunny_start := false
 var field_light := "day"
 var fog_density := 1.0
 var weather := BattleWeather.new()
@@ -922,6 +927,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_classic_calls.clear()
 	classic_devour_flash_parts.clear()
 	classic_part_looks = []
+	classic_extra_looks.clear()
 	classic_drop_landing_parts.clear()
 	classic_native_anime_parts.clear()
 	classic_ru_laser_render_parts.clear()
@@ -1104,10 +1110,13 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 始めの天気（#1558）：戦闘の設定（戦略の戦闘は strategy_battle.gd が決めた weather）、無ければ地図の天気。
 	#   地形の Lua（terrain_lua.gd）と同じ決め方。空は晴れ（clear）。
 	weather = BattleWeather.new()
-	weather.setup(String(stage.get("weather", map.weather)))
+	var weather_id := String(stage.get("weather", map.weather))
+	sunny_sky = weather_id == BattleWeather.CLEAR
+	weather.setup(weather_id)
 	field_light = str(stage.get("initial_light","day"))
 	fog_density = clampf(float(stage.get("fog_density",1.0)),0.,2.)
 	season = String(stage.get("season", map.season))   # 物の季節の見た目（定義の looks）に使う
+	_sunny_start = sunny_sky
 	_weather_start = weather.to_dict()
 	_objective_marks.clear()
 	for mark_i in stage["squads"].size():
@@ -1530,6 +1539,7 @@ func change_weather(id: String, seconds: float) -> bool:
 		return false
 	if not is_finite(seconds) or seconds < 0.0:
 		return false
+	sunny_sky = id == BattleWeather.CLEAR
 	weather.change(id, int(round(seconds * rate())))
 	return true
 
@@ -3323,11 +3333,14 @@ func _apply_fire_requests(rows: Variant, source: int, type_number: int) -> void:
 
 # 部品の番号 number の見た目の欄を覚える（classic_part_looks）。番号が飛んでも入るよう、足りない分は空で埋める。
 func _note_classic_look(number: int, fields: Variant) -> void:
-	if number < 0 or number > 65535 or not fields is Dictionary:
+	if number < 0 or not fields is Dictionary:
 		return
-	if classic_part_looks.size() <= number:
-		classic_part_looks.resize(number + 1)
-	classic_part_looks[number] = fields
+	if number > 65535:
+		classic_extra_looks[number] = fields
+	else:
+		if classic_part_looks.size() <= number:
+			classic_part_looks.resize(number + 1)
+		classic_part_looks[number] = fields
 	if is_same(fields.get("vt_native_anime_clock"), true):
 		classic_native_anime_parts[number] = true
 	else:
@@ -7194,6 +7207,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	unit_skills.permanent = permanent_skills
 	unit_skills.carried = unit_passives
 	weather.from_dict(weather_state)
+	# 旧保存の天気は空文字と晴れを共に clear とする。開始時の指定と移行記録で復元する。
+	sunny_sky = weather.target == BattleWeather.CLEAR and (_sunny_start or weather.to_tick>0 or _weather_start.get("kind")!=BattleWeather.CLEAR)
 	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
@@ -7337,6 +7352,7 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	candidate._battle_person_slots = _battle_person_slots.duplicate(true)
 	candidate._battle_chapter_values = _battle_chapter_values.duplicate()
 	candidate._weather_start = _weather_start
+	candidate._sunny_start = _sunny_start
 	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
 	candidate._reserve_growth = _reserve_growth
@@ -7499,6 +7515,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_lasting_awakenings = candidate._lasting_awakenings
 	unit_skills = candidate.unit_skills
 	weather = candidate.weather
+	sunny_sky = candidate.sunny_sky
 	_battle_signals = candidate._battle_signals
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()

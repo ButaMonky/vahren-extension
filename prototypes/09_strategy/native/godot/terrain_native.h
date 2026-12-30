@@ -5,6 +5,7 @@
 #include "../core/terrain_mesh.h"
 
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -28,6 +29,8 @@ protected:
 	static void _bind_methods();
 
 public:
+	bool floor_opaque(const Ref<Image> &image) const;
+	Array decal_block(const Dictionary &cells, int width, Rect2i rect, const Callable &lookup) const;
 	// tiles：層ごとに16枚（番号0〜15）の RGBA8 のバイト列を、層の順に並べた配列
 	void setup(int w, int h, int tw, int th, float px, int climb, int ring, const PackedInt32Array &heights,
 			const PackedInt32Array &layers, const PackedByteArray &edge, const PackedByteArray &liquid, const Array &tiles);

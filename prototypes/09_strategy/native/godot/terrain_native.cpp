@@ -1,4 +1,7 @@
 #include "terrain_native.h"
+#include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/variant/callable.hpp>
+#include <cstring>
 
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -9,6 +12,8 @@
 using namespace godot;
 
 void TerrainNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("floor_opaque", "image"), &TerrainNative::floor_opaque);
+	ClassDB::bind_method(D_METHOD("decal_block", "cells", "width", "rect", "lookup"), &TerrainNative::decal_block);
 	ClassDB::bind_method(D_METHOD("setup", "w", "h", "tw", "th", "px", "climb", "ring", "heights", "layers", "edge", "liquid", "tiles"), &TerrainNative::setup);
 	ClassDB::bind_method(D_METHOD("update_cells", "cells", "heights", "layers", "edge"), &TerrainNative::update_cells);
 	ClassDB::bind_method(D_METHOD("take_dirty_chunks"), &TerrainNative::take_dirty_chunks);
@@ -194,4 +199,74 @@ void TerrainNative::draw_rect(const RID &item, const Rect2 &rect, Vector2 off, b
 	std::vector<vx::DrawBatch> batches;
 	mesh.emit_rect(rect.position.x, rect.position.y, rect.size.x, rect.size.y, off.x, off.y, depth, batches);
 	submit(item, batches);
+}
+
+bool TerrainNative::floor_opaque(const Ref<Image> &image) const {
+	if (image.is_null() || image->get_format() != Image::FORMAT_RGBA8) {
+		return false;
+	}
+	const int64_t count = (int64_t)image->get_width() * image->get_height();
+	const uint8_t *p = image->ptr();
+	for (int64_t i = 0; i < count; i++) {
+		if (p[i * 4 + 3] != 255) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// 不透明な床一枚だけのマスを区画の画素列へ直接転写。ほかは従来の重ね順で合成する。
+Array TerrainNative::decal_block(const Dictionary &cells, int width, Rect2i rect, const Callable &lookup) const {
+	const int w = rect.size.x, h = rect.size.y;
+	if (w <= 0 || h <= 0 || w > 64 || h > 64 || width <= 0 || !lookup.is_valid()) return Array();
+	PackedByteArray bytes;
+	bytes.resize(w * h * 32 * 16 * 4);
+	bytes.fill(0);
+	uint8_t *out = bytes.ptrw();
+	PackedInt32Array missing;
+	Variant prev;
+	Ref<Image> top;
+	int64_t ox = 0, oy = 0;
+	const StringName xkey("x"), ykey("y");
+	for (int y = 0; y < h; ++y) {
+		for (int x = 0; x < w; ++x) {
+			const int64_t cx = int64_t(rect.position.x) + x, cy = int64_t(rect.position.y) + y;
+			const Variant row = cells.get(cy * width + cx, Variant());
+			if (row.get_type() != Variant::ARRAY || Array(row).size() != 1) {
+				missing.append(y*w+x);
+				continue;
+			}
+			const Variant ob = Array(row)[0];
+			if (ob.get_type() != Variant::DICTIONARY) return Array();
+			if (!UtilityFunctions::is_same(prev, ob)) {
+				prev = ob;
+				Dictionary item = ob;
+				ox = int(item.get(xkey, 0));
+				oy = int(item.get(ykey, 0));
+				Ref<Image> image = lookup.call(ob);
+				top = image;
+			}
+			const int64_t sx = (cx-ox)*16, sy = (cy-oy)*16;
+			if (top.is_null() || top->get_format() != Image::FORMAT_RGBA8 || sx < 0 || sy < 0 ||
+					sx+16 > top->get_width() || sy+16 > top->get_height()) {
+				missing.append(y*w+x);
+				continue;
+			}
+			const int stride = top->get_width();
+			const uint8_t *in = top->ptr() + (sy*stride+sx)*4;
+			// terrain_blend の画素中心 (x+.5,y+.5) と同じ逆投影。分母64で丸め誤差を避ける。
+			for (int py=0; py<16; ++py) {
+				uint8_t *dst = out + ((y*16+py)*w*32+x*32)*4;
+				for (int px=0; px<32; ++px) {
+					const int u = 2*px+4*py-29, v = 4*py-2*px+33;
+					if (u >= 0 && v >= 0 && u < 64 && v < 64)
+						memcpy(dst+px*4, in+((v/4)*stride+u/4)*4, 4);
+				}
+			}
+		}
+	}
+	Array result;
+	result.append(Image::create_from_data(w*32,h*16,false,Image::FORMAT_RGBA8,bytes));
+	result.append(missing);
+	return result;
 }
