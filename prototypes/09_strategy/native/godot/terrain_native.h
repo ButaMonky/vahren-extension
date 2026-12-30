@@ -55,6 +55,8 @@ public:
 	void begin_gpu_images(RID item, bool enabled) { shot_gpu.begin(item, enabled); }
 	void gpu_texture(const Ref<Texture2D> &tex) { shot_gpu.remember(tex); }
 	Vector3 gpu_image_stats() const { return shot_gpu.stats(); }
+	int draw_shadow_run(const RID &item, const PackedInt32Array &rows, const PackedFloat32Array &shots,
+			const PackedFloat32Array &looks, const Dictionary &styles, Vector2 off, Vector3 scale, Rect2 cull, double minimum) const;
 	int draw_image_run(const RID &item, const Array &images) const;
 	float ground_at(float cx, float cy) const { return mesh.ground_at(cx, cy); }
 	Rect2 screen_rect(const Rect2i &r, Vector2 off) const;

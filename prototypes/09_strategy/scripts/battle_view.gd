@@ -808,7 +808,15 @@ class ClassicShotLayer extends Node2D:
 		var renderer = view.renderer.get("native") if layer != 2 else null
 		if renderer != null and renderer.has_method(&"draw_image_run"):
 			gradients.image_server = renderer
-		for i: int in _rows[layer]:
+		var rows = _rows[layer]
+		var first_shadow := 0
+		if layer == 2 and ClassicLooks.shadow and rows.size() >= 16:
+			var server = view.renderer.get("native")
+			if server != null and server.has_method(&"draw_shadow_run"):
+				first_shadow = server.draw_shadow_run(canvas.get_canvas_item(), PackedInt32Array(rows), shots, looks, _styles, view.off,
+					Vector3(view.renderer._hw, view.renderer._hh, view.renderer._px), view.cull_rect, SHADOW_FROM)
+		for index in range(first_shadow, rows.size()):
+			var i: int = rows[index]
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
 			var foot_height := _foot(i)

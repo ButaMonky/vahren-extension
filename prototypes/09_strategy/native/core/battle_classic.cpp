@@ -668,21 +668,24 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 		const Vec2 origin = u.pos * CLASSIC_PX;
 		for (const Unit &ally : units) {
 			if (!ally.alive || ally.fixed || ally.team != u.team) continue;
+			// 射程外なら強化上限や状態の照会は不要。判定距離は従来の式のまま。
+			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+			if (!(entry.range <= 0.0f || distance <= entry.range)) continue;
 			if (entry.stat >= STAT_ATTACK && entry.stat < STAT_COUNT) {
-				if (!classic_buff_target(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+				if (!classic_buff_target(ally, entry.stat) || distance < entry.random_space_min) continue;
 				if (entry.stat == STAT_MOVE && entry.range == 0 && ally.id != u.id) continue;
 			} else if (entry.stat >= HEAL_STAT_STATUS && entry.stat <= HEAL_STAT_ALL) {
-				if (!needs_cure(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+				if (!needs_cure(ally, entry.stat) || distance < entry.random_space_min) continue;
 			} else if ((entry.stat == STAT_MP || entry.stat <= STAT_HP) && classic_support_applies(u)) {
 				// 回復役の原作の選び方（#2425 ⑥）：魔力は魔力の足りない人（0x599360）、体力は戻せる残り（heal_max）が
 				//   ある傷ついた人（0x599330）。距離は random_space_min 以上（classic_support_pick と同じ）。
 				if (entry.stat == STAT_MP ? !needs_mp(ally, types[ally.type].vt.mp, rules.vt.enabled)
 						: (ally.hp >= ally.max_hp || classic_heal_room(ally) <= 0.0f)) continue;
-				if (origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+				if (distance < entry.random_space_min) continue;
 			} else if (ally.hp >= ally.max_hp) {
 				continue;
 			}
-			if (entry.range <= 0.0f || origin.distance_to(ally.pos * CLASSIC_PX) <= entry.range) return true;
+			return true;
 		}
 		return false;
 	}
