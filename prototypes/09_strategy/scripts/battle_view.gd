@@ -3745,6 +3745,10 @@ func _mark_break_depth(ob: Dictionary) -> void:
 	var p := _object_render_anchor(ob)
 	var at := world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base)+float(sim.map.object_lift(ob))) - batcher_foot(key,ob.def)
 	var bounds := Rect2(at.floor(),Vector2(image.get_size())+Vector2.ONE).grow(2)
+	# 左右の画面外で同時に壊れても、間の画面全域を更新しない。移動後の新しい窓は別途全描画。
+	if _terrain_windowed:
+		bounds = bounds.intersection(_terrain_window)
+		if not bounds.has_area(): return
 	_break_depth = _break_depth.merge(bounds) if _break_depth.has_area() else bounds
 
 

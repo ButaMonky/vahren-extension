@@ -41,6 +41,13 @@ func _initialize():
 	v._flush_break_depth(Rect2(0,0,10,10))
 	ok = ok and v._depth_patch.obj.rect.encloses(Rect2(0,0,147,94))
 	ok = ok and v.events == [[0,1],[1,2]] and v._pending_cells.is_empty()
+	for x in [-100,100]:
+		tree.x = x
+		tree.y = -x
+		v._mark_break_depth(tree)
+	ok = ok and not v._break_depth.has_area()
+	tree.x = 0
+	tree.y = 0
 	tree.def.passable = true
 	v._break_plays.append({"ob":tree,"clip":clip,"frame":0,"elapsed":0.0})
 	ok = ok and v._advance_breaks(0.3) and not v._break_depth.has_area() and v._pending_cells.is_empty()
