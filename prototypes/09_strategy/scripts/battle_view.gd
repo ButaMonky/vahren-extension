@@ -460,6 +460,7 @@ class ClassicShotLayer extends Node2D:
 	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
 	var now := 0.0                        # 戦闘の時刻（秒）
 	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
+	var _visual_mask := PackedByteArray()
 	var _density := preload("res://scripts/dense_battle_fx.gd").new()
 	var _styles := {}
 	# 空の見た目は同じ更新中だけ共有。後から入る定義を次の更新で再確認する。
@@ -572,7 +573,9 @@ class ClassicShotLayer extends Node2D:
 			return
 		var rate := float(sim.rate())
 		_pending_styles.clear()
-		var next: PackedFloat32Array = sim.native.get_classic_shots()
+		var snapshot: Array = sim.native.get_classic_visual_frame() if sim.native.has_method(&"get_classic_visual_frame") else []
+		_visual_mask = snapshot[5] if not snapshot.is_empty() else PackedByteArray()
+		var next: PackedFloat32Array = snapshot[0] if not snapshot.is_empty() else sim.native.get_classic_shots()
 		hitbox_axes = sim.native.get_classic_hitbox_axes() if not next.is_empty() and sim.native.has_method("get_classic_hitbox_axes") else {}
 		var quiet := _last_tick < 0 or tick < _last_tick or replaced_at_same_tick   # 始め・巻き戻しでは光と揺れを出さない
 		var fresh_after_switch := _last_tick < 0 and map_generation is int and int(map_generation) > 0   # #2724（下の命中の光）
@@ -583,13 +586,13 @@ class ClassicShotLayer extends Node2D:
 			shake = ClassicLooks.Shake.new()
 			_shake_frame = -1
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
-		var ids: PackedInt32Array = sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
+		var ids: PackedInt32Array = snapshot[3] if not snapshot.is_empty() else sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
 		var change := tracker.update(next, elapsed, ids)
-		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
+		looks = snapshot[1] if not snapshot.is_empty() else sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		var anime_parts: Variant = sim.get("classic_native_anime_parts")
 		_anime_activity = PackedInt32Array()
 		if anime_parts is Dictionary and not anime_parts.is_empty() and sim.native.has_method(&"get_classic_shot_activity"):
-			var activity: PackedInt32Array = sim.native.get_classic_shot_activity()
+			var activity: PackedInt32Array = snapshot[4] if not snapshot.is_empty() else sim.native.get_classic_shot_activity()
 			if activity.size() * ClassicLooks.SHOT_STRIDE == next.size():
 				_anime_activity = activity
 		var landing_parts: Variant = sim.get("classic_drop_landing_parts")
@@ -644,7 +647,7 @@ class ClassicShotLayer extends Node2D:
 			support_icons = support_icons.filter(func(icon: Dictionary) -> bool:
 				return (tick - int(icon.tick)) * ClassicLooks.original_fps / rate < 65.0)
 		shots = next
-		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
+		rays = snapshot[2] if not snapshot.is_empty() else sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
 		_group_shots(ids)
 		_density.compact(_rows,shots,looks,view,_anime_activity)
 		_decorative_queried = false
@@ -797,6 +800,7 @@ class ClassicShotLayer extends Node2D:
 
 	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
 		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
+		var gradients := preload("res://scripts/classic_visual.gd").new()
 		for i: int in _rows[layer]:
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
@@ -811,6 +815,9 @@ class ClassicShotLayer extends Node2D:
 			var reach := maxf(absf(shots[k + 5]), absf(shots[k + 6])) * 0.5
 			if not view.cull_rect.grow(48.0 + z + reach + look.ring_radius).has_point(foot):
 				continue
+			var batch: bool = layer != 2 and i < _visual_mask.size() and _visual_mask[i] != 0 and look.alpha_butt != look.alpha_tip
+			if not batch:
+				gradients.flush(canvas)
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
 			if ground and not bright and not look.ground and z > SHADOW_FROM and ClassicLooks.shadow:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
@@ -884,12 +891,18 @@ class ClassicShotLayer extends Node2D:
 				if hitbox_axes.has(i):
 					hitbox_axis = _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], hitbox_axes[i])
 				var mirror_x := bool(look.get("caster_mirror_uv", false)) and ClassicLooks.caster_mirror_for_heading(heading)
-				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age, hitbox_axis), color, look, mirror_x)
+				var angle := ClassicLooks.angle(look, screen_heading, age, hitbox_axis)
+				if batch:
+					gradients.append(canvas, tex, region, center, size, angle, color, look, mirror_x)
+				else:
+					ClassicLooks.draw_image(canvas, tex, region, center, size, angle, color, look, mirror_x)
 			elif ClassicLooks.blank_style == "line":
+				gradients.flush(canvas)
 				var tail := center - screen_heading * 10.0
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
 				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)
 				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
+		gradients.flush(canvas)
 		if not ground and not bright and not texture_add:
 			_draw_rays(canvas)
 			_draw_support_icons(canvas)
