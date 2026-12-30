@@ -33,9 +33,9 @@ int Battle::nearest_enemy_field(const Unit &u) const {
 	int best = -1;
 	float best_d = 0.0f;
 	for (const Unit &o : units) {
-		if (!o.alive || o.id == u.id || !enemy_candidate(u, o, needs_live)) continue;
+		if (!o.alive || o.id == u.id || o.team == u.team) continue;
 		const float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
-		if (best < 0 || d < best_d) {
+		if ((best < 0 || d < best_d) && enemy_candidate(u, o, needs_live)) {
 			best_d = d;
 			best = o.id;
 		}

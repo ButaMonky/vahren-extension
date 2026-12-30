@@ -63,9 +63,9 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			int i = head[gy * W + gx];
 			while (i >= 0) {
 				const Unit &o = units[i];
-				if (enemy_candidate(u, o, needs_live)) {
+				if (o.team != u.team) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
-					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
+					if ((d < best_d || (d == best_d && best >= 0 && o.id < best)) && enemy_candidate(u, o, needs_live)) {
 						best_d = d;
 						best = o.id;
 					}

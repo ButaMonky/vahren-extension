@@ -1,3 +1,5 @@
+#include <iterator>
+#include <utility>
 // 原作式の技の弾（#1493 段階2）。仕様：docs/codex/tasks/CLASSIC-SKILL.md §2.2、
 // 解析資料 REF_SIMPLE_BATTLE_ENGINE §11（飛び道具の1反復）。
 #include "battle_core.h"
@@ -485,7 +487,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			world.hit(s, part, target);
 		defer_sound = sound_at_wait_end(part) && s.wait > 0;
 		if (world.shot_lines) world.launched(s);   // 物・橋の板に止められる線の高さ（#3117・#49）
-		(in_frame ? pending : shots).push_back(s);
+		(in_frame ? pending : shots).push_back(std::move(s));
 		// 常時演出の画像は子を生まない1枚の差し替え。長い戦闘でも512周期で消さない。
 		// 同時存在数の上限 SHOTS_MAX は通常の弾と同じ。
 		if (part.homing == 0 || !book.is_passive_light(skill)) count_cast(cast_id);
@@ -1054,7 +1056,7 @@ void ClassicRunner::spawn_summon_flash(const ClassicBook &book, int part_index, 
 	s.alpha = 255.0f;
 	s.speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
 	s.summon_phase = 1;
-	(in_frame ? pending : shots).push_back(s);
+	(in_frame ? pending : shots).push_back(std::move(s));
 	// 効果音・台詞・カットインは光が出たときに1回（弾の部品と同じ、#1776）。
 	if (part.sound >= 0) world.sound(part.sound, owner);
 	if (part.msg >= 0) world.message(part.msg, owner);
@@ -1302,7 +1304,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	}
 	// 終わった弾を消し、新しい弾を入れる（どちらも作られた順のまま）。
 	shots.erase(std::remove_if(shots.begin(), shots.end(), [](const ClassicShot &s) { return s.done; }), shots.end());
-	shots.insert(shots.end(), pending.begin(), pending.end());
+	shots.insert(shots.end(), std::make_move_iterator(pending.begin()), std::make_move_iterator(pending.end()));
 	pending.clear();
 	in_frame = false;
 }
