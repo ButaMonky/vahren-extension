@@ -26,6 +26,7 @@ void TerrainNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_textures", "rids"), &TerrainNative::set_textures);
 	ClassDB::bind_method(D_METHOD("corners", "x", "y"), &TerrainNative::corners);
 	ClassDB::bind_method(D_METHOD("corners_rect", "r"), &TerrainNative::corners_rect);
+	ClassDB::bind_method(D_METHOD("compact_dense", "rows", "shots", "looks", "frames", "families", "waves", "off", "scale"), &TerrainNative::compact_dense);
 	ClassDB::bind_method(D_METHOD("ground_at", "cx", "cy"), &TerrainNative::ground_at);
 	ClassDB::bind_method(D_METHOD("screen_rect", "r", "off"), &TerrainNative::screen_rect);
 	ClassDB::bind_method(D_METHOD("waterfalls", "r", "off"), &TerrainNative::waterfalls);
