@@ -131,6 +131,9 @@ public:
 	bool set_motion_triangle_count(int count);
 	bool supports_motion_corner_pins() const { return true; }
 	void set_shadow_kind(int k) { shadow_kind = k; }
+	// 連番の行番号と全件登録時の長さを照合してから、表示種類と左上を一括変更する。
+	int static_count() const { return int(statics.size()); }
+	bool patch_static_frames(int count, const PackedInt32Array &pairs, const PackedVector2Array &positions);
 	void add_static(int kind, Vector2 pos, float depth, float margin);
 	// 後ろのユニットを見せるために網点で抜かない絵（固い物・湯気など）。種類の番号の一覧で受け取る
 	void set_no_reveal_kinds(const PackedInt32Array &k);
