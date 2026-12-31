@@ -625,12 +625,11 @@ bool Battle::classic_heals(const UnitType &t) const {
 }
 
 // 複数の技（#1797）：この技の型（profile、−1 なら自分の型）で、今 o へ使えるか。
-// 通常の治療候補（原作 0x599310 と 0x5994A0〜580）。HPや軍全体の需要と別に、
-// 状態ゲージが0ちょうどの者も選ぶ。all はいずれか1つが条件を満たせばよい。
-static bool needs_cure(const Unit &ally, int stat) {
-	if (stat == HEAL_STAT_ALL)
-		return std::any_of(ally.vt_status.begin(), ally.vt_status.end(), [](float value) { return value <= 0.0f; });
-	return stat >= HEAL_STAT_STATUS && stat < HEAL_STAT_ALL && ally.vt_status[stat - HEAL_STAT_STATUS] <= 0.0f;
+// 単体治療は状態異常の発生条件と同じ負の値だけ。全体技は既存の0を含む判定を維持。
+static bool needs_cure(const Unit &ally, int stat, bool area) {
+	const auto active = [area](float v) { return area ? v <= 0.0f : v < 0.0f; };
+	if (stat == HEAL_STAT_ALL) return std::any_of(ally.vt_status.begin(), ally.vt_status.end(), active);
+	return stat >= HEAL_STAT_STATUS && stat < HEAL_STAT_ALL && active(ally.vt_status[stat - HEAL_STAT_STATUS]);
 }
 
 // 魔力の回復の候補（原作 0x599360：魔力 < 最大魔力）。最大魔力が 0 以下の兵は割合を出せないので外す（原作の挙動は未確認）。
@@ -709,14 +708,14 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 				if (!classic_buff_target(ally, entry.stat) || distance < entry.random_space_min) continue;
 				if (entry.stat == STAT_MOVE && entry.range == 0 && ally.id != u.id) continue;
 			} else if (entry.stat >= HEAL_STAT_STATUS && entry.stat <= HEAL_STAT_ALL) {
-				if (!needs_cure(ally, entry.stat) || distance < entry.random_space_min) continue;
+				if (!needs_cure(ally, entry.stat, entry.allfunc) || distance < entry.random_space_min) continue;
 			} else if ((entry.stat == STAT_MP || entry.stat <= STAT_HP) && classic_support_applies(u)) {
 				// 回復役の原作の選び方（#2425 ⑥）：魔力は魔力の足りない人（0x599360）、体力は戻せる残り（heal_max）が
 				//   ある傷ついた人（0x599330）。距離は random_space_min 以上（classic_support_pick と同じ）。
 				if (entry.stat == STAT_MP ? !needs_mp(ally, types[ally.type].vt.mp, rules.vt.enabled)
 						: (ally.hp >= ally.max_hp || classic_heal_room(ally) <= 0.0f)) continue;
 				if (distance < entry.random_space_min) continue;
-			} else if (ally.hp >= ally.max_hp) {
+			} else if (ally.hp >= ally.max_hp || (entry.stat <= STAT_HP && !entry.allfunc && distance < entry.random_space_min)) {
 				continue;
 			}
 			return true;
@@ -816,18 +815,7 @@ bool Battle::classic_buff_target(const Unit &ally, int stat) const {
 	return buff_value(*this, ally, types[ally.type], stat, value);
 }
 
-// ===== 回復役の原作の選び方（rules.vt.classic_support_ai、#2425 ⑥）=====
-// 原作（研究 REF_BATTLE_AI_MORALE §O・§P）は、1人を選ぶ回復の技で次の順に相手を決める：
-//   1. 技の種類（attr）ごとに候補を絞る：体力は「体力 < 最大 かつ 戻せる残り（+0xD8）> 0」、魔力は「魔力 < 最大」、
-//      状態の治療は「その状態の値 ≤ 0（0 ちょうども入る）」、all は 7 つのどれかが ≤ 0。
-//   2. 並べる：体力・魔力は割合の低い順（同じなら近い順）、状態の治療は近い順。
-//   3. 候補が5人以上なら先頭4人を混ぜる（いちばん傷ついた人が毎回選ばれるとは限らない）。
-//   4. 並びの先頭から、距離が random_space_min 以上・range 以下（両端を含む）の最初の1人を選ぶ。
-//      先頭4人が届かなくても、その後ろを調べる。
-// 能力強化（attack など）は「今の値の大きい順」で、すでに resolve_classic_heal にある（off でも同じ）。
-
-// 動き方 classic の CPU の部隊の兵だけ。人が操作する部隊（auto_team でない陣営・manual）には使わない
-//   （原作のこの選び方が人の部隊にも効くかは資料で確かめられていない。人の部隊は今までどおり）。
+// 原作式CPUだけに適用する回復上限と魔力選択の条件。
 bool Battle::classic_support_applies(const Unit &caster) const {
 	if (!rules.vt.classic_support_ai || caster.squad < 0 || caster.squad >= (int)squads.size()) return false;
 	const Squad &sq = squads[caster.squad];
@@ -841,30 +829,41 @@ float Battle::classic_heal_room(const Unit &u) const {
 	return limit - u.classic_suck_used;
 }
 
+// 自動の単体HP回復と治療は、届く味方のうち残りHPの割合が低い順。
+// 同率なら近い順、さらに同じなら兵番号順。魔力回復は従来の抽選を維持。
 Unit *Battle::classic_support_pick(const Unit &caster, const ClassicPart &heal) {
 	SupportPick selection;
 	const Vec2 origin = caster.pos * CLASSIC_PX;
 	const bool hp = heal.stat <= STAT_HP, mp = heal.stat == STAT_MP;
+	const bool cap = hp && classic_support_applies(caster);
+	Unit *best = nullptr;
+	double best_rate = 0;
+	float best_distance = 0;
 	for (Unit &ally : units) {
 		if (!ally.alive || ally.fixed || ally.team != caster.team) continue;
-		float rate = 0.0f;
 		if (hp) {
-			if (ally.hp >= ally.max_hp || classic_heal_room(ally) <= 0.0f) continue;
-			rate = ally.hp / std::max(1.0f, ally.max_hp);
+			if (ally.hp >= ally.max_hp || (cap && classic_heal_room(ally) <= 0.0f)) continue;
 		} else if (mp) {
 			if (!needs_mp(ally, types[ally.type].vt.mp, rules.vt.enabled)) continue;
-			rate = ally.vt_mp / types[ally.type].vt.mp;
-		} else if (!needs_cure(ally, heal.stat)) {
+		} else if (!needs_cure(ally, heal.stat, false)) continue;
+		const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+		const bool in_range = support_in_range(heal, distance);
+		if (!mp && (!in_range || ally.max_hp <= 0)) continue;
+		if (mp) {
+			selection.add(ally, ally.vt_mp / types[ally.type].vt.mp, distance, in_range);
 			continue;
 		}
-		const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
-		selection.add(ally, rate, distance, support_in_range(heal, distance));
+		const double rate = double(ally.hp) / ally.max_hp;
+		if (!best || rate < best_rate || (rate == best_rate &&
+				(distance < best_distance || (distance == best_distance && ally.id < best->id)))) {
+			best = &ally;
+			best_rate = rate;
+			best_distance = distance;
+		}
 	}
-	return selection.pick(rng);
+	return mp ? selection.pick(rng) : best;
 }
 
-// HP回復は従来の損失量順（rules.vt.classic_support_ai が効く CPU の兵は上の classic_support_pick）。
-// 単一能力の強化は現在値順で、距離は混ぜた後に判定。
 void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 		const SkillCastGate &casts) {
 	if (classic_gun_waiting(caster, type)) return;   // gun_delay の待ち（#1824）
@@ -879,12 +878,9 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	std::vector<Unit *> chosen;
 	Unit *best = nullptr;
 	float best_loss = 0, best_distance = 0;
-	// 回復役の原作の選び方（rules.vt.classic_support_ai、#2425 ⑥）。能力強化は下の今までの処理が原作どおり。
-	//   なお引数の wounded（傷ついた味方の一覧）は、この新しい経路（classic_ai）では使わない。一番下の今までの処理だけが使う。
-	//   使うのは体力・魔力・状態の治療だけ（表に無い名前・add2 の並びは今までどおり）。
-	const bool classic_ai = classic_support_applies(caster) &&
-			(heal.stat <= STAT_HP || heal.stat == STAT_MP || (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL));
-	if (classic_ai && !heal.allfunc) {
+	const bool classic_ai = classic_support_applies(caster);
+	const bool cure = heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL;
+	if (!heal.allfunc && (heal.stat <= STAT_HP || cure || (classic_ai && heal.stat == STAT_MP))) {
 		best = classic_support_pick(caster, heal);
 	} else if (classic_ai && (heal.stat == STAT_MP || heal.stat <= STAT_HP)) {
 		// 全体の回復（原作 0x57FC90）：距離が random_space_min 以上・range 以下（両端を含む）の候補全員。
@@ -915,7 +911,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	} else if (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL) {
 		// 状態治療は距離の近い順。負傷リストにいない満HPの味方も対象。
 		for (Unit &ally : units) {
-			if (!ally.alive || ally.fixed || ally.team != caster.team || !needs_cure(ally, heal.stat)) continue;
+			if (!ally.alive || ally.fixed || ally.team != caster.team || !needs_cure(ally, heal.stat, heal.allfunc)) continue;
 			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
 			if (distance < heal.random_space_min || (heal.range > 0 && distance > heal.range)) continue;
 			if (heal.allfunc) chosen.push_back(&ally);

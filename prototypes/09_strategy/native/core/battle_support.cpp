@@ -50,26 +50,24 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts, const std::vector<in
 		}
 		if (!order && vt_walking(caster)) continue;   // 新方式：歩いている間は技を始めない
 		if (type.target_enabled) {
-			// #1792：target の欄を書いた回復は、書いたとおりに共通の対象選びで選ぶ（下の「傷の一番大きい1人」は使わない）。
+			// #1792：target の欄を書いた回復は、書いたとおりに共通の対象選びで選ぶ（下の残りHP割合の判定は使わない）。
 			resolve_target_heal(caster, profile, type, order, casts);
 			continue;
 		}
 		const float reach = std::max(0.0f, type.reach + caster.m_range);
 		Unit *best = nullptr;
-		float best_loss = 0, best_gap = 0;
+		double best_rate = 0;
+		float best_gap = 0;
 		for (Unit *target : wounded[caster.team]) {
 			if (order && target->id != order->target) continue;
-			const float loss = target->max_hp - target->hp;
-			if (loss <= 0 || loss < best_loss) {
-				continue;
-			}
+			if (target->max_hp <= 0 || target->hp >= target->max_hp) continue;
+			const double rate = double(target->hp) / target->max_hp;
+			if (best && rate > best_rate) continue;
 			const float gap = std::max(0.0f, caster.pos.distance_to(target->pos) - caster.radius - target->radius);
-			if (gap > reach || (loss == best_loss && gap >= best_gap)) {
-				continue;
-			}
-			// 傷・距離が同じときは、先に出た番号の小さい兵をそのまま使う。
+			// wounded は兵番号順。同率かつ同距離なら先に見つけた兵を残す。
+			if (gap > reach || (best && rate == best_rate && gap >= best_gap)) continue;
 			best = target;
-			best_loss = loss;
+			best_rate = rate;
 			best_gap = gap;
 		}
 		if (best == nullptr || !casts.permits(caster, best, tick, profile)) {
