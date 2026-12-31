@@ -108,8 +108,16 @@ bool Battle::rebuild_edges(int mt, const std::vector<int> *cells) {
 			int dx = DIRS[k][0], dy = DIRS[k][1];
 			int fx = cx - dx, fy = cy - dy;   // from から c へ進む
 			const bool diag = dx != 0 && dy != 0;
-			const bool allowed = fx >= 0 && fy >= 0 && fx < W && fy < H && can_step(fx, fy, cx, cy, mt)
-					&& (!diag || (can_step(fx, fy, fx + dx, fy, mt) && can_step(fx, fy, fx, fy + dy, mt)));
+			bool allowed = fx >= 0 && fy >= 0 && fx < W && fy < H;
+			if (allowed && diag && !fly && !borders.empty()) {
+				// 境界のある地図での斜め移動は、縦横の2経路・4辺がすべて通れるときだけ。
+				// 終点側の2辺はこのマスの先頭4方向で判定済み。始点側の2辺だけ追加で調べる。
+				allowed = nb[i * 8 + (dx > 0 ? 0 : 1)] >= 0 && nb[i * 8 + (dy > 0 ? 2 : 3)] >= 0
+						&& can_step(fx, fy, cx, fy, mt) && can_step(fx, fy, fx, cy, mt);
+			} else if (allowed) {
+				allowed = can_step(fx, fy, cx, cy, mt)
+						&& (!diag || (can_step(fx, fy, cx, fy, mt) && can_step(fx, fy, fx, cy, mt)));
+			}
 			const int from = allowed ? fy * W + fx : -1;
 			if (nb[i * 8 + k] != from) changed = true;
 			nb[i * 8 + k] = from;
