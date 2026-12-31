@@ -248,11 +248,23 @@ void TerrainNative::submit(const RID &item, const std::vector<vx::DrawBatch> &ba
 		if (n == 0) {
 			continue;
 		}
+		ERR_FAIL_COND(n % 4 != 0);
+		PackedInt32Array idx;
 		PackedVector2Array pts, uvs;
 		PackedColorArray cols;
+		idx.resize(n / 4 * 6);
 		pts.resize(n);
 		uvs.resize(n);
 		cols.resize(n);
+		int32_t *ip = idx.ptrw();
+		for (int i = 0, k = 0; i < n; i += 4, k += 6) {
+			ip[k] = i;
+			ip[k + 1] = i + 1;
+			ip[k + 2] = i + 2;
+			ip[k + 3] = i;
+			ip[k + 4] = i + 2;
+			ip[k + 5] = i + 3;
+		}
 		Vector2 *pp = pts.ptrw();
 		Vector2 *up = uvs.ptrw();
 		Color *cp = cols.ptrw();
@@ -262,7 +274,7 @@ void TerrainNative::submit(const RID &item, const std::vector<vx::DrawBatch> &ba
 			cp[i] = Color(b.col[i * 4], b.col[i * 4 + 1], b.col[i * 4 + 2], b.col[i * 4 + 3]);
 		}
 		RID tex = (b.tex > 0 && b.tex < (int)textures.size()) ? textures[b.tex] : RID();
-		rs->canvas_item_add_triangle_array(item, PackedInt32Array(), pts, cols, uvs, PackedInt32Array(), PackedFloat32Array(), tex);
+		rs->canvas_item_add_triangle_array(item, idx, pts, cols, uvs, PackedInt32Array(), PackedFloat32Array(), tex);
 	}
 }
 

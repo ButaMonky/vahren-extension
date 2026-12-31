@@ -22,23 +22,17 @@ struct TerrainMesh::Emitter {
 		}
 		return out.back();
 	}
-	void tri(int tex, const float *p, const float *uv, const Rgba *c, int i0, int i1, int i2) {
+	// 4頂点を順に格納。送信時に 0-1-2 と 0-2-3 を参照して元の対角線を保つ。
+	void quad(int tex, const float *p, const float *uv, const Rgba *c) {
 		DrawBatch &b = batch(tex);
-		for (int i : { i0, i1, i2 }) {
-			b.pos.push_back(p[i * 2]);
-			b.pos.push_back(p[i * 2 + 1]);
-			b.uv.push_back(uv[i * 2]);
-			b.uv.push_back(uv[i * 2 + 1]);
+		b.pos.insert(b.pos.end(), p, p + 8);
+		b.uv.insert(b.uv.end(), uv, uv + 8);
+		for (int i = 0; i < 4; ++i) {
 			b.col.push_back(c[i].r);
 			b.col.push_back(c[i].g);
 			b.col.push_back(c[i].b);
 			b.col.push_back(c[i].a);
 		}
-	}
-	// 4点の多角形（0-1-2 と 0-2-3 の2枚）
-	void quad(int tex, const float *p, const float *uv, const Rgba *c) {
-		tri(tex, p, uv, c, 0, 1, 2);
-		tri(tex, p, uv, c, 0, 2, 3);
 	}
 };
 
@@ -692,14 +686,12 @@ void TerrainMesh::draw_cell(Emitter &e, int x, int y, float offx, float offy, bo
 			float b = (float)(x + y) + DEPTH_BIAS;
 			float d[8] = { b, 0, b + 1, 0, b + 2, 0, b + 1, 0 };
 			Rgba w[4];
-			e.tri(0, pts, d, w, 0, 1, 2);
-			e.tri(0, pts, d, w, 0, 2, 3);
+			e.quad(0, pts, d, w);
 		} else if (shores[id(x, y)].on) {
 			draw_shore(e, x, y, hs, offx, offy, vc);
 		} else {
 			int t = TEX_ATLAS + chunk_of(x, y);
-			e.tri(t, pts, uv, vc, 0, 1, 2);
-			e.tri(t, pts, uv, vc, 0, 2, 3);
+			e.quad(t, pts, uv, vc);
 		}
 	}
 	// 手前左の辺（左の角3・下の角2）と、手前の (x, y+1) の上の角0・右の角1
@@ -757,8 +749,7 @@ void TerrainMesh::draw_shore(Emitter &e, int x, int y, const float hs[4], float 
 	}
 	float tpts[8];
 	cell_points(x, y, top, offx, offy, tpts);
-	e.tri(TEX_SHORE + k, tpts, uv, vc, 0, 1, 2);
-	e.tri(TEX_SHORE + k, tpts, uv, vc, 0, 2, 3);
+	e.quad(TEX_SHORE + k, tpts, uv, vc);
 }
 
 void TerrainMesh::draw_face(Emitter &e, int x, int y, const float hs[4], int ka, int kb, int nx, int ny, int na, int nb,
