@@ -457,7 +457,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 			}
 			if (!t.classic_alternates.empty()) {
 				// 1人に複数の技（#1797）：自動での召喚優先を含む選択は battle_attack_ai.cpp。
-				const int chosen = pick_classic_profile(u, o, lunge);
+				// ゲージ不足ならMP待ちを含むどの候補も選べない。先制と突撃は既に判定済み。
+				// 兵0は試験用の拒否理由を残すため、従来どおり各技を調べる。
+				const bool ready = rules.vt.enabled ? vt_border_reached(u.vt_skill_gauge) : u.cooldown <= 0.0f;
+				const int chosen = (ready || u.id == 0) ? pick_classic_profile(u, o, lunge) : -2;
 				const UnitType &chosen_type = types[chosen < 0 ? u.type : chosen];
 				if (chosen == -2) {
 					// 使える技が無い。旧方式は、この回を使ったことにして待つ（gun_delay の残りが毎刻み減らないように。#1824）。

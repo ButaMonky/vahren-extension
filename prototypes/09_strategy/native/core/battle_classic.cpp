@@ -800,15 +800,20 @@ const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
 
 // 通常支援（研究 REF_BATTLE_AI_MORALE §O/P）。能力ごとの上限は
 // add_stat_bonus と同じ丸め。満HPも強化できる。移動力も同じ単位に戻して判定。
-bool Battle::classic_buff_target(const Unit &ally, int stat) const {
+static bool buff_value(const Battle &battle, const Unit &ally, const UnitType &type, int stat, float &value) {
 	if (stat < STAT_ATTACK || stat >= STAT_COUNT) return false;
-	const auto &type = types[ally.type];
 	const int pct = type.vt.stat_max_pct[stat];
 	if (pct <= 0) return false;
-	const float base = combat().base_stat(*this, ally, type, stat);
+	const float base = battle.combat().base_stat(battle, ally, type, stat);
 	const float scale = stat == STAT_MOVE ? type.vt.classic_move_scale : 1.0f;
 	const double points = stat == STAT_MOVE ? std::round((double)base / scale) : (double)base;
-	return unit_stat(ally, type, stat) < (float)std::floor(points * pct * 0.01 + 0.5) * scale;
+	value = battle.combat().stat(battle, ally, type, stat);
+	return value < (float)std::floor(points * pct * 0.01 + 0.5) * scale;
+}
+
+bool Battle::classic_buff_target(const Unit &ally, int stat) const {
+	float value;
+	return buff_value(*this, ally, types[ally.type], stat, value);
 }
 
 // ===== 回復役の原作の選び方（rules.vt.classic_support_ai、#2425 ⑥）=====
@@ -895,16 +900,16 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	} else if (heal.stat >= STAT_ATTACK && heal.stat < STAT_COUNT) {
 		SupportPick selection;
 		for (Unit &ally : units) {
-			if (!ally.alive || ally.fixed || ally.team != caster.team || !classic_buff_target(ally, heal.stat)) continue;
-			// 移動力の自己強化は射程0（原作 0x57F8C0〜901）。遠い高移動力の味方には渡さない。
+			if (!ally.alive || ally.fixed || ally.team != caster.team) continue;
 			if (heal.stat == STAT_MOVE && heal.range == 0 && ally.id != caster.id) continue;
 			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
 			const bool in_range = support_in_range(heal, distance);
-			if (heal.allfunc) {
-				if (in_range) chosen.push_back(&ally);
-			} else {
-				selection.add(ally, -float(unit_stat(ally, types[ally.type], heal.stat)), distance, in_range);
-			}
+			// 単体技は射程外の候補も上位4人の抽選に必要。全体技だけ先に除く。
+			if (heal.allfunc && !in_range) continue;
+			float value;
+			if (!buff_value(*this, ally, types[ally.type], heal.stat, value)) continue;
+			if (heal.allfunc) chosen.push_back(&ally);
+			else selection.add(ally, -value, distance, in_range);
 		}
 		if (!heal.allfunc) best = selection.pick(rng);
 	} else if (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL) {
