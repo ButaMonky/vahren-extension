@@ -206,6 +206,7 @@ public:
 		for (size_t i = 0; i < battle.units.size(); i++) w[i] = battle.units[i].lv;
 		return a;
 	}
+	Array object_grid_candidates(const Array &objects) const;
 	void set_gate_cells(const PackedInt32Array &cells, const PackedInt32Array &teams) {
 		std::vector<int> c(cells.size()), t(teams.size());
 		for (int i = 0; i < cells.size(); i++) c[i] = cells[i];

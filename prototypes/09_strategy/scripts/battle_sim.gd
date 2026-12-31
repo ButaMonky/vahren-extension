@@ -755,11 +755,11 @@ func cell_kind(i: int) -> int:
 
 
 # 味方だけ通れる門（定義の gate: "own"）のマスと、通れる陣営を C++ に送る（壊れた門は外れる）
-func send_gates(skip_empty := false) -> void:
+func send_gates(skip_empty := false, candidates = null) -> void:
 	if native == null or not map.gates_closed: return
 	var cells := PackedInt32Array()
 	var teams := PackedInt32Array()
-	for ob in map.objects:
+	for ob in (map.objects if candidates == null else candidates):
 		if BattleMap.gate_mode(ob) != "own": continue
 		var t := int(ob.get("team", 2))
 		if structures != null and structures.swap_teams: t = 1 - t
@@ -776,7 +776,9 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 	if cells.is_empty(): return
 	# 地形はスナップショットで戻るのに GDScript の地図とギミックの進みは戻らないので、巻き戻しを区切る（#1427）
 	rewind_cut("地形の変化")
-	send_gates()
+	# 今回だけ使う。地図や物の置換をまたいで保持しない。旧DLLは従来の走査。
+	var groups: Array = native.object_grid_candidates(map.objects) if native.has_method(&"object_grid_candidates") else [null, null, null]
+	send_gates(false, groups[0])
 	scenery.terrain_changed(cells)
 	_select_terrains(cells)
 	map._edges.clear()
@@ -808,8 +810,8 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 			speed.append(v[2])
 		native.set_layer_cells(k + 2, cells, walk, cost, speed)
 	# 壊れた・燃えた・置き換わった物は弾を止めない・守らないので、物の値も送り直す（#3117・#3118）
-	ObjectShots.send(self)
-	ObjectUnder.send(self)   # 下を通れる橋が壊れたら下の面も無くなる（#49）
+	ObjectShots.send(self, groups[1])
+	ObjectUnder.send(self, groups[2])   # 下を通れる橋が壊れたら下の面も無くなる（#49）
 
 
 # ---------- 動き方（D-01 の 3 章） ----------

@@ -62,10 +62,10 @@ static func _percent(v: Variant) -> int:
 
 
 # 地図全体のマスの値：[止める高さ, 遮蔽 %]（どちらも PackedByteArray）。値のある物が1つも無ければ空の配列2つ。
-static func grids(map: BattleMap) -> Array:
+static func grids(map: BattleMap, candidates = null) -> Array:
 	var block := PackedByteArray()
 	var cover := PackedByteArray()
-	for ob: Dictionary in map.objects:
+	for ob: Dictionary in (map.objects if candidates == null else candidates):
 		var v := values(ob)
 		var stops: bool = v[0]
 		var guard: int = v[1]
@@ -88,9 +88,9 @@ static func grids(map: BattleMap) -> Array:
 
 
 # 今の地図の値を C++ へ丸ごと送る（戦闘の準備・地図の切り替え・物が壊れてマスが変わったとき）。
-static func send(sim) -> void:
+static func send(sim, candidates = null) -> void:
 	if sim.native == null or sim.map == null: return
-	var g := grids(sim.map)
+	var g := grids(sim.map, candidates)
 	sim.native.set_shot_grid(g[0], g[1])
 
 
