@@ -116,6 +116,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_squad_formation", "squad", "kind"), &BattleNative::set_squad_formation);
 	ClassDB::bind_method(D_METHOD("set_squad_hold", "squad", "on"), &BattleNative::set_squad_hold);
 	ClassDB::bind_method(D_METHOD("release_squad", "squad"), &BattleNative::release_squad);
+	ClassDB::bind_method(D_METHOD("object_grid_candidates", "objects"), &BattleNative::object_grid_candidates);
 	ClassDB::bind_method(D_METHOD("set_gate_cells", "cells", "teams"), &BattleNative::set_gate_cells);
 	ClassDB::bind_method(D_METHOD("set_shot_grid", "block", "cover"), &BattleNative::set_shot_grid);
 	ClassDB::bind_method(D_METHOD("set_shot_owners", "owners"), &BattleNative::set_shot_owners);

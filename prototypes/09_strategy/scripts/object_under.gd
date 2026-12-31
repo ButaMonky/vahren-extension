@@ -52,9 +52,9 @@ static func _collect_under(map: BattleMap, ob: Dictionary, seen: Dictionary, fir
 
 
 # 下の面のあるマスの番号の一覧（昇順）。物の無い地図ではすぐ空を返す
-static func under_cells(map: BattleMap) -> PackedInt32Array:
+static func under_cells(map: BattleMap, candidates = null) -> PackedInt32Array:
 	var seen := {}
-	for ob: Dictionary in map.objects:
+	for ob: Dictionary in (map.objects if candidates == null else candidates):
 		_collect_under(map, ob, seen, false)
 	var out := PackedInt32Array(seen.keys())
 	out.sort()
@@ -77,9 +77,9 @@ static func _blocked_below(map: BattleMap, cells: PackedInt32Array) -> Dictionar
 
 
 # C++ へ送る値：[マス, 高さ, 動き方の数, 入れるか, 重さ, 速さ]（並びは battle_core.h の set_under_grid）
-static func grid(sim) -> Array:
+static func grid(sim, candidates = null) -> Array:
 	var map: BattleMap = sim.map
-	var cells := under_cells(map)
+	var cells := under_cells(map, candidates)
 	var nm: int = 2 + sim.move_ids.size()
 	var heights := PackedInt32Array()
 	var walk := PackedByteArray()
@@ -115,9 +115,9 @@ static func grid(sim) -> Array:
 
 # 今の地図の値を C++ へ送る（戦闘の準備・地図の切り替え・物が壊れてマスが変わったとき）。
 # 前も今も下を通れる物が無ければ送らない（今までと同じ計算の道のまま）。
-static func send(sim) -> void:
+static func send(sim, candidates = null) -> void:
 	if sim.native == null or sim.map == null: return
-	var g := grid(sim)
+	var g := grid(sim, candidates)
 	var cells: PackedInt32Array = g[0]
 	if cells.is_empty() and int(sim.native.get_under_count()) == 0: return
 	sim.native.set_under_grid(g[0], g[1], g[2], g[3], g[4], g[5])
