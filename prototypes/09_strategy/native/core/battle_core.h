@@ -1098,6 +1098,9 @@ public:
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
 	void set_move_layer(int mt, int max_step, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
 	void set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
+	bool independent_layers(int count) const;
+	void update_layer_only(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
+	void finish_layer_changes();
 	void set_unit_type_move(int type, int mt) { if (type >= 0 && type < (int)types.size()) types[type].mt = mt; }
 	std::vector<int> regions_of(int mt) const;
 	int add_unit_type(const UnitType &t);

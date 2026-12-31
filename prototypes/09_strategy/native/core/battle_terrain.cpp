@@ -245,11 +245,34 @@ void Battle::set_move_layer(int mt, int max_step, const std::vector<uint8_t> &p_
 	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す
 }
 
+bool Battle::independent_layers(int count) const {
+	if (count <= 0 || count != (int)extra.size() || has_under() || W <= 0 || H <= 0) return false;
+	// 通行ルール変更直後は共通配列を並列中に拡張しない。従来の順次更新で再構築する。
+	if (edges_current.size() < extra.size() + 2) return false;
+	const size_t n = size_t(W) * H;
+	if (walk.size() != n || hts.size() != n) return false;
+	for (const MoveLayer &layer : extra) {
+		if (layer.walk.size() != n || layer.cost.size() != n || layer.speed.size() != n) return false;
+	}
+	return true;
+}
+
 void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
 	if (mt < 2 || mt - 2 >= (int)extra.size()) {
 		return;
 	}
+	update_layer_only(mt, cells, p_walk, p_cost, p_speed);
+	finish_layer_changes();
+}
+
+// 追加した移動層1つだけを書く。別の層と並行する間は部隊・橋下・地形共通値を更新しない。
+void Battle::update_layer_only(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
+	if (mt < 2 || mt - 2 >= (int)extra.size()) {
+		return;
+	}
 	MoveLayer &L = extra[mt - 2];
+	const size_t n = size_t(W) * H;
+	if (L.walk.size() != n || L.cost.size() != n || L.speed.size() != n) return;
 	bool changed = (int)L.region.size() != W * H;
 	for (size_t k = 0; k < cells.size() && k < p_walk.size() && k < p_cost.size() && k < p_speed.size(); k++) {
 		int i = cells[k];
@@ -261,6 +284,9 @@ void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::v
 		}
 	}
 	if (rebuild_edges(mt, &cells) || changed) build_regions_mt(mt);
+}
+
+void Battle::finish_layer_changes() {
 	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) {
