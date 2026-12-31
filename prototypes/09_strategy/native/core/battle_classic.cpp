@@ -683,7 +683,7 @@ bool support_in_range(const ClassicPart &heal, float distance) {
 
 // 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
 // （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
-bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready) const {
+bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready, bool in_range) const {
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && (!ready || skill_ready(u));
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
@@ -723,7 +723,7 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 		return false;
 	}
 	// 自分の技（profile < 0）も届く距離を見る（#1815：ほかの技だけが届くときに、届かない自分の技を撃っていた）。
-	if (!can_attack(u, o, lunge, false, profile)) return false;
+	if (!in_range && !can_attack(u, o, lunge, false, profile)) return false;
 	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
 	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
 	if (!special_allowed(u, &o, t, entry)) return false;
@@ -734,10 +734,22 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	return true;
 }
 
-bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const {
-	if (classic_choice_usable(u, o, -1, lunge, false)) return true;
+bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge, int first_reached) const {
+	// 直前の移動判断で、最初に届いた技までの射程だけ確定済み。
+	// 回復は味方を探す。原作式の定義がない主技も元の判定を通す。
+	const auto usable = [&](int profile, int index) {
+		if (index < first_reached) {
+			const int k = types[profile < 0 ? u.type : profile].classic_skill;
+			if (k >= 0 && k < (int)classic_book.skills.size() &&
+					classic_book.parts[classic_book.skills[k].entry].func != CLASSIC_HEAL)
+				return false;
+		}
+		return classic_choice_usable(u, o, profile, lunge, false, index == first_reached);
+	};
+	if (usable(-1, 0)) return true;
+	int index = 0;
 	for (int alt : types[u.type].classic_alternates) {
-		if (classic_choice_usable(u, o, alt, lunge, false)) return true;
+		if (usable(alt, ++index)) return true;
 	}
 	return false;
 }
