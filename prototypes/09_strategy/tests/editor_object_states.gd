@@ -84,6 +84,28 @@ func _initialize() -> void:
 	maker.draft.cells = []
 	check("検査のエラーがあれば開かない", not maker.start_trial(maker.trial_options))
 	maker.undo()
+	# 試しの戦場の兵と火：弓兵の撃ち合い・火をつける。燃えない物では火を選べず、案内を出す
+	var troops: OptionButton = maker.find_child("ObjectMakerTrial_troops", true, false)
+	troops.select(1)
+	troops.item_selected.emit(1)
+	check("兵の選びを覚える", maker.trial_options.troops == "shoot_across")
+	maker.draft.burnable = true
+	maker.refresh_trial_dialog()
+	var fire: OptionButton = maker.find_child("ObjectMakerTrial_fire", true, false)
+	var hint: Label = maker.find_child("ObjectMakerTrialHint", true, false)
+	check("燃える・体力のある物なら火を選べる", fire != null and not fire.disabled and not hint.visible)
+	fire.select(1)
+	fire.item_selected.emit(1)
+	tm = maker.trial_map(maker.trial_options)
+	check("試しの地図に弓兵と火をつける名前が入る", tm.has("_trial_stage") and (tm._trial_stage.squads as Array).size() == 2
+		and tm.objects[0].get("event_name") == "試しの物")
+	maker.draft.burnable = false
+	maker.refresh_trial_dialog()
+	check("燃えない物では火を選べず、案内を出す", fire.disabled and hint.visible and hint.text.contains("火をつけられません"))
+	maker.draft.burnable = true
+	for pick: OptionButton in [troops, fire]:
+		pick.select(0)
+		pick.item_selected.emit(0)
 	# 体力の無い物は図に通常だけ
 	maker.select_object("street_lamp")
 	await settle()

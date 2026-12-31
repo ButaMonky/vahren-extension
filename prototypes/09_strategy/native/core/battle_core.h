@@ -1455,6 +1455,18 @@ private:
 	double line_past_rubble(const Unit &u, Vec2 start, Vec2 direction, double length, double from_height, double to_height,
 			int min_height, int end_cell, bool deck, double stop, int cell) const;   // 削れる瓦礫の先から続きを見る
 	int nearest_clear_enemy(const Unit &u, float r, int lines) const;
+	// 瓦礫そのものを狙う（CPU の Ex の弓、battle_shot_block.cpp の頭）。rubble_bow：ほかの技を持たないふつうの弓・鉄砲か。
+	//   rubble_in_the_way：敵 o への線をふさぐ、届く所の削れる瓦礫（その物のユニットの番号、無ければ −1）。
+	//   rubble_target：Ex の狙いの続き（届かない瓦礫越しの敵・敵がいないときに、瓦礫そのものを狙うか）。
+	//   rubble_aim_cell：u から瓦礫 id へ撃ったとき、最初に止まるのがその瓦礫で届くなら止まるマス（無ければ −1）。
+	//   shoot_rubble：瓦礫を狙う兵の1刻み（撃てれば撃ち、部隊と一緒に進む）。
+	bool rubble_bow(const UnitType &t) const;
+	bool rubble_in_reach(const Unit &u, const UnitType &t, int cell, double stop) const;
+	int rubble_in_the_way(const Unit &u, const Unit &o, const UnitType &t) const;
+	int rubble_target(const Unit &u, const Squad &sq, const UnitType &t, int tgt) const;
+	int rubble_aim_cell(const Unit &u, const UnitType &t, int id) const;
+	bool keeps_rubble_target(const Unit &u, const Squad &sq, const UnitType &t, int id) const;
+	void shoot_rubble(Unit &u, Squad &sq, const UnitType &t, int id, const SkillCastGate &casts);
 	// 撃った時の面が layer の弾が、相手 o に当たらないか（橋の下から撃った弾は橋の上の兵に、橋の上からは橋の下の兵に当たらない）
 	static bool deck_between(int layer, const Unit &o) { return (layer | o.lv) == 3; }
 	// 原作式の弾（classic_core.cpp）も物・橋の板に止められる（battle_shot_block.cpp。止める物の無い地図では呼ばない）。

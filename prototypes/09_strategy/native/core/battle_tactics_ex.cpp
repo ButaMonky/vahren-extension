@@ -6,6 +6,7 @@
 //         遠くへ撃つ兵は、狙いを決めるときに相手までの線を見て、物（blocks_shots）・橋の板で止まるなら
 //         線の通る次に近い敵を狙う。いなければ狙わずに部隊と一緒に進む（battle_shot_block.cpp の頭）。
 //         複数の技を持つ兵・原作式の技の兵も同じ（線を見る技をまとめて見る）。
+//         撃てる敵がいなければ、ふつうの弓は部隊が攻める敵への線をふさぐ削れる瓦礫そのものを撃ちながら進む。
 //         橋の上と下（#49）：立つ面が隊長と違う兵は、隊長の面までの道を自分で歩く（battle_under.cpp）。
 // 全体の地図：docs/battle-code-map.md
 #include "battle_tactics.h"
@@ -79,10 +80,15 @@ struct SquadTacticsEx final : SquadTactics {
 		//   線を止めたのが削れる瓦礫（体力の残る瓦礫）だけなら、線の通る敵より後に選ぶ（撃って瓦礫を削る）。
 		//   線を見るのは狙いを決めるこの時だけ。止める物も下を通れる橋も無い地図では今までと同じ探し方。
 		const int lines = b.shot_lines_matter() ? b.aim_lines(t) : 0;
-		const int tgt = lines != 0 ? b.nearest_clear_enemy(u, r, lines) : b.nearest_enemy(u, r);
+		int tgt = lines != 0 ? b.nearest_clear_enemy(u, r, lines) : b.nearest_enemy(u, r);
+		// 瓦礫そのものを狙う：CPU のふつうの弓は、瓦礫越しの敵が届かない所にいるとき・敵を選べないとき、
+		//   その敵（敵がいなければ部隊が攻める敵の隊長）への線をふさぐ、届く所の削れる瓦礫を狙う（battle_shot_block.cpp の頭）。
+		if (lines == Battle::AIM_LINE_STRAIGHT) tgt = b.rubble_target(u, sq, t, tgt);
 		u.target = tgt;
 		return tgt;
 	}
+
+	bool aims_at_rubble() const override { return true; }
 
 	void move(Battle &b, Unit &u, Squad &sq, int tgt) const override {
 		// 近接の兵は狙った敵へ寄る。届かなければ隊形の位置へ。

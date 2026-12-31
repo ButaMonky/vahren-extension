@@ -377,7 +377,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 	// 複数の技（#1797）を持つ人は、回復の技があっても敵を探す（回復は回復の処理のほうで選ぶ）。
 	const bool classic_healer = classic_heal_part(t) != nullptr && t.classic_alternates.empty();
 	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled || classic_healer ? -1 : u.target;
-	if (tgt >= 0 && !units[tgt].alive) {
+	if (tgt >= 0 && !units[tgt].alive && !keeps_rubble_target(u, sq, t, tgt)) {   // 瓦礫を狙うときは持ち続ける（battle_shot_block.cpp）
 		tgt = -1;
 		u.target = -1;
 		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す（新方式は次の行動の回で）
@@ -426,6 +426,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 	// 新方式：移動の命令で歩いている間は行動しない（原作どおり。技を始めず、敵へ寄りもしない）。
 	if (vt_walking(u)) {
 		move_in_formation(u, sq, 1.0f);
+		return;
+	}
+	if (tgt >= 0 && !units[tgt].alive && keeps_rubble_target(u, sq, t, tgt)) {   // 瓦礫そのものを狙う（CPU の Ex のふつうの弓。battle_shot_block.cpp の頭）
+		shoot_rubble(u, sq, t, tgt, casts);
 		return;
 	}
 	if (tgt >= 0) {

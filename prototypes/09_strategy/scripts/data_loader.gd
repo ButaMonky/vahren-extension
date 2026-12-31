@@ -16,6 +16,9 @@ const UnitStats := preload("res://scripts/unit_stats.gd")
 
 const TEST_BATTLE_WORK_KEY := "_test_battle_work"
 const TEST_BATTLE_SETUP_KEY := "_test_battle_setup"
+const TRIAL_STAGE_KEY := "_trial_stage"   # 物を作るの試しの戦場の部隊と AI の台本（object_trial.gd が作る。apply_trial_stage）
+const TRIAL_SQUADS_MAX := 8
+const TRIAL_TROOPS_MAX := 20
 const TEST_BATTLE_MAX_TROOPS := 99
 const TEST_BATTLE_MAX_EXTRA := 6
 const TEST_BATTLE_DIRECTIONS := ["west", "east", "north", "south"]
@@ -187,6 +190,52 @@ static func take_preview_objects(map_data: Dictionary) -> Dictionary:
 	return out
 
 
+# 物を作るの試しの戦場（object_trial.gd）が地図に入れた部隊（squads）と AI の台本（ai_scripts）を戦闘の設定に入れる。
+#   形が違えば何も変えずに false（エディターの下見のいつもの2部隊のまま）。squads が無ければ部隊は変えない。
+static func apply_trial_stage(stage: Dictionary, raw: Variant, units: Dictionary) -> bool:
+	if not raw is Dictionary: return false
+	var squads: Variant = raw.get("squads")
+	var scripts: Variant = raw.get("ai_scripts")
+	if scripts != null and not scripts is Dictionary: return false
+	if squads != null:
+		if not squads is Array or squads.is_empty() or squads.size() > TRIAL_SQUADS_MAX: return false
+		var teams := {}
+		for s: Variant in squads:
+			if not _trial_squad_ok(s, units): return false
+			teams[int(s.team)] = true
+		if teams.size() != 2: return false
+		stage["squads"] = (squads as Array).duplicate(true)
+	if scripts != null: stage["ai_scripts"] = (scripts as Dictionary).duplicate(true)
+	return true
+
+
+# 試しの戦場の部隊1つの形：陣営 0・1、知っている兵種、地図の中の位置と向き
+static func _trial_squad_ok(s: Variant, units: Dictionary) -> bool:
+	if not s is Dictionary: return false
+	var team: Variant = s.get("team")
+	if not _whole(team) or int(team) not in [0, 1]: return false
+	if not s.get("leader") is String or not units.has(s.leader): return false
+	if not s.get("troops") is Array: return false
+	for tr: Variant in s.troops:
+		if not tr is Dictionary or not tr.get("type") is String or not units.has(tr.type): return false
+		if not _whole(tr.get("count")) or int(tr.count) < 0 or int(tr.count) > TRIAL_TROOPS_MAX: return false
+	for k in ["x", "y"]:
+		var v: Variant = s.get(k)
+		if not (v is int or v is float) or not is_finite(float(v)) or float(v) < 0.0 or float(v) > 512.0: return false
+	var face: Variant = s.get("facing")
+	if not face is Array or (face as Array).size() != 2: return false
+	for v: Variant in face:
+		if not (v is int or v is float) or not is_finite(float(v)): return false
+	if s.has("hold") and not s.hold is bool: return false
+	if s.has("move_style") and not s.move_style is String: return false
+	return true
+
+
+# 整数の値か（JSON を通ると 1.0 のような小数で来る）
+static func _whole(v: Variant) -> bool:
+	return (v is int or v is float) and is_finite(float(v)) and float(v) == floorf(float(v))
+
+
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
@@ -195,6 +244,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var has_test_setup := false
 	var trial_work := {}
 	var preview_objects := {}
+	var trial_stage: Variant = null
 	var test_setup: Variant
 	if stage_override.is_empty():
 		for arg in OS.get_cmdline_user_args():
@@ -219,6 +269,8 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 			trial_work = test_battle_work(map_data[TEST_BATTLE_WORK_KEY])
 		map_data.erase(TEST_BATTLE_WORK_KEY)
 		preview_objects = take_preview_objects(map_data)
+		if bool(map_data.get("_object_trial", false)): trial_stage = map_data.get(TRIAL_STAGE_KEY)
+		map_data.erase(TRIAL_STAGE_KEY)
 		stage = {"map": "編集地図", "sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
 			"squads": [{"team": 0, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]},
 				{"team": 1, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]}]}
@@ -258,6 +310,8 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		stage["_battle_transform_skills"] = trial_work.battle_skills
 	var units := units_for(stage)
 	var effects := effects_for(stage)
+	if trial_stage != null and not apply_trial_stage(stage, trial_stage, units):
+		push_warning("試しの戦場の部隊を読めません。いつもの2部隊で開きます。")
 	if has_test_setup:
 		var trial := test_battle_stage(test_setup, units, trial_work, effects)
 		if not trial.problem.is_empty():
