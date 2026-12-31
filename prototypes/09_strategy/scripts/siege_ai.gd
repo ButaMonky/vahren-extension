@@ -58,6 +58,9 @@ func step() -> void:
 func think() -> void:
 	var s = sim
 	var regions_cache := {}
+	# 同じ判断中、陣営・移動種・所属区域が同じなら到達できる敵も同じ。
+	# 空配列は通常行動。攻城の採点と命令は部隊ごとに元の順で行う。
+	var enemy_cache := {}
 	var following := {}
 	if s.native.has_method("get_following_squads"):
 		for squad: int in s.native.get_following_squads():
@@ -81,19 +84,23 @@ func think() -> void:
 			regions_cache[mt] = s.native.get_regions(mt)
 		var regions: PackedInt32Array = regions_cache[mt]
 		var own := _region(s, regions, s.pos[leader])
+		var key := Vector3i(t, mt, own)
 		var unreachable: Array[Vector2] = []
-		var reachable := false
-		for o in s.squad_n:
-			if s.squad_alive[o] == 0 or s.squad_team[o] == t or struct_by_squad.has(o):
-				continue
-			var ol: int = s.squad_leader[o]
-			if ol < 0 or s.alive[ol] == 0:
-				continue
-			if own < 0 or s.fly[ol] == 1 or _region(s, regions, s.pos[ol]) == own:
-				reachable = true
-				break
-			unreachable.append(s.pos[ol])
-		if reachable or unreachable.is_empty():
+		if enemy_cache.has(key):
+			unreachable = enemy_cache[key]
+		else:
+			for o in s.squad_n:
+				if s.squad_alive[o] == 0 or s.squad_team[o] == t or struct_by_squad.has(o):
+					continue
+				var ol: int = s.squad_leader[o]
+				if ol < 0 or s.alive[ol] == 0:
+					continue
+				if own < 0 or s.fly[ol] == 1 or _region(s, regions, s.pos[ol]) == own:
+					unreachable.clear()
+					break
+				unreachable.append(s.pos[ol])
+			enemy_cache[key] = unreachable
+		if unreachable.is_empty():
 			_release(q)
 			continue
 		var best := _choose(q, t, s.pos[leader], own, regions, unreachable, struct_by_squad, s.types[s.utype[leader]])
