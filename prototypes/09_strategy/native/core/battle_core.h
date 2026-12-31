@@ -949,7 +949,7 @@ public:
 	std::vector<int> set_terrain_layers(const std::vector<int> &ground, const std::vector<int> &cover, const std::vector<int> &cells);
 	void add_zone(const Zone &z) { zones.push_back(z); }
 	void add_hazard(const Hazard &hz) { hazards.push_back(hz); }
-	void set_rules(const Rules &r) { rules = r; }
+	void set_rules(const Rules &r) { rules = r; edges_current.clear(); }
 	// 新方式の表だけを入れ直す（新しく作った計算へ途中保存を戻した後に。表は途中保存に入らない）。
 	void set_vt_rules(const Rules::Vt &v) { rules.vt = v; }
 	// 効果の秒数を戦闘の刻みに換算するための値を返す。
@@ -1540,6 +1540,9 @@ private:
 	bool ok(int a, int b, int mt) const;
 	bool can_step(int ax, int ay, int bx, int by, int mt) const;
 	void build_edges(int mt);
+	// 地図・ルール・通行条件の一括変更後は各層の初回だけ全更新。隣接表と同じく保存対象外。
+	std::vector<uint8_t> edges_current;
+	bool rebuild_edges(int mt, const std::vector<int> *cells);
 	std::vector<MoveLayer> extra;          // 追加した動き方（番号 2 が extra[0]）
 	const MoveLayer *layer(int mt) const { return mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr; }
 	bool walkable(int c, int mt) const;

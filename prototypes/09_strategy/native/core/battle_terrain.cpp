@@ -16,6 +16,7 @@ int Battle::cidx(Vec2 p) const {
 
 void Battle::set_traversal(const std::vector<uint8_t> &flags, const std::vector<int> &up, const std::vector<int> &down) {
 	borders = flags.size() == size_t(W * H) ? flags : std::vector<uint8_t>{};
+	edges_current.clear();
 	step_limit = up;
 	drop_limit = down;
 	if (!in_nb[0].empty()) {
@@ -68,22 +69,52 @@ bool Battle::can_step(int ax, int ay, int bx, int by, int mt) const {
 static const int DIRS[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
 
 void Battle::build_edges(int mt) {
+	rebuild_edges(mt, nullptr);
+}
+
+// 高さ・歩行・費用が変わったマスは、隣接する行先の斜め進入にも使われる。
+// その3×3だけを再計算。隣接番号に差がある場合は区域を従来の順で全て振り直す。
+bool Battle::rebuild_edges(int mt, const std::vector<int> *cells) {
 	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
 	std::vector<int> &nb = L ? L->in_nb : in_nb[mt];
 	std::vector<int> &cost = L ? L->in_cost : in_cost[mt];
 	bool fly = mt == 1;
-	nb.assign(W * H * 8, -1);
-	cost.assign(W * H * 8, 0);
-	for (int i = 0; i < W * H; i++) {
+	const int n = W * H;
+	if (mt >= (int)edges_current.size()) edges_current.resize(mt + 1, 0);
+	const bool full = !cells || !edges_current[mt] || (int)nb.size() != n*8 || (int)cost.size() != n*8
+			|| cells->size() > size_t(n / 16);
+	std::vector<int> nearby;
+	if (full) {
+		nb.assign(n * 8, -1);
+		cost.assign(n * 8, 0);
+	} else {
+		nearby.reserve(cells->size() * 9);
+		for (int c : *cells) {
+			if (c < 0 || c >= n) continue;
+			const int x = c % W, y = c / W;
+			for (int row = std::max(0, y-1); row <= std::min(H-1, y+1); ++row)
+				for (int col = std::max(0, x-1); col <= std::min(W-1, x+1); ++col)
+					nearby.push_back(row * W + col);
+		}
+		std::sort(nearby.begin(), nearby.end());
+		nearby.erase(std::unique(nearby.begin(), nearby.end()), nearby.end());
+	}
+	bool changed = full;
+	const int count = full ? n : (int)nearby.size();
+	for (int index = 0; index < count; ++index) {
+		const int i = full ? index : nearby[index];
 		int cx = i % W, cy = i / W;
 		for (int k = 0; k < 8; k++) {
 			int dx = DIRS[k][0], dy = DIRS[k][1];
 			int fx = cx - dx, fy = cy - dy;   // from から c へ進む
-			if (fx < 0 || fy < 0 || fx >= W || fy >= H || !can_step(fx, fy, cx, cy, mt)) {
-				continue;
-			}
-			bool diag = dx != 0 && dy != 0;
-			if (diag && (!can_step(fx, fy, fx + dx, fy, mt) || !can_step(fx, fy, fx, fy + dy, mt))) {
+			const bool diag = dx != 0 && dy != 0;
+			const bool allowed = fx >= 0 && fy >= 0 && fx < W && fy < H && can_step(fx, fy, cx, cy, mt)
+					&& (!diag || (can_step(fx, fy, fx + dx, fy, mt) && can_step(fx, fy, fx, fy + dy, mt)));
+			const int from = allowed ? fy * W + fx : -1;
+			if (nb[i * 8 + k] != from) changed = true;
+			nb[i * 8 + k] = from;
+			if (!allowed) {
+				cost[i * 8 + k] = 0;
 				continue;
 			}
 			int base = fly ? 10 : (L ? L->cost[i] : move_cost[i]);
@@ -94,10 +125,11 @@ void Battle::build_edges(int mt) {
 					c += rules.uphill_cost * up;
 				}
 			}
-			nb[i * 8 + k] = fy * W + fx;
 			cost[i * 8 + k] = c;
 		}
 	}
+	edges_current[mt] = 1;
+	return changed;
 }
 
 uint32_t Battle::effects_at(Vec2 p, bool fly) const {
@@ -210,16 +242,17 @@ void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::v
 		return;
 	}
 	MoveLayer &L = extra[mt - 2];
+	bool changed = (int)L.region.size() != W * H;
 	for (size_t k = 0; k < cells.size() && k < p_walk.size() && k < p_cost.size() && k < p_speed.size(); k++) {
 		int i = cells[k];
 		if (i >= 0 && i < W * H) {
+			if (L.walk[i] != p_walk[k]) changed = true;
 			L.walk[i] = p_walk[k];
 			L.cost[i] = p_cost[k];
 			L.speed[i] = p_speed[k];
 		}
 	}
-	build_edges(mt);
-	build_regions_mt(mt);
+	if (rebuild_edges(mt, &cells) || changed) build_regions_mt(mt);
 	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) {
@@ -333,21 +366,23 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 	if (cells.empty()) {
 		return;
 	}
+	bool changed = (int)region.size() != W * H;
 	for (size_t k = 0; k < cells.size(); k++) {
 		int i = cells[k];
 		if (i < 0 || i >= W * H) {
 			continue;
 		}
 		hts[i] = heights[k];
+		if (walk[i] != p_walk[k]) changed = true;
 		walk[i] = p_walk[k];
 		move_cost[i] = p_cost[k];
 		terrain_fx[i] = p_fx[k];
 	}
-	build_edges(0);   // 飛ぶユニットの道は地形で変わらない
-	for (int k = 0; k < (int)extra.size(); k++) {   // 追加した動き方も、高さが変わったので作り直す
-		build_edges(k + 2);
+	if (rebuild_edges(0, &cells) || changed) build_regions_mt(0);
+	// 追加層も地面の高さと穴を参照する。飛行層の扱いは従来どおり。
+	for (int k = 0; k < (int)extra.size(); k++) {
+		if (rebuild_edges(k + 2, &cells) || (int)extra[k].region.size() != W * H) build_regions_mt(k + 2);
 	}
-	build_regions();
 	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す（下の面そのものは GDScript が送り直す）
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) {
@@ -475,11 +510,15 @@ void Battle::apply_hazards() {
 }
 
 void Battle::set_gate_cells(const std::vector<int> &cells, const std::vector<int> &teams) {
-	gate_team.assign(W * H, -1);
+	std::vector<int> next_gates(W * H, -1);
 	for (size_t k = 0; k < cells.size() && k < teams.size(); k++) {
-		if (cells[k] >= 0 && cells[k] < W * H) gate_team[cells[k]] = teams[k];
+		if (cells[k] >= 0 && cells[k] < W * H) next_gates[cells[k]] = teams[k];
 	}
-	build_regions();
+	bool changed = gate_team != next_gates || (int)region.size() != W * H || edges_current.empty() || !edges_current[0];
+	for (int k = 0; !changed && k < (int)extra.size(); ++k)
+		changed = (int)extra[k].region.size() != W * H || k+2 >= (int)edges_current.size() || !edges_current[k+2];
+	gate_team.swap(next_gates);
+	if (changed) build_regions();
 	if (has_under()) build_under();   // 橋の下の面（#49）の区域も、門で分かれた区域に合わせて作り直す
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) sq.path_tick = -1000;
