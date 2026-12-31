@@ -1264,6 +1264,8 @@ private:
 	std::vector<AreaImpact> impacts;
 	std::vector<GroundField> fields;
 	std::vector<ArcShot> arcs;
+	// Fixed parts [0, checked_parts) only reference permanent parts. Not serialized.
+	int checked_parts = 0;
 	ClassicBook classic_book;             // 原作式の技の部品（登録した部品は途中保存に入れない。Lua の部品は後ろに並ぶ）
 	std::vector<ClassicLuaGraph> classic_lua_graphs;   // Lua で作った部品の組（#1496。版34で途中保存に入れる）
 	std::vector<ClassicPart> classic_lua_parts;        // classic_book.parts の後ろの Lua の部品の写し（途中保存用）

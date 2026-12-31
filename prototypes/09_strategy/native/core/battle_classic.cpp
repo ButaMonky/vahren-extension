@@ -329,6 +329,9 @@ bool Battle::set_classic_part_next(int part, int list, const std::vector<int> &n
 	for (int n : next) {
 		if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 	}
+	// The new edges passed the bounds check. Only a reference to a transient
+	// Lua part could become dangling after restart or checkpoint restoration.
+	if (part < checked_parts && !classic_lua_parts.empty()) checked_parts = part;
 	classic_book.parts[part].list(list) = next;
 	return true;
 }
@@ -367,13 +370,18 @@ int Battle::add_classic_skill(int entry_part) {
 bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px) {
 	if (type < 0 || type >= (int)types.size() || skill < -1 || skill >= (int)classic_book.skills.size()) return false;
 	// 部品の next が範囲の外を指していたら登録しない（読み込む側の誤り）。
-	for (const ClassicPart &p : classic_book.parts) {
+	// Only append operations and validated rewiring can change the fixed graph.
+	// Do not advance the prefix on error, or while temporary parts are present.
+	const int count = int(classic_book.parts.size());
+	for (int part = checked_parts; part < count; ++part) {
+		const ClassicPart &p = classic_book.parts[part];
 		for (int i = 0; i < CLASSIC_PART_LISTS; i++) {
 			for (int n : p.list(i)) {
-				if (n < 0 || n >= (int)classic_book.parts.size()) return false;
+				if (n < 0 || n >= count) return false;
 			}
 		}
 	}
+	if (classic_lua_parts.empty()) checked_parts = count;
 	UnitType &t = types[type];
 	t.classic_skill = skill;
 	t.classic_range_min = std::max(0.0f, range_min_px);
