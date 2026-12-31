@@ -612,8 +612,8 @@ PackedFloat32Array BattleNative::get_profile() const {
 PackedInt32Array BattleNative::get_regions(int mt) const {
 	std::vector<int> r = battle.regions_of(mt);
 	PackedInt32Array a;
-	a.resize(r.size());
-	for (size_t i = 0; i < r.size(); i++) a.set(i, r[i]);
+	if (a.resize(r.size()) != OK) return {};
+	if (!r.empty()) std::copy(r.begin(), r.end(), a.ptrw());
 	return a;
 }
 
