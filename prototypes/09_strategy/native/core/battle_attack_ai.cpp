@@ -42,7 +42,7 @@ bool Battle::special_allowed(const Unit &caster, const Unit *target, const UnitT
 // 先頭から使える技を探す（原作 0x57C180）。自動モードの例外は Ex の移植用判断。
 // MP吸収などで通常の上限を超えても、先頭の無消費攻撃が常に届くと、
 // 上限以上に貯める必要のある召喚を一度も使えない。表示順や手動指示は変更しない。
-int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
+int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge, AttackScan *scan) const {
 	const auto &base = types[u.type];
 	// 開幕動員を明示した技だけを最初の行動時に試す（移植用）。先頭が別の召喚や
 	// 通常攻撃でも表示順は保つ。発動後は既存の gun_delay に戻し、手動指示は変えない。
@@ -59,13 +59,13 @@ int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) cons
 					entry.next[CLASSIC_NEXT3].size() != 1) continue;
 			const auto &child = classic_book.parts[entry.next[CLASSIC_NEXT3].front()];
 			if (child.func == CLASSIC_SUMMON && (child.summon_type >= 0 || !child.summon_list.empty()) &&
-					classic_choice_usable(u, o, alt, lunge)) return alt;
+					classic_choice_usable(u, o, alt, lunge, true, false, scan)) return alt;
 		}
 	}
-	int chosen = classic_choice_usable(u, o, -1, lunge) ? -1 : -2;
+	int chosen = classic_choice_usable(u, o, -1, lunge, true, false, scan) ? -1 : -2;
 	for (int alt : base.classic_alternates) {
 		if (chosen != -2) break;
-		if (classic_choice_usable(u, o, alt, lunge)) chosen = alt;
+		if (classic_choice_usable(u, o, alt, lunge, true, false, scan)) chosen = alt;
 	}
 	if (chosen == -2 || !rules.vt.enabled || u.team < 0 || u.team >= 2 ||
 			rules.vt.attack_ai[u.team] != AttackAI::Auto || u.vt_mp <= base.vt.mp ||
@@ -86,7 +86,7 @@ int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) cons
 		const auto &candidate = types[alt];
 		const int id = candidate.classic_skill;
 		if (candidate.vt.skill_mp <= base.vt.mp || id < 0 || id >= (int)classic_book.skills.size()) continue;
-		if (classic_book.skills[id].summon_chain && classic_choice_usable(u, o, alt, lunge)) return alt;
+		if (classic_book.skills[id].summon_chain && classic_choice_usable(u, o, alt, lunge, true, false, scan)) return alt;
 	}
 	return chosen;
 }
