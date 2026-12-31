@@ -381,8 +381,11 @@ static func has_footing(def: Dictionary) -> bool:
 # 定義の footing のマスはそれに従い、無いマスは物全体の性質（walkable・passable・門）に従う。
 # 置いたときに高さを変えた物は、足場の高さも同じだけずらす。
 func object_footprint(ob: Dictionary) -> Array:
-	var def: Dictionary = obj_props(ob)
-	var cells := object_cells(ob)
+	return _footprint_for_cells(ob, obj_props(ob), object_cells(ob))
+
+
+# 積み上げ中は、同じ物の土台を調べるのに使った状態と占有マスをそのまま使う。
+func _footprint_for_cells(ob: Dictionary, def: Dictionary, cells: Array[Vector2i]) -> Array:
 	var local: Array = def.get("cells", [[0, 0]])
 	if def.has("dirs") and ObjectStates.dir_extra(def, int(ob.get("dir", 0))).has("cells"):
 		local = ObjectStates.dir_extra(def, int(ob.get("dir", 0))).cells
@@ -470,7 +473,17 @@ func rebuild_objects() -> void:
 		if ghost:
 			continue
 		var weight := object_move_cost(def)
-		for e: Array in object_footprint(ob):
+		# 物全体が通路か障害物なら、マスごとの三つ組を作らず同じ結果を反映できる。
+		if not bool(def.get("walkable", false)) and not (def.get("footing") is Dictionary):
+			var blocks := not bool(def.get("passable", true)) or (gates_closed and gate_mode(ob) == "closed")
+			if blocks or weight > 0:
+				for cc in cells:
+					if not in_bounds(cc): continue
+					var i := idx(cc)
+					if blocks: blocked[i] = 1
+					else: obj_cost[i] = maxi(obj_cost[i], weight)
+			continue
+		for e: Array in _footprint_for_cells(ob, def, cells):
 			var cc: Vector2i = e[0]
 			if not in_bounds(cc):
 				continue
