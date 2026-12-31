@@ -43,6 +43,8 @@ struct SquadTactics {
 	// 届く敵がいるのに技を使わなかった刻みも歩き続けるか（Ex は立ち止まる）。
 	//   acted は、この刻みに技を始めた・待ちが変わった・前進したか。
 	virtual bool walks_while_engaged(const Battle &b, const Unit &u, const Unit &o, bool acted) const { return false; }
+	// 倒れた物の瓦礫（体力の残るもの）を狙いにしてよいか（Ex だけ。battle_shot_block.cpp の「瓦礫そのものを狙う」）。
+	virtual bool aims_at_rubble() const { return false; }
 };
 
 } // namespace vx
