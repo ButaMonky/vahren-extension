@@ -640,13 +640,47 @@ static bool needs_mp(const Unit &ally, float max_mp, bool vt_enabled) {
 	return vt_enabled && max_mp > 0.0f && ally.vt_mp < max_mp;
 }
 
-// 候補が5人以上のときだけ、先頭4人を混ぜる（原作 0x57F84B → 0x54A7B0：k = 2, 3, 4 ごとに乱数で選んだ場所と入れ替える）。
-//   原作は rand15 % k、ここは Ex の乱数（rng）。4人以下なら乱数を使わない。
-template <typename T>
-static void shuffle_top4(std::vector<T> &list, Rng &rng) {
-	if (list.size() <= 4) return;
-	for (int k = 2; k <= 4; ++k) std::swap(list[k - 1], list[std::min(k - 1, (int)(rng.randf() * k))]);
+// 単体支援の安定順は、全候補の上位4人と射程内の最上位だけで決まる。
+// 上位全員が射程外なら、並べ替え後に5人目以降を探す結果は後者と同じ。
+// 同点では先に調べた兵を残す。割合は昇順、能力値は符号を反転して降順。
+namespace {
+struct SupportPick {
+	struct Entry {
+		Unit *unit;
+		float rank, distance;
+		bool in_range;
+		bool before(const Entry &other) const {
+			return rank == other.rank ? distance < other.distance : rank < other.rank;
+		}
+	};
+	Entry top[4], fallback{};
+	int count = 0;
+
+	void add(Unit &ally, float rank, float distance, bool in_range) {
+		const Entry entry{&ally, rank, distance, in_range};
+		if (in_range && (!fallback.unit || entry.before(fallback))) fallback = entry;
+		int i = std::min(count++, 4);
+		while (i > 0 && entry.before(top[i - 1])) {
+			if (i < 4) top[i] = top[i - 1];
+			--i;
+		}
+		if (i < 4) top[i] = entry;
+	}
+
+	Unit *pick(Rng &rng) {
+		// 0x57F84B。射程外も含めて5人以上のときだけ従来どおり乱数を3回使う。
+		if (count > 4) {
+			for (int k = 2; k <= 4; ++k) std::swap(top[k - 1], top[std::min(k - 1, (int)(rng.randf() * k))]);
+		}
+		for (int i = 0; i < std::min(count, 4); ++i) if (top[i].in_range) return top[i].unit;
+		return fallback.unit;
+	}
+};
+
+bool support_in_range(const ClassicPart &heal, float distance) {
+	return !(distance < heal.random_space_min || (heal.range > 0.0f) && distance > heal.range);
 }
+} // namespace
 
 // 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
 // （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
@@ -803,10 +837,9 @@ float Battle::classic_heal_room(const Unit &u) const {
 }
 
 Unit *Battle::classic_support_pick(const Unit &caster, const ClassicPart &heal) {
-	struct Candidate { Unit *unit; float rate; float distance; };
+	SupportPick selection;
 	const Vec2 origin = caster.pos * CLASSIC_PX;
 	const bool hp = heal.stat <= STAT_HP, mp = heal.stat == STAT_MP;
-	std::vector<Candidate> list;
 	for (Unit &ally : units) {
 		if (!ally.alive || ally.fixed || ally.team != caster.team) continue;
 		float rate = 0.0f;
@@ -819,18 +852,10 @@ Unit *Battle::classic_support_pick(const Unit &caster, const ClassicPart &heal) 
 		} else if (!needs_cure(ally, heal.stat)) {
 			continue;
 		}
-		list.push_back({&ally, rate, origin.distance_to(ally.pos * CLASSIC_PX)});
+		const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+		selection.add(ally, rate, distance, support_in_range(heal, distance));
 	}
-	// 割合の低い順（状態の治療は割合を使わないので全員 0 → 近い順）。同じなら近い順、それも同じなら番号の順。
-	std::stable_sort(list.begin(), list.end(), [](const Candidate &a, const Candidate &b) {
-		return a.rate == b.rate ? a.distance < b.distance : a.rate < b.rate;
-	});
-	shuffle_top4(list, rng);
-	for (const Candidate &c : list) {
-		if (c.distance < heal.random_space_min || (heal.range > 0.0f && c.distance > heal.range)) continue;
-		return c.unit;
-	}
-	return nullptr;
+	return selection.pick(rng);
 }
 
 // HP回復は従来の損失量順（rules.vt.classic_support_ai が効く CPU の兵は上の classic_support_pick）。
@@ -868,26 +893,20 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 			chosen.push_back(&ally);
 		}
 	} else if (heal.stat >= STAT_ATTACK && heal.stat < STAT_COUNT) {
-		struct Candidate { Unit *unit; float value; float distance; };
-		std::vector<Candidate> candidates;
+		SupportPick selection;
 		for (Unit &ally : units) {
 			if (!ally.alive || ally.fixed || ally.team != caster.team || !classic_buff_target(ally, heal.stat)) continue;
 			// 移動力の自己強化は射程0（原作 0x57F8C0〜901）。遠い高移動力の味方には渡さない。
 			if (heal.stat == STAT_MOVE && heal.range == 0 && ally.id != caster.id) continue;
-			candidates.push_back({&ally, unit_stat(ally, types[ally.type], heal.stat), origin.distance_to(ally.pos * CLASSIC_PX)});
+			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+			const bool in_range = support_in_range(heal, distance);
+			if (heal.allfunc) {
+				if (in_range) chosen.push_back(&ally);
+			} else {
+				selection.add(ally, -float(unit_stat(ally, types[ally.type], heal.stat)), distance, in_range);
+			}
 		}
-		if (!heal.allfunc) {
-			std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) {
-				return a.value == b.value ? a.distance < b.distance : a.value > b.value;
-			});
-			// 0x57F84B。候補が5人以上の時だけ先頭4人を混ぜる。乱数はExの系列を使う。
-			shuffle_top4(candidates, rng);
-		}
-		for (const auto &c : candidates) {
-			if (c.distance < heal.random_space_min || (heal.range > 0 && c.distance > heal.range)) continue;
-			chosen.push_back(c.unit);
-			if (!heal.allfunc) break;
-		}
+		if (!heal.allfunc) best = selection.pick(rng);
 	} else if (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL) {
 		// 状態治療は距離の近い順。負傷リストにいない満HPの味方も対象。
 		for (Unit &ally : units) {

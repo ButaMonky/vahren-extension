@@ -26,6 +26,10 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts, const std::vector<in
 		if (!order && caster.alive && !caster.fixed && caster.team >= 0 && caster.team < (int)wounded.size()) {
 			// 敵が射程外でも先頭の回復を先に試し、未行動なら他の能力強化・状態治療を順に探す。
 			// 各技のMP・待ちに従い、既に行動した兵のゲージを二重に消費しない。
+			// どの自動支援技も発動には同じゲージ（従来式では待ち時間）が必要。
+			// 試験兵の拒否理由を残すため、番号0は従来の順で判定する。
+			const bool ready = rules.vt.enabled ? vt_border_reached(caster.vt_skill_gauge) : caster.cooldown <= 0.0f;
+			if (!ready && caster.id != 0) continue;
 			const auto *primary = classic_heal_part(type);
 			if (!vt_walking(caster)) {
 				if (primary && skill_ready(caster)) resolve_classic_heal(caster, type, *primary, wounded[caster.team], casts);
