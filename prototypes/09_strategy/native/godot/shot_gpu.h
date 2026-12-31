@@ -29,12 +29,21 @@ class ShotGpu {
 	double count = 0, area = 0, saved = 0;
 	static void build(Shape &s) {
 		s.checked = true;
-		Ref<ImageTexture> source = s.tex->get_diffuse_texture();
+		Ref<Texture2D> source = s.tex->get_diffuse_texture();
 		if (source.is_null()) return;
 		const int w = source->get_width(), h = source->get_height();
 		if (w < 1 || h < 1 || w > 512 || h > 512) return;
-		if (!source->has_meta("_shot_tiles")) return;
-		PackedByteArray tiles = source->get_meta("_shot_tiles");
+		PackedByteArray tiles;
+		if (source->has_meta("_shot_tiles") && (Object::cast_to<ImageTexture>(source.ptr()) || source->has_meta("_shot_frame_copy"))) {
+			tiles = source->get_meta("_shot_tiles");
+		} else if (source->has_meta("_shot_frame_copy") && source->is_class("Texture2DRD")) {
+			// 一括描画の面積条件を初めて超えたコマだけを調べる。連番全体は読み戻さない。
+			// CPUに残すのは以前と同じ透明区画の印だけ。別パスでも同じ印を使う。
+			const Ref<Image> part = source->get_image();
+			if (part.is_null() || part->get_width()!=w || part->get_height()!=h) return;
+			tiles = coverage(part);
+			source->set_meta("_shot_tiles",tiles);
+		} else return;
 		int tile = 0, covered = 0;
 		PackedVector2Array points, uv;
 		PackedInt32Array indices;
