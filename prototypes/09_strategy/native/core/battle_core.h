@@ -1336,9 +1336,9 @@ private:
 	Unit *classic_support_pick(const Unit &caster, const ClassicPart &heal);
 	// ready が false なら、待ち（技の待ち時間・ゲージ・gun_delay・delay）を見ずに、魔力・届く距離などの条件だけを見る（#1866）。
 	bool special_allowed(const Unit &caster, const Unit *target, const UnitType &type, const ClassicPart &entry) const;
-	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true) const;
+	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true, bool in_range = false) const;
 	// 待ちが明ければ o へ使える技が1つでもあるか（#1866）。無ければ立ち止まらずに歩く。
-	bool classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const;
+	bool classic_any_usable_later(const Unit &u, const Unit &o, float lunge, int first_reached) const;
 	int pick_classic_profile(const Unit &u, const Unit &o, float lunge) const;   // −1=自分の技 −2=使える技が無い
 	int pick_skill_profile(const Unit &u, const Unit &o, float lunge, const SkillCastGate &casts) const;   // 新方式の複数の技（#1112）。同上
 	void resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,

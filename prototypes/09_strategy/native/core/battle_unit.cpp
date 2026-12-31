@@ -430,10 +430,14 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 	}
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
+		// 主技は0、原作式の追加技は1から。EX追加技しか届かなければ全て射程外。
+		int first_reached = 0;
 		bool reachable = can_attack(u, o, lunge);
 		for (size_t i = 0; !reachable && i < t.classic_alternates.size(); i++) {
+			++first_reached;
 			reachable = can_attack(u, o, lunge, false, t.classic_alternates[i]);
 		}
+		if (!reachable) ++first_reached;
 		for (size_t i = 0; !reachable && i < t.skill_alternates.size(); i++) {
 			const int alt = t.skill_alternates[i];
 			reachable = can_attack(u, o, profile_lunge(u, types[alt]), false, alt);
@@ -441,7 +445,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 		// 原作式の技（#1866）：届く技があっても、待ちが明けても使えない技ばかり（体力が半分を切るまでの必殺技、
 		// 魔力が足りない技、range_min より近いなど）なら、届かないのと同じに歩く。原作は一覧の先頭から使える技を探し、
 		// 無ければ技を使わずに動く（解析資料 §2・§5.1）。今までは、届くとみなして立ち止まり続けていた。
-		if (reachable && t.classic_skill >= 0 && !classic_any_usable_later(u, o, lunge)) reachable = false;
+		if (reachable && t.classic_skill >= 0 && !classic_any_usable_later(u, o, lunge, first_reached)) reachable = false;
 		if (reachable) {
 			// 旧方式は、技を使える（待ちが明けた）回ごとに gun_delay の残りを減らす（#1824、仮。新方式は行動の回で減らす）。
 			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty() || u.classic_wait > 0 || u.classic_slow_time > 0)) classic_gun_tick(u);
