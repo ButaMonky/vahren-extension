@@ -359,7 +359,8 @@ static bool starts_summon_chain(const ClassicBook &book, int entry) {
 
 int Battle::add_classic_skill(int entry_part) {
 	if (entry_part < 0 || entry_part >= (int)classic_book.parts.size()) return -1;
-	classic_book.skills.push_back({entry_part, starts_summon_chain(classic_book, entry_part)});
+	classic_book.skills.push_back({entry_part, starts_summon_chain(classic_book, entry_part),
+			classic_book.parts[entry_part].func == CLASSIC_HEAL});
 	return (int)classic_book.skills.size() - 1;
 }
 
@@ -683,7 +684,7 @@ bool support_in_range(const ClassicPart &heal, float distance) {
 
 // 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
 // （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
-bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready, bool in_range) const {
+bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready, bool in_range, AttackScan *scan) const {
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && (!ready || skill_ready(u));
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
@@ -698,6 +699,8 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	if (entry.func == CLASSIC_HEAL) {
 		if (!special_allowed(u, nullptr, t, entry)) return false;
 		// 単一能力の強化はHPの減少を必要としない。
+		if (scan && scan->ally_skill == t.classic_skill) return scan->has_ally;
+		if (scan) { scan->ally_skill = t.classic_skill; scan->has_ally = false; }
 		const Vec2 origin = u.pos * CLASSIC_PX;
 		for (const Unit &ally : units) {
 			if (!ally.alive || ally.fixed || ally.team != u.team) continue;
@@ -718,13 +721,19 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 			} else if (ally.hp >= ally.max_hp || (entry.stat <= STAT_HP && !entry.allfunc && distance < entry.random_space_min)) {
 				continue;
 			}
+			if (scan) scan->has_ally = true;
 			return true;
 		}
 		return false;
 	}
 	// 自分の技（profile < 0）も届く距離を見る（#1815：ほかの技だけが届くときに、届かない自分の技を撃っていた）。
-	if (!in_range && !can_attack(u, o, lunge, false, profile)) return false;
-	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
+	if (!in_range && !can_attack(u, o, lunge, false, profile, scan)) return false;
+	float distance = 0;
+	if (t.classic_range_min > 0.0f || (entry.func == CLASSIC_SUMMON && t.classic_check > 0.0f)) {
+		// Keep pixel-space rounding separate from tile distance.
+		distance = scan && scan->pixel_target == o.id ? scan->pixels : (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
+		if (scan) { scan->pixel_target = o.id; scan->pixels = distance; }
+	}
 	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
 	if (!special_allowed(u, &o, t, entry)) return false;
 	if (entry.func == CLASSIC_SUMMON) {
@@ -734,17 +743,17 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	return true;
 }
 
-bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge, int first_reached) const {
+bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge, int first_reached, AttackScan *scan) const {
 	// 直前の移動判断で、最初に届いた技までの射程だけ確定済み。
 	// 回復は味方を探す。原作式の定義がない主技も元の判定を通す。
 	const auto usable = [&](int profile, int index) {
 		if (index < first_reached) {
 			const int k = types[profile < 0 ? u.type : profile].classic_skill;
 			if (k >= 0 && k < (int)classic_book.skills.size() &&
-					classic_book.parts[classic_book.skills[k].entry].func != CLASSIC_HEAL)
+					!classic_book.skills[k].targets_ally)
 				return false;
 		}
-		return classic_choice_usable(u, o, profile, lunge, false, index == first_reached);
+		return classic_choice_usable(u, o, profile, lunge, false, index == first_reached, scan);
 	};
 	if (usable(-1, 0)) return true;
 	int index = 0;

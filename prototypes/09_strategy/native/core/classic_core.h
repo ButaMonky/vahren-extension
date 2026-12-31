@@ -208,6 +208,7 @@ inline bool classic_chain_clock_shape(const ClassicPart &p) {
 struct ClassicSkillDef {
 	int entry = -1;                // ClassicBook::parts の添字
 	bool summon_chain = false;     // 入口が演出で、後続から召喚する必殺技
+	bool targets_ally = false;     // 入口の種類は結線に依存しない
 	mutable int linked_limit = 0;  // 登録済みの連鎖表だけから決まる上限のキャッシュ
 };
 

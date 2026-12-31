@@ -30,10 +30,12 @@ bool Battle::can_aim_at(const Unit &source, Vec2 point, int profile) const {
 	return source.pos.distance_to(point) - source.radius <= reach;
 }
 
-bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool current_height, int profile) const {
+bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool current_height, int profile, AttackScan *scan) const {
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	if (t.instant_beam.width > 0) return beam_reaches(u, t, o.pos, o.radius);
-	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
+	const float distance = scan && scan->range_target == o.id ? scan->range : u.pos.distance_to(o.pos);
+	if (scan) { scan->range_target = o.id; scan->range = distance; }
+	float gap = distance - u.radius - o.radius;
 	const int dh = current_height ? floor_h(u, cidx(u.pos)) - floor_h(o, cidx(o.pos)) : u.h - o.h;
 	float reach = t.reach + u.m_range + reach_bonus;
 	if (t.ranged) {
