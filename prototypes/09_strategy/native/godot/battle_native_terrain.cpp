@@ -210,3 +210,34 @@ void BattleNative::set_layer_cells(int mt, const PackedInt32Array &cells, const 
 	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
 	battle.set_layer_cells(mt, cl, w, c, sp);
 }
+
+// 同じ地形変更の中で門・射線・橋下の候補を一度だけ分類。状態と高さは従来の処理で確定する。
+// 空になった場合も送信側で以前の値を消すため、各用途の配列は必ず返す。
+Array BattleNative::object_grid_candidates(const Array &objects) const {
+	const Variant key("def"), gate("gate"), shots("blocks_shots"), cover("cover"), under("under");
+	const Variant states("states"), broken("broken");
+	Array gates, walls, decks;
+	for (int i = 0; i < objects.size(); ++i) {
+		const Variant &item = objects[i];
+		const Dictionary ob = item;
+		const Dictionary def = ob[key];
+		if (def.has(gate)) gates.append(item);
+		bool wall = def.has(shots) || def.has(cover);
+		bool deck = def.has(under);
+		if (def.has(states)) {
+			// 定義の states は壊れる前の状態にも効く。全て元の判定に任せる。
+			wall = deck = true;
+		} else if (def.has(broken) && def[broken].get_type() == Variant::DICTIONARY) {
+			const Dictionary after = def[broken];
+			wall = wall || after.has(shots) || after.has(cover);
+			deck = deck || after.has(under);
+		}
+		if (wall) walls.append(item);
+		if (deck) decks.append(item);
+	}
+	Array result;
+	result.append(gates);
+	result.append(walls);
+	result.append(decks);
+	return result;
+}

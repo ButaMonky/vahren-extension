@@ -63,9 +63,9 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			int i = head[gy * W + gx];
 			while (i >= 0) {
 				const Unit &o = units[i];
-				if (enemy_candidate(u, o, needs_live)) {
+				if (o.team != u.team) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
-					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
+					if ((d < best_d || (d == best_d && best >= 0 && o.id < best)) && enemy_candidate(u, o, needs_live)) {
 						best_d = d;
 						best = o.id;
 					}
@@ -434,24 +434,32 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 	}
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
-		bool reachable = can_attack(u, o, lunge);
+		// 主技は0、原作式の追加技は1から。EX追加技しか届かなければ全て射程外。
+		AttackScan decision;
+		int first_reached = 0;
+		bool reachable = can_attack(u, o, lunge, false, -1, &decision);
 		for (size_t i = 0; !reachable && i < t.classic_alternates.size(); i++) {
-			reachable = can_attack(u, o, lunge, false, t.classic_alternates[i]);
+			++first_reached;
+			reachable = can_attack(u, o, lunge, false, t.classic_alternates[i], &decision);
 		}
+		if (!reachable) ++first_reached;
 		for (size_t i = 0; !reachable && i < t.skill_alternates.size(); i++) {
 			const int alt = t.skill_alternates[i];
-			reachable = can_attack(u, o, profile_lunge(u, types[alt]), false, alt);
+			reachable = can_attack(u, o, profile_lunge(u, types[alt]), false, alt, &decision);
 		}
 		// 原作式の技（#1866）：届く技があっても、待ちが明けても使えない技ばかり（体力が半分を切るまでの必殺技、
 		// 魔力が足りない技、range_min より近いなど）なら、届かないのと同じに歩く。原作は一覧の先頭から使える技を探し、
 		// 無ければ技を使わずに動く（解析資料 §2・§5.1）。今までは、届くとみなして立ち止まり続けていた。
-		if (reachable && t.classic_skill >= 0 && !classic_any_usable_later(u, o, lunge)) reachable = false;
+		if (reachable && t.classic_skill >= 0 && !classic_any_usable_later(u, o, lunge, first_reached, &decision)) reachable = false;
 		if (reachable) {
 			// 旧方式は、技を使える（待ちが明けた）回ごとに gun_delay の残りを減らす（#1824、仮。新方式は行動の回で減らす）。
 			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty() || u.classic_wait > 0 || u.classic_slow_time > 0)) classic_gun_tick(u);
 			// 新方式のほかの技（#1112）を持つ人は、作者の条件を技ごとに聞く（pick_skill_profile）。
-			if (t.skill_alternates.empty() && skill_ready(u) && !casts.permits(u, &o, tick)) {
-				return;
+			const bool ready = rules.vt.enabled ? vt_border_reached(u.vt_skill_gauge) : u.cooldown <= 0.0f;
+			if (t.skill_alternates.empty() && ready && (!rules.vt.enabled || vt_mp_enough(u, -1))) {
+				if (!casts.permits(u, &o, tick)) return;
+				// A custom condition may have changed the state. Do not reuse earlier answers.
+				if (casts.enabled) decision = AttackScan{};
 			}
 			// 動き方 classic（#1813）：技を使わなかった刻みに歩くかを見るため、使う前の値を覚えておく。
 			const float cooldown_before = u.cooldown, gauge_before = u.vt_skill_gauge;
@@ -461,7 +469,9 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 			}
 			if (!t.classic_alternates.empty()) {
 				// 1人に複数の技（#1797）：自動での召喚優先を含む選択は battle_attack_ai.cpp。
-				const int chosen = pick_classic_profile(u, o, lunge);
+				// ゲージ不足ならMP待ちを含むどの候補も選べない。先制と突撃は既に判定済み。
+				// 兵0は試験用の拒否理由を残すため、従来どおり各技を調べる。
+				const int chosen = (ready || u.id == 0) ? pick_classic_profile(u, o, lunge, &decision) : -2;
 				const UnitType &chosen_type = types[chosen < 0 ? u.type : chosen];
 				if (chosen == -2) {
 					// 使える技が無い。旧方式は、この回を使ったことにして待つ（gun_delay の残りが毎刻み減らないように。#1824）。

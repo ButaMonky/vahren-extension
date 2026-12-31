@@ -329,6 +329,9 @@ bool Battle::set_classic_part_next(int part, int list, const std::vector<int> &n
 	for (int n : next) {
 		if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 	}
+	// The new edges passed the bounds check. Only a reference to a transient
+	// Lua part could become dangling after restart or checkpoint restoration.
+	if (part < checked_parts && !classic_lua_parts.empty()) checked_parts = part;
 	classic_book.parts[part].list(list) = next;
 	return true;
 }
@@ -359,20 +362,26 @@ static bool starts_summon_chain(const ClassicBook &book, int entry) {
 
 int Battle::add_classic_skill(int entry_part) {
 	if (entry_part < 0 || entry_part >= (int)classic_book.parts.size()) return -1;
-	classic_book.skills.push_back({entry_part, starts_summon_chain(classic_book, entry_part)});
+	classic_book.skills.push_back({entry_part, starts_summon_chain(classic_book, entry_part),
+			classic_book.parts[entry_part].func == CLASSIC_HEAL});
 	return (int)classic_book.skills.size() - 1;
 }
 
 bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px) {
 	if (type < 0 || type >= (int)types.size() || skill < -1 || skill >= (int)classic_book.skills.size()) return false;
 	// 部品の next が範囲の外を指していたら登録しない（読み込む側の誤り）。
-	for (const ClassicPart &p : classic_book.parts) {
+	// Only append operations and validated rewiring can change the fixed graph.
+	// Do not advance the prefix on error, or while temporary parts are present.
+	const int count = int(classic_book.parts.size());
+	for (int part = checked_parts; part < count; ++part) {
+		const ClassicPart &p = classic_book.parts[part];
 		for (int i = 0; i < CLASSIC_PART_LISTS; i++) {
 			for (int n : p.list(i)) {
-				if (n < 0 || n >= (int)classic_book.parts.size()) return false;
+				if (n < 0 || n >= count) return false;
 			}
 		}
 	}
+	if (classic_lua_parts.empty()) checked_parts = count;
 	UnitType &t = types[type];
 	t.classic_skill = skill;
 	t.classic_range_min = std::max(0.0f, range_min_px);
@@ -625,12 +634,11 @@ bool Battle::classic_heals(const UnitType &t) const {
 }
 
 // 複数の技（#1797）：この技の型（profile、−1 なら自分の型）で、今 o へ使えるか。
-// 通常の治療候補（原作 0x599310 と 0x5994A0〜580）。HPや軍全体の需要と別に、
-// 状態ゲージが0ちょうどの者も選ぶ。all はいずれか1つが条件を満たせばよい。
-static bool needs_cure(const Unit &ally, int stat) {
-	if (stat == HEAL_STAT_ALL)
-		return std::any_of(ally.vt_status.begin(), ally.vt_status.end(), [](float value) { return value <= 0.0f; });
-	return stat >= HEAL_STAT_STATUS && stat < HEAL_STAT_ALL && ally.vt_status[stat - HEAL_STAT_STATUS] <= 0.0f;
+// 単体治療は状態異常の発生条件と同じ負の値だけ。全体技は既存の0を含む判定を維持。
+static bool needs_cure(const Unit &ally, int stat, bool area) {
+	const auto active = [area](float v) { return area ? v <= 0.0f : v < 0.0f; };
+	if (stat == HEAL_STAT_ALL) return std::any_of(ally.vt_status.begin(), ally.vt_status.end(), active);
+	return stat >= HEAL_STAT_STATUS && stat < HEAL_STAT_ALL && active(ally.vt_status[stat - HEAL_STAT_STATUS]);
 }
 
 // 魔力の回復の候補（原作 0x599360：魔力 < 最大魔力）。最大魔力が 0 以下の兵は割合を出せないので外す（原作の挙動は未確認）。
@@ -640,17 +648,51 @@ static bool needs_mp(const Unit &ally, float max_mp, bool vt_enabled) {
 	return vt_enabled && max_mp > 0.0f && ally.vt_mp < max_mp;
 }
 
-// 候補が5人以上のときだけ、先頭4人を混ぜる（原作 0x57F84B → 0x54A7B0：k = 2, 3, 4 ごとに乱数で選んだ場所と入れ替える）。
-//   原作は rand15 % k、ここは Ex の乱数（rng）。4人以下なら乱数を使わない。
-template <typename T>
-static void shuffle_top4(std::vector<T> &list, Rng &rng) {
-	if (list.size() <= 4) return;
-	for (int k = 2; k <= 4; ++k) std::swap(list[k - 1], list[std::min(k - 1, (int)(rng.randf() * k))]);
+// 単体支援の安定順は、全候補の上位4人と射程内の最上位だけで決まる。
+// 上位全員が射程外なら、並べ替え後に5人目以降を探す結果は後者と同じ。
+// 同点では先に調べた兵を残す。割合は昇順、能力値は符号を反転して降順。
+namespace {
+struct SupportPick {
+	struct Entry {
+		Unit *unit;
+		float rank, distance;
+		bool in_range;
+		bool before(const Entry &other) const {
+			return rank == other.rank ? distance < other.distance : rank < other.rank;
+		}
+	};
+	Entry top[4], fallback{};
+	int count = 0;
+
+	void add(Unit &ally, float rank, float distance, bool in_range) {
+		const Entry entry{&ally, rank, distance, in_range};
+		if (in_range && (!fallback.unit || entry.before(fallback))) fallback = entry;
+		int i = std::min(count++, 4);
+		while (i > 0 && entry.before(top[i - 1])) {
+			if (i < 4) top[i] = top[i - 1];
+			--i;
+		}
+		if (i < 4) top[i] = entry;
+	}
+
+	Unit *pick(Rng &rng) {
+		// 0x57F84B。射程外も含めて5人以上のときだけ従来どおり乱数を3回使う。
+		if (count > 4) {
+			for (int k = 2; k <= 4; ++k) std::swap(top[k - 1], top[std::min(k - 1, (int)(rng.randf() * k))]);
+		}
+		for (int i = 0; i < std::min(count, 4); ++i) if (top[i].in_range) return top[i].unit;
+		return fallback.unit;
+	}
+};
+
+bool support_in_range(const ClassicPart &heal, float distance) {
+	return !(distance < heal.random_space_min || (heal.range > 0.0f) && distance > heal.range);
 }
+} // namespace
 
 // 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
 // （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
-bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready) const {
+bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready, bool in_range, AttackScan *scan) const {
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && (!ready || skill_ready(u));
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
@@ -665,30 +707,41 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	if (entry.func == CLASSIC_HEAL) {
 		if (!special_allowed(u, nullptr, t, entry)) return false;
 		// 単一能力の強化はHPの減少を必要としない。
+		if (scan && scan->ally_skill == t.classic_skill) return scan->has_ally;
+		if (scan) { scan->ally_skill = t.classic_skill; scan->has_ally = false; }
 		const Vec2 origin = u.pos * CLASSIC_PX;
 		for (const Unit &ally : units) {
 			if (!ally.alive || ally.fixed || ally.team != u.team) continue;
+			// 射程外なら強化上限や状態の照会は不要。判定距離は従来の式のまま。
+			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+			if (!(entry.range <= 0.0f || distance <= entry.range)) continue;
 			if (entry.stat >= STAT_ATTACK && entry.stat < STAT_COUNT) {
-				if (!classic_buff_target(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+				if (!classic_buff_target(ally, entry.stat) || distance < entry.random_space_min) continue;
 				if (entry.stat == STAT_MOVE && entry.range == 0 && ally.id != u.id) continue;
 			} else if (entry.stat >= HEAL_STAT_STATUS && entry.stat <= HEAL_STAT_ALL) {
-				if (!needs_cure(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+				if (!needs_cure(ally, entry.stat, entry.allfunc) || distance < entry.random_space_min) continue;
 			} else if ((entry.stat == STAT_MP || entry.stat <= STAT_HP) && classic_support_applies(u)) {
 				// 回復役の原作の選び方（#2425 ⑥）：魔力は魔力の足りない人（0x599360）、体力は戻せる残り（heal_max）が
 				//   ある傷ついた人（0x599330）。距離は random_space_min 以上（classic_support_pick と同じ）。
 				if (entry.stat == STAT_MP ? !needs_mp(ally, types[ally.type].vt.mp, rules.vt.enabled)
 						: (ally.hp >= ally.max_hp || classic_heal_room(ally) <= 0.0f)) continue;
-				if (origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
-			} else if (ally.hp >= ally.max_hp) {
+				if (distance < entry.random_space_min) continue;
+			} else if (ally.hp >= ally.max_hp || (entry.stat <= STAT_HP && !entry.allfunc && distance < entry.random_space_min)) {
 				continue;
 			}
-			if (entry.range <= 0.0f || origin.distance_to(ally.pos * CLASSIC_PX) <= entry.range) return true;
+			if (scan) scan->has_ally = true;
+			return true;
 		}
 		return false;
 	}
 	// 自分の技（profile < 0）も届く距離を見る（#1815：ほかの技だけが届くときに、届かない自分の技を撃っていた）。
-	if (!can_attack(u, o, lunge, false, profile)) return false;
-	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
+	if (!in_range && !can_attack(u, o, lunge, false, profile, scan)) return false;
+	float distance = 0;
+	if (t.classic_range_min > 0.0f || (entry.func == CLASSIC_SUMMON && t.classic_check > 0.0f)) {
+		// Keep pixel-space rounding separate from tile distance.
+		distance = scan && scan->pixel_target == o.id ? scan->pixels : (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
+		if (scan) { scan->pixel_target = o.id; scan->pixels = distance; }
+	}
 	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
 	if (!special_allowed(u, &o, t, entry)) return false;
 	if (entry.func == CLASSIC_SUMMON) {
@@ -698,10 +751,22 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	return true;
 }
 
-bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const {
-	if (classic_choice_usable(u, o, -1, lunge, false)) return true;
+bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge, int first_reached, AttackScan *scan) const {
+	// 直前の移動判断で、最初に届いた技までの射程だけ確定済み。
+	// 回復は味方を探す。原作式の定義がない主技も元の判定を通す。
+	const auto usable = [&](int profile, int index) {
+		if (index < first_reached) {
+			const int k = types[profile < 0 ? u.type : profile].classic_skill;
+			if (k >= 0 && k < (int)classic_book.skills.size() &&
+					!classic_book.skills[k].targets_ally)
+				return false;
+		}
+		return classic_choice_usable(u, o, profile, lunge, false, index == first_reached, scan);
+	};
+	if (usable(-1, 0)) return true;
+	int index = 0;
 	for (int alt : types[u.type].classic_alternates) {
-		if (classic_choice_usable(u, o, alt, lunge, false)) return true;
+		if (usable(alt, ++index)) return true;
 	}
 	return false;
 }
@@ -763,29 +828,23 @@ const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
 
 // 通常支援（研究 REF_BATTLE_AI_MORALE §O/P）。能力ごとの上限は
 // add_stat_bonus と同じ丸め。満HPも強化できる。移動力も同じ単位に戻して判定。
-bool Battle::classic_buff_target(const Unit &ally, int stat) const {
+static bool buff_value(const Battle &battle, const Unit &ally, const UnitType &type, int stat, float &value) {
 	if (stat < STAT_ATTACK || stat >= STAT_COUNT) return false;
-	const auto &type = types[ally.type];
 	const int pct = type.vt.stat_max_pct[stat];
 	if (pct <= 0) return false;
-	const float base = combat().base_stat(*this, ally, type, stat);
+	const float base = battle.combat().base_stat(battle, ally, type, stat);
 	const float scale = stat == STAT_MOVE ? type.vt.classic_move_scale : 1.0f;
 	const double points = stat == STAT_MOVE ? std::round((double)base / scale) : (double)base;
-	return unit_stat(ally, type, stat) < (float)std::floor(points * pct * 0.01 + 0.5) * scale;
+	value = battle.combat().stat(battle, ally, type, stat);
+	return value < (float)std::floor(points * pct * 0.01 + 0.5) * scale;
 }
 
-// ===== 回復役の原作の選び方（rules.vt.classic_support_ai、#2425 ⑥）=====
-// 原作（研究 REF_BATTLE_AI_MORALE §O・§P）は、1人を選ぶ回復の技で次の順に相手を決める：
-//   1. 技の種類（attr）ごとに候補を絞る：体力は「体力 < 最大 かつ 戻せる残り（+0xD8）> 0」、魔力は「魔力 < 最大」、
-//      状態の治療は「その状態の値 ≤ 0（0 ちょうども入る）」、all は 7 つのどれかが ≤ 0。
-//   2. 並べる：体力・魔力は割合の低い順（同じなら近い順）、状態の治療は近い順。
-//   3. 候補が5人以上なら先頭4人を混ぜる（いちばん傷ついた人が毎回選ばれるとは限らない）。
-//   4. 並びの先頭から、距離が random_space_min 以上・range 以下（両端を含む）の最初の1人を選ぶ。
-//      先頭4人が届かなくても、その後ろを調べる。
-// 能力強化（attack など）は「今の値の大きい順」で、すでに resolve_classic_heal にある（off でも同じ）。
+bool Battle::classic_buff_target(const Unit &ally, int stat) const {
+	float value;
+	return buff_value(*this, ally, types[ally.type], stat, value);
+}
 
-// 動き方 classic の CPU の部隊の兵だけ。人が操作する部隊（auto_team でない陣営・manual）には使わない
-//   （原作のこの選び方が人の部隊にも効くかは資料で確かめられていない。人の部隊は今までどおり）。
+// 原作式CPUだけに適用する回復上限と魔力選択の条件。
 bool Battle::classic_support_applies(const Unit &caster) const {
 	if (!rules.vt.classic_support_ai || caster.squad < 0 || caster.squad >= (int)squads.size()) return false;
 	const Squad &sq = squads[caster.squad];
@@ -799,39 +858,41 @@ float Battle::classic_heal_room(const Unit &u) const {
 	return limit - u.classic_suck_used;
 }
 
+// 自動の単体HP回復と治療は、届く味方のうち残りHPの割合が低い順。
+// 同率なら近い順、さらに同じなら兵番号順。魔力回復は従来の抽選を維持。
 Unit *Battle::classic_support_pick(const Unit &caster, const ClassicPart &heal) {
-	struct Candidate { Unit *unit; float rate; float distance; };
+	SupportPick selection;
 	const Vec2 origin = caster.pos * CLASSIC_PX;
 	const bool hp = heal.stat <= STAT_HP, mp = heal.stat == STAT_MP;
-	std::vector<Candidate> list;
+	const bool cap = hp && classic_support_applies(caster);
+	Unit *best = nullptr;
+	double best_rate = 0;
+	float best_distance = 0;
 	for (Unit &ally : units) {
 		if (!ally.alive || ally.fixed || ally.team != caster.team) continue;
-		float rate = 0.0f;
 		if (hp) {
-			if (ally.hp >= ally.max_hp || classic_heal_room(ally) <= 0.0f) continue;
-			rate = ally.hp / std::max(1.0f, ally.max_hp);
+			if (ally.hp >= ally.max_hp || (cap && classic_heal_room(ally) <= 0.0f)) continue;
 		} else if (mp) {
 			if (!needs_mp(ally, types[ally.type].vt.mp, rules.vt.enabled)) continue;
-			rate = ally.vt_mp / types[ally.type].vt.mp;
-		} else if (!needs_cure(ally, heal.stat)) {
+		} else if (!needs_cure(ally, heal.stat, false)) continue;
+		const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+		const bool in_range = support_in_range(heal, distance);
+		if (!mp && (!in_range || ally.max_hp <= 0)) continue;
+		if (mp) {
+			selection.add(ally, ally.vt_mp / types[ally.type].vt.mp, distance, in_range);
 			continue;
 		}
-		list.push_back({&ally, rate, origin.distance_to(ally.pos * CLASSIC_PX)});
+		const double rate = double(ally.hp) / ally.max_hp;
+		if (!best || rate < best_rate || (rate == best_rate &&
+				(distance < best_distance || (distance == best_distance && ally.id < best->id)))) {
+			best = &ally;
+			best_rate = rate;
+			best_distance = distance;
+		}
 	}
-	// 割合の低い順（状態の治療は割合を使わないので全員 0 → 近い順）。同じなら近い順、それも同じなら番号の順。
-	std::stable_sort(list.begin(), list.end(), [](const Candidate &a, const Candidate &b) {
-		return a.rate == b.rate ? a.distance < b.distance : a.rate < b.rate;
-	});
-	shuffle_top4(list, rng);
-	for (const Candidate &c : list) {
-		if (c.distance < heal.random_space_min || (heal.range > 0.0f && c.distance > heal.range)) continue;
-		return c.unit;
-	}
-	return nullptr;
+	return mp ? selection.pick(rng) : best;
 }
 
-// HP回復は従来の損失量順（rules.vt.classic_support_ai が効く CPU の兵は上の classic_support_pick）。
-// 単一能力の強化は現在値順で、距離は混ぜた後に判定。
 void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 		const SkillCastGate &casts) {
 	if (classic_gun_waiting(caster, type)) return;   // gun_delay の待ち（#1824）
@@ -846,12 +907,9 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	std::vector<Unit *> chosen;
 	Unit *best = nullptr;
 	float best_loss = 0, best_distance = 0;
-	// 回復役の原作の選び方（rules.vt.classic_support_ai、#2425 ⑥）。能力強化は下の今までの処理が原作どおり。
-	//   なお引数の wounded（傷ついた味方の一覧）は、この新しい経路（classic_ai）では使わない。一番下の今までの処理だけが使う。
-	//   使うのは体力・魔力・状態の治療だけ（表に無い名前・add2 の並びは今までどおり）。
-	const bool classic_ai = classic_support_applies(caster) &&
-			(heal.stat <= STAT_HP || heal.stat == STAT_MP || (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL));
-	if (classic_ai && !heal.allfunc) {
+	const bool classic_ai = classic_support_applies(caster);
+	const bool cure = heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL;
+	if (!heal.allfunc && (heal.stat <= STAT_HP || cure || (classic_ai && heal.stat == STAT_MP))) {
 		best = classic_support_pick(caster, heal);
 	} else if (classic_ai && (heal.stat == STAT_MP || heal.stat <= STAT_HP)) {
 		// 全体の回復（原作 0x57FC90）：距離が random_space_min 以上・range 以下（両端を含む）の候補全員。
@@ -865,30 +923,24 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 			chosen.push_back(&ally);
 		}
 	} else if (heal.stat >= STAT_ATTACK && heal.stat < STAT_COUNT) {
-		struct Candidate { Unit *unit; float value; float distance; };
-		std::vector<Candidate> candidates;
+		SupportPick selection;
 		for (Unit &ally : units) {
-			if (!ally.alive || ally.fixed || ally.team != caster.team || !classic_buff_target(ally, heal.stat)) continue;
-			// 移動力の自己強化は射程0（原作 0x57F8C0〜901）。遠い高移動力の味方には渡さない。
+			if (!ally.alive || ally.fixed || ally.team != caster.team) continue;
 			if (heal.stat == STAT_MOVE && heal.range == 0 && ally.id != caster.id) continue;
-			candidates.push_back({&ally, unit_stat(ally, types[ally.type], heal.stat), origin.distance_to(ally.pos * CLASSIC_PX)});
+			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+			const bool in_range = support_in_range(heal, distance);
+			// 単体技は射程外の候補も上位4人の抽選に必要。全体技だけ先に除く。
+			if (heal.allfunc && !in_range) continue;
+			float value;
+			if (!buff_value(*this, ally, types[ally.type], heal.stat, value)) continue;
+			if (heal.allfunc) chosen.push_back(&ally);
+			else selection.add(ally, -value, distance, in_range);
 		}
-		if (!heal.allfunc) {
-			std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) {
-				return a.value == b.value ? a.distance < b.distance : a.value > b.value;
-			});
-			// 0x57F84B。候補が5人以上の時だけ先頭4人を混ぜる。乱数はExの系列を使う。
-			shuffle_top4(candidates, rng);
-		}
-		for (const auto &c : candidates) {
-			if (c.distance < heal.random_space_min || (heal.range > 0 && c.distance > heal.range)) continue;
-			chosen.push_back(c.unit);
-			if (!heal.allfunc) break;
-		}
+		if (!heal.allfunc) best = selection.pick(rng);
 	} else if (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL) {
 		// 状態治療は距離の近い順。負傷リストにいない満HPの味方も対象。
 		for (Unit &ally : units) {
-			if (!ally.alive || ally.fixed || ally.team != caster.team || !needs_cure(ally, heal.stat)) continue;
+			if (!ally.alive || ally.fixed || ally.team != caster.team || !needs_cure(ally, heal.stat, heal.allfunc)) continue;
 			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
 			if (distance < heal.random_space_min || (heal.range > 0 && distance > heal.range)) continue;
 			if (heal.allfunc) chosen.push_back(&ally);

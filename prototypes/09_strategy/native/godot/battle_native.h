@@ -85,6 +85,7 @@ public:
 	bool set_unit_type_skill_alternates(int type, PackedInt32Array profiles);
 	bool set_unit_type_classic_charge(int type, int profile, PackedInt32Array consti);
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
+	Array get_classic_visual_frame() const;
 	PackedFloat32Array get_classic_shots() const;
 	Dictionary get_classic_hitbox_axes() const;
 	Dictionary get_classic_visual_frames(const PackedInt32Array &parts) const;
@@ -205,6 +206,7 @@ public:
 		for (size_t i = 0; i < battle.units.size(); i++) w[i] = battle.units[i].lv;
 		return a;
 	}
+	Array object_grid_candidates(const Array &objects) const;
 	void set_gate_cells(const PackedInt32Array &cells, const PackedInt32Array &teams) {
 		std::vector<int> c(cells.size()), t(teams.size());
 		for (int i = 0; i < cells.size(); i++) c[i] = cells[i];

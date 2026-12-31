@@ -1,4 +1,5 @@
 #include "terrain_native.h"
+#include "shot_batch.h"
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/callable.hpp>
 #include <cstring>
@@ -9,9 +10,84 @@
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 
+#include <algorithm>
 using namespace godot;
 
+// 浮いた弾の影だけが続く先頭区間を元の順で処理。地面に描く画像や未確定の部品で止める。
+int TerrainNative::draw_shadow_run(const RID &item, const PackedInt32Array &rows, const PackedFloat32Array &shots,
+			const PackedFloat32Array &looks, const Dictionary &styles, Vector2 off, Vector3 scale, Rect2 cull, double minimum) const {
+	if (!item.is_valid()) return 0;
+	auto *rs = RenderingServer::get_singleton();
+	const int32_t *ids = rows.ptr();
+	const float *data = shots.ptr(), *appearance = looks.ptr();
+	int last = -1;
+	double ring = 0.0;
+	bool transformed = false;
+	int n = 0;
+	for (; n < rows.size(); ++n) {
+		const int i = ids[n];
+		if (i < 0 || i >= shots.size()/8 || i >= looks.size()/4) break;
+		const float *v = data + size_t(i)*8;
+		const float *a = appearance + size_t(i)*4;
+		if (!(v[0] >= 0 && v[0] < 2147483648.0f && a[0] > minimum)) break;
+		const int part = int(v[0]);
+		if (last != part) {
+			const Variant value = styles.get(part, Variant());
+			if (value.get_type() != Variant::DICTIONARY) break;
+			const Dictionary style = value;
+			if (bool(style.get("ground", true)) ||
+					(bool(style.get("ground_layer", true)) && !bool(style.get("bright", false)))) break;
+			if (!style.has("ring_radius")) break;
+			ring = double(style["ring_radius"]);
+			last = part;
+		}
+		// ground_at は floor 後に int に変換する。非数・範囲外ならここで止める。
+		if (!(v[1] >= -2147483648.0f && v[1] < 2147483648.0f &&
+				v[2] >= -2147483648.0f && v[2] < 2147483648.0f)) break;
+		const double x = v[1], y = v[2], h = ground_at(v[1], v[2]);
+		const Vector2 foot = Vector2((x-y)*scale.x, (x+y)*scale.y - h*scale.z) + off;
+		const double reach = std::max(std::abs(double(v[5])), std::abs(double(v[6]))) * 0.5;
+		if (!cull.grow(48.0 + a[0] + reach + ring).has_point(foot)) continue;
+		const double alpha = std::clamp(a[1]/255.0, 0.0, 1.0);
+		const double radius = std::clamp(std::max(v[5],v[6])*0.4, 3.0, 24.0);
+		rs->canvas_item_add_set_transform(item, Transform2D(Vector2(1,0), Vector2(0,0.5), foot));
+		rs->canvas_item_add_circle(item, Vector2(), radius, Color(0,0,0,0.28*alpha));
+		transformed = true;
+	}
+	if (transformed) rs->canvas_item_add_set_transform(item, Transform2D());
+	return n;
+}
+
+
+
+// 8項目ごとの並びを検査してから送る。失敗時は呼び出し元が従来の描画を行う。
+int TerrainNative::draw_image_run(const RID &item, const Array &images) const {
+	if (!item.is_valid() || images.size() % 8) return -1;
+	const Variant::Type types[] = {Variant::RID, Variant::RECT2, Variant::VECTOR2, Variant::VECTOR2,
+			Variant::FLOAT, Variant::COLOR, Variant::BOOL, Variant::OBJECT};
+	for (int i = 0; i < images.size(); ++i) if (images[i].get_type() != types[i % 8]) return -1;
+	for (int i = 0; i < images.size(); i += 8) {
+		const Rect2 src = images[i+1];
+		if (!RID(images[i]).is_valid() || !src.position.is_finite() || !src.size.is_finite() ||
+				!Vector2(images[i+2]).is_finite() || !Vector2(images[i+3]).is_finite() ||
+				!std::isfinite(double(images[i+4]))) return -1;
+	}
+	ShotBatch batch(item, &shot_gpu);
+	for (int i = 0; i < images.size(); i += 8)
+	{
+		if (Rect2(images[i+1]).get_area() > 0) shot_gpu.remember(images[i+7]);
+		batch.append(images[i], images[i+1], images[i+2], images[i+3], images[i+4], images[i+5], images[i+6]);
+	}
+	return batch.flush();
+}
+
 void TerrainNative::_bind_methods() {
+	ClassDB::bind_static_method("TerrainNative",D_METHOD("shot_coverage","image"), &ShotGpu::coverage);
+	ClassDB::bind_method(D_METHOD("begin_gpu_images","item","enabled"), &TerrainNative::begin_gpu_images);
+	ClassDB::bind_method(D_METHOD("gpu_texture","texture"), &TerrainNative::gpu_texture);
+	ClassDB::bind_method(D_METHOD("gpu_image_stats"), &TerrainNative::gpu_image_stats);
+	ClassDB::bind_method(D_METHOD("draw_shadow_run", "item", "rows", "shots", "looks", "styles", "off", "scale", "cull", "minimum"), &TerrainNative::draw_shadow_run);
+	ClassDB::bind_method(D_METHOD("draw_image_run", "item", "images"), &TerrainNative::draw_image_run);
 	ClassDB::bind_method(D_METHOD("floor_opaque", "image"), &TerrainNative::floor_opaque);
 	ClassDB::bind_method(D_METHOD("decal_block", "cells", "width", "rect", "lookup"), &TerrainNative::decal_block);
 	ClassDB::bind_method(D_METHOD("setup", "w", "h", "tw", "th", "px", "climb", "ring", "heights", "layers", "edge", "liquid", "tiles"), &TerrainNative::setup);
@@ -26,6 +102,7 @@ void TerrainNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_textures", "rids"), &TerrainNative::set_textures);
 	ClassDB::bind_method(D_METHOD("corners", "x", "y"), &TerrainNative::corners);
 	ClassDB::bind_method(D_METHOD("corners_rect", "r"), &TerrainNative::corners_rect);
+	ClassDB::bind_method(D_METHOD("compact_dense", "rows", "shots", "looks", "frames", "families", "waves", "off", "scale"), &TerrainNative::compact_dense);
 	ClassDB::bind_method(D_METHOD("ground_at", "cx", "cy"), &TerrainNative::ground_at);
 	ClassDB::bind_method(D_METHOD("screen_rect", "r", "off"), &TerrainNative::screen_rect);
 	ClassDB::bind_method(D_METHOD("waterfalls", "r", "off"), &TerrainNative::waterfalls);

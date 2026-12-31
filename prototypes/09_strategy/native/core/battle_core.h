@@ -1264,6 +1264,8 @@ private:
 	std::vector<AreaImpact> impacts;
 	std::vector<GroundField> fields;
 	std::vector<ArcShot> arcs;
+	// Fixed parts [0, checked_parts) only reference permanent parts. Not serialized.
+	int checked_parts = 0;
 	ClassicBook classic_book;             // 原作式の技の部品（登録した部品は途中保存に入れない。Lua の部品は後ろに並ぶ）
 	std::vector<ClassicLuaGraph> classic_lua_graphs;   // Lua で作った部品の組（#1496。版34で途中保存に入れる）
 	std::vector<ClassicPart> classic_lua_parts;        // classic_book.parts の後ろの Lua の部品の写し（途中保存用）
@@ -1321,6 +1323,12 @@ private:
 	bool classic_charge_dash(Unit &u, Unit &target, const UnitType &charge, const ClassicPart &entry, Vec2 d);
 	bool classic_counts_steps(const UnitType &t) const;
 	int classic_adjacent_enemy(const Unit &u) const;
+	// One actor, one action decision. Never kept across movement, attacks or ticks.
+	struct AttackScan {
+		int range_target = -1, pixel_target = -1, ally_skill = -1;
+		float range = 0, pixels = 0;
+		bool has_ally = false;
+	};
 	int classic_first_sword(const UnitType &t) const;
 	bool classic_first_check(Unit &u, const Squad &sq, const UnitType &t, bool afraid);
 	bool classic_first_fire(Unit &u, const UnitType &t, const SkillCastGate &casts);
@@ -1336,10 +1344,10 @@ private:
 	Unit *classic_support_pick(const Unit &caster, const ClassicPart &heal);
 	// ready が false なら、待ち（技の待ち時間・ゲージ・gun_delay・delay）を見ずに、魔力・届く距離などの条件だけを見る（#1866）。
 	bool special_allowed(const Unit &caster, const Unit *target, const UnitType &type, const ClassicPart &entry) const;
-	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true) const;
+	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true, bool in_range = false, AttackScan *scan = nullptr) const;
 	// 待ちが明ければ o へ使える技が1つでもあるか（#1866）。無ければ立ち止まらずに歩く。
-	bool classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const;
-	int pick_classic_profile(const Unit &u, const Unit &o, float lunge) const;   // −1=自分の技 −2=使える技が無い
+	bool classic_any_usable_later(const Unit &u, const Unit &o, float lunge, int first_reached, AttackScan *scan = nullptr) const;
+	int pick_classic_profile(const Unit &u, const Unit &o, float lunge, AttackScan *scan = nullptr) const;   // −1=自分の技 −2=使える技が無い
 	int pick_skill_profile(const Unit &u, const Unit &o, float lunge, const SkillCastGate &casts) const;   // 新方式の複数の技（#1112）。同上
 	void resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 			const SkillCastGate &casts);
@@ -1564,7 +1572,7 @@ private:
 	void resolve_fixed_strike(Unit &u);
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
-	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1) const;
+	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1, AttackScan *scan = nullptr) const;
 	float vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor);
 	float vt_strength(const Unit &u, const UnitType &t) const;
 	float vt_strength_of(const Unit &u, const VtStats &sv, bool classic = false) const;

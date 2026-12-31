@@ -182,6 +182,7 @@ var _bg_full: Node2D                 # 最初に地形を全部描く係（描�
 var _depth_full: Node2D
 var _bg_patch: PatchClip             # 地形が変わった所だけ描き直す係
 var _depth_patch: PatchClip
+var _break_depth := Rect2()
 var _patch_rect := Rect2()           # このフレームに描き直す四角（背景の絵の座標）
 var _pending_cells := {}             # まだ描き直していない、変わったマス
 var _falls_root: Node2D
@@ -460,6 +461,8 @@ class ClassicShotLayer extends Node2D:
 	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
 	var now := 0.0                        # 戦闘の時刻（秒）
 	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
+	var _visual_mask := PackedByteArray()
+	var _density := preload("res://scripts/dense_battle_fx.gd").new()
 	var _styles := {}
 	# 空の見た目は同じ更新中だけ共有。後から入る定義を次の更新で再確認する。
 	var _pending_styles := {}
@@ -486,6 +489,9 @@ class ClassicShotLayer extends Node2D:
 			if pass_node.ground:
 				pass_node.z_as_relative = false
 				pass_node.z_index = -1   # 背景（-1）の後に足すので、背景の上・ユニット（0）の下
+			if (k == 0 or k == 4) and ClassDB.class_has_method("TerrainNative", "begin_gpu_images"):
+				pass_node.gpu_images = true
+				pass_node.material = preload("res://scripts/shot_gpu.gd").material(k == 4)
 			passes.append(pass_node)
 			add_child(pass_node)
 
@@ -500,6 +506,7 @@ class ClassicShotLayer extends Node2D:
 		if fields.get("stone_cloud_owner") is String:
 			look["stone_cloud_owner"] = fields.stone_cloud_owner
 		if not fields.is_empty():
+			_density.register(part,fields,look)
 			_styles[part] = look   # 欄が分かったものだけ覚える（途中保存の後など、あとで分かる番号を光の線のまま固めない）
 		else:
 			_pending_styles[part] = look
@@ -557,6 +564,7 @@ class ClassicShotLayer extends Node2D:
 		var changed_source: bool = not is_same(_collapse_sim, sim) or map_generation != _collapse_map_generation
 		if tick < _last_tick or changed_source:
 			_styles.clear()
+			_density.clear()
 			_look_index_size = -1
 			_collapse_history.clear()
 			_collapsed_rows.clear()
@@ -569,7 +577,9 @@ class ClassicShotLayer extends Node2D:
 			return
 		var rate := float(sim.rate())
 		_pending_styles.clear()
-		var next: PackedFloat32Array = sim.native.get_classic_shots()
+		var snapshot: Array = sim.native.get_classic_visual_frame() if sim.native.has_method(&"get_classic_visual_frame") else []
+		_visual_mask = snapshot[5] if not snapshot.is_empty() else PackedByteArray()
+		var next: PackedFloat32Array = snapshot[0] if not snapshot.is_empty() else sim.native.get_classic_shots()
 		hitbox_axes = sim.native.get_classic_hitbox_axes() if not next.is_empty() and sim.native.has_method("get_classic_hitbox_axes") else {}
 		var quiet := _last_tick < 0 or tick < _last_tick or replaced_at_same_tick   # 始め・巻き戻しでは光と揺れを出さない
 		var fresh_after_switch := _last_tick < 0 and map_generation is int and int(map_generation) > 0   # #2724（下の命中の光）
@@ -580,13 +590,13 @@ class ClassicShotLayer extends Node2D:
 			shake = ClassicLooks.Shake.new()
 			_shake_frame = -1
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
-		var ids: PackedInt32Array = sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
+		var ids: PackedInt32Array = snapshot[3] if not snapshot.is_empty() else sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
 		var change := tracker.update(next, elapsed, ids)
-		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
+		looks = snapshot[1] if not snapshot.is_empty() else sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		var anime_parts: Variant = sim.get("classic_native_anime_parts")
 		_anime_activity = PackedInt32Array()
 		if anime_parts is Dictionary and not anime_parts.is_empty() and sim.native.has_method(&"get_classic_shot_activity"):
-			var activity: PackedInt32Array = sim.native.get_classic_shot_activity()
+			var activity: PackedInt32Array = snapshot[4] if not snapshot.is_empty() else sim.native.get_classic_shot_activity()
 			if activity.size() * ClassicLooks.SHOT_STRIDE == next.size():
 				_anime_activity = activity
 		var landing_parts: Variant = sim.get("classic_drop_landing_parts")
@@ -641,8 +651,9 @@ class ClassicShotLayer extends Node2D:
 			support_icons = support_icons.filter(func(icon: Dictionary) -> bool:
 				return (tick - int(icon.tick)) * ClassicLooks.original_fps / rate < 65.0)
 		shots = next
-		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
+		rays = snapshot[2] if not snapshot.is_empty() else sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
 		_group_shots(ids)
+		_density.compact(_rows,shots,looks,view,_anime_activity)
 		_decorative_queried = false
 		if not _decorative_frames.is_empty():
 			_decorative_frames.clear()
@@ -793,7 +804,20 @@ class ClassicShotLayer extends Node2D:
 
 	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
 		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
-		for i: int in _rows[layer]:
+		var gradients := preload("res://scripts/classic_visual.gd").new()
+		# 影の層には円などの命令が混在するため、通常画像の並べ替えをしない。
+		var renderer = view.renderer.get("native") if layer != 2 else null
+		if renderer != null and renderer.has_method(&"draw_image_run"):
+			gradients.image_server = renderer
+		var rows = _rows[layer]
+		var first_shadow := 0
+		if layer == 2 and ClassicLooks.shadow and rows.size() >= 16:
+			var server = view.renderer.get("native")
+			if server != null and server.has_method(&"draw_shadow_run"):
+				first_shadow = server.draw_shadow_run(canvas.get_canvas_item(), PackedInt32Array(rows), shots, looks, _styles, view.off,
+					Vector3(view.renderer._hw, view.renderer._hh, view.renderer._px), view.cull_rect, SHADOW_FROM)
+		for index in range(first_shadow, rows.size()):
+			var i: int = rows[index]
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
 			var foot_height := _foot(i)
@@ -807,6 +831,12 @@ class ClassicShotLayer extends Node2D:
 			var reach := maxf(absf(shots[k + 5]), absf(shots[k + 6])) * 0.5
 			if not view.cull_rect.grow(48.0 + z + reach + look.ring_radius).has_point(foot):
 				continue
+			var batch: bool = layer != 2 and i < _visual_mask.size() and _visual_mask[i] != 0 and look.alpha_butt != look.alpha_tip
+			var ordinary: bool = gradients.image_server != null and look.alpha_butt == look.alpha_tip
+			if not batch:
+				gradients.flush(canvas)
+			if not ordinary:
+				gradients.flush_images(canvas)
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
 			if ground and not bright and not look.ground and z > SHADOW_FROM and ClassicLooks.shadow:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
@@ -880,12 +910,22 @@ class ClassicShotLayer extends Node2D:
 				if hitbox_axes.has(i):
 					hitbox_axis = _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], hitbox_axes[i])
 				var mirror_x := bool(look.get("caster_mirror_uv", false)) and ClassicLooks.caster_mirror_for_heading(heading)
-				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age, hitbox_axis), color, look, mirror_x)
+				var angle := ClassicLooks.angle(look, screen_heading, age, hitbox_axis)
+				if ordinary:
+					gradients.image(canvas, tex, region, center, size, angle, color, look, mirror_x)
+				elif batch:
+					gradients.append(canvas, tex, region, center, size, angle, color, look, mirror_x)
+				else:
+					ClassicLooks.draw_image(canvas, tex, region, center, size, angle, color, look, mirror_x)
 			elif ClassicLooks.blank_style == "line":
+				gradients.flush_images(canvas)
+				gradients.flush(canvas)
 				var tail := center - screen_heading * 10.0
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
 				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)
 				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
+		gradients.flush_images(canvas)
+		gradients.flush(canvas)
 		if not ground and not bright and not texture_add:
 			_draw_rays(canvas)
 			_draw_support_icons(canvas)
@@ -997,6 +1037,7 @@ class ClassicShotLayer extends Node2D:
 
 # ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算・原作の画像加算）。描く中身は ClassicShotLayer が持つ。
 class ClassicShotPass extends Node2D:
+	var gpu_images := false
 	var layer
 	var ground := false
 	var bright := false
@@ -1004,7 +1045,12 @@ class ClassicShotPass extends Node2D:
 
 	func _draw() -> void:
 		if layer != null:
+			var native = layer.view.renderer.get("native") if gpu_images else null
+			if native != null:
+				native.begin_gpu_images(get_canvas_item(), true)
 			layer.draw_pass(self, ground, bright, texture_add)
+			if native != null:
+				native.begin_gpu_images(get_canvas_item(), false)
 
 
 # 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。
@@ -1572,6 +1618,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_fixed_strike_particles = null
 	_sprites = null
 	_pending_cells.clear()
+	_break_depth = Rect2()
 	_patch_rect = Rect2()
 	renderer = SlopeRenderer.new()
 	var R: int = renderer.ring
@@ -1845,8 +1892,9 @@ var _last_focus := Vector2.INF
 var _last_pan := Vector2.ZERO
 
 
-func _update_terrain_window() -> void:
+func _update_terrain_window(rebuild_statics := false) -> void:
 	if not _terrain_windowed:
+		if rebuild_statics: _add_statics()
 		return
 	var area := cull_rect
 	if area.size.x > 100000.0 or area.size.y > 100000.0:
@@ -1856,6 +1904,7 @@ func _update_terrain_window() -> void:
 	_last_pan = motion
 	_last_focus = area.get_center()
 	if _terrain_window.encloses(area):
+		if rebuild_statics: _add_statics()
 		if continuous and _terrain_window.get_area() <= 6291456.0:
 			_prefetch_strip(area, motion)
 		return
@@ -1881,8 +1930,8 @@ func _update_terrain_window() -> void:
 	_terrain_window = Rect2(origin, size)
 	renderer.prepare_surface(_terrain_window, off)
 	# 一括登録した地図では、描画先の選別はバッチ側に任せる。地形変更・破壊・状態変更時は従来通り再登録。
-	if first_window or not renderer.fixed_decos:
-		_add_statics(true)
+	if rebuild_statics or first_window or not renderer.fixed_decos:
+		_add_statics(not rebuild_statics)
 	_bg_display.position = origin
 	_bg_full.position = -origin
 	_depth_full.position = -origin
@@ -3521,8 +3570,20 @@ func _cell_bounds(cells:Array) -> Rect2i:
 	return Rect2i(low,high-low+Vector2i.ONE)
 
 
+# 同時に地形そのものも変わったときは、深度側の切り抜きを一つにまとめる。
+func _flush_break_depth(terrain := Rect2()) -> void:
+	var area := _break_depth
+	_break_depth = Rect2()
+	if terrain.has_area(): area = area.merge(terrain) if area.has_area() else terrain
+	if _terrain_windowed: area = area.intersection(_terrain_window)
+	if area.has_area():
+		_depth_patch.show_rect(area, _terrain_window.position)
+		_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
 func _apply_terrain_changes() -> void:
 	if _pending_cells.is_empty():
+		if _break_depth.has_area(): _flush_break_depth()
 		return
 	var t0 := Time.get_ticks_usec()
 	# 変わったマスを「つながったかたまり」ごとに分け、1フレームには1かたまりだけ描き直す。
@@ -3596,9 +3657,8 @@ func _apply_terrain_changes() -> void:
 	var visible_patch := _patch_rect.intersection(_terrain_window) if _terrain_windowed else _patch_rect
 	if visible_patch.has_area():
 		_bg_patch.show_rect(visible_patch, _terrain_window.position)
-		_depth_patch.show_rect(visible_patch, _terrain_window.position)
 		_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-		_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_flush_break_depth(visible_patch)
 	_patch_rect = Rect2()
 	patch_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	patch_count += 1
@@ -3675,6 +3735,23 @@ func on_step() -> void:
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
+# 地面の変更は破壊通知側で処理する。途中の絵は draw_object_depth と同じ画像範囲だけを更新。
+func _mark_break_depth(ob: Dictionary) -> void:
+	var key := ob_key(ob)
+	var image: Image = _obj_img.get(key)
+	if image == null and not ob.def.has("block") and String(ob.get("state","")) in ["","normal"]:
+		image = ob.def.get("_img")
+	if image == null or image.is_empty(): return
+	var p := _object_render_anchor(ob)
+	var at := world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base)+float(sim.map.object_lift(ob))) - batcher_foot(key,ob.def)
+	var bounds := Rect2(at.floor(),Vector2(image.get_size())+Vector2.ONE).grow(2)
+	# 左右の画面外で同時に壊れても、間の画面全域を更新しない。移動後の新しい窓は別途全描画。
+	if _terrain_windowed:
+		bounds = bounds.intersection(_terrain_window)
+		if not bounds.has_area(): return
+	_break_depth = _break_depth.merge(bounds) if _break_depth.has_area() else bounds
+
+
 func _advance_breaks(delta: float) -> bool:
 	var changed := false
 	for i in range(_break_plays.size()-1,-1,-1):
@@ -3682,14 +3759,19 @@ func _advance_breaks(delta: float) -> bool:
 		play.elapsed += delta
 		var last: int = play.clip.frames.size()-1
 		var frame := mini(floori(play.elapsed*play.clip.fps),last)
+		var redraw := false
+		if frame != play.frame or frame == last:
+			var props: Dictionary = sim.map.obj_props(play.ob)
+			redraw = not props.get("passable",true) or props.get("walkable",false)
+			if redraw: _mark_break_depth(play.ob)
 		if frame != play.frame:
 			_break_frame_events(play, play.frame, frame)
 			play.frame = frame
 			changed = true
-			var props: Dictionary = sim.map.obj_props(play.ob)
-			if not props.get("passable",true) or props.get("walkable",false):
-				terrain_changed(sim.map.object_cells(play.ob))
-		if frame == last: _break_plays.remove_at(i)
+		if frame == last:
+			_break_plays.remove_at(i)
+			changed = true
+		if redraw: _mark_break_depth(play.ob)
 	return changed
 
 
@@ -3738,13 +3820,15 @@ func _advance_loops() -> bool:
 func advance(delta: float) -> void:
 	var children_changed: bool = not sim.map.child_objects.is_empty() and (darkness >= ObjectChildren.NIGHT) != _children_night
 	children_changed = _looks_changed() or children_changed
+	var rebuild_statics := false
 	var shaken := _advance_shakes(delta)
 	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed or shaken:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
-		else: _add_statics()
+		# 地形の更新でも静物を再登録する。移動時は新しい描画窓だけに登録する。
+		elif _pending_cells.is_empty(): rebuild_statics = true
 	_apply_terrain_changes()
-	_update_terrain_window()
+	_update_terrain_window(rebuild_statics)
 	_sync_effect_wind()
 	_leaf_update(delta)
 	_glints.advance(delta)
