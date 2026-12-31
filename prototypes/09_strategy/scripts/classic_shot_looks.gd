@@ -486,6 +486,62 @@ static func gradient_colors(color: Color, look: Dictionary) -> PackedColorArray:
 	return PackedColorArray([tip, tip, butt, butt])
 
 
+
+class CopiedShotFrame extends Texture2DRD:
+	# 終了時には静的なコマ一覧が残る。通常の破棄と同じ手順で描画機器より先に解放する。
+	var canvas: WeakRef
+	var owned: RID
+
+	# 描画に使った場合は先にCanvasTextureの参照を外し、二重解放を避ける。
+	func _notification(what: int) -> void:
+		if what != NOTIFICATION_PREDELETE or not owned.is_valid(): return
+		var rid := owned
+		owned = RID()
+		if canvas != null:
+			var parent: CanvasTexture = canvas.get_ref()
+			if parent != null and parent.diffuse_texture == self: parent.diffuse_texture = null
+		texture_rd_rid = RID()
+		var rd := RenderingServer.get_rendering_device()
+		if rd != null: RenderingServer.call_on_render_thread(rd.free_rid.bind(rid))
+
+
+# 画像を持ち帰らず、線形補間の対象になる1コマだけを転送する。
+static func _copy_frame_on_gpu(tex: Texture2D, rect: Rect2i) -> Texture2D:
+	if not (tex is ImageTexture) or tex.get_format() != Image.FORMAT_RGBA8 or not RenderingServer.is_on_render_thread():
+		return null
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null: return null
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null: return null
+	var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	if not rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, usage):
+		return null
+	var src := RenderingServer.texture_get_rd_texture(tex.get_rid())
+	if not src.is_valid(): return null
+	var fmt := rd.texture_get_format(src)
+	if fmt == null or fmt.width != tex.get_width() or fmt.height != tex.get_height(): return null
+	if fmt.format != RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM or fmt.mipmaps != 1 or not (fmt.usage_bits & RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT):
+		return null
+	var target := RDTextureFormat.new()
+	target.width = rect.size.x
+	target.height = rect.size.y
+	target.format = fmt.format
+	target.usage_bits = usage
+	target.add_shareable_format(fmt.format)
+	target.add_shareable_format(RenderingDevice.DATA_FORMAT_R8G8B8A8_SRGB)
+	var out := rd.texture_create(target, RDTextureView.new())
+	if not out.is_valid(): return null
+	var err := rd.texture_copy(src, out, Vector3(rect.position.x, rect.position.y, 0), Vector3.ZERO, Vector3(rect.size.x, rect.size.y, 1), 0, 0, 0, 0)
+	if err != OK:
+		rd.free_rid(out)
+		return null
+	var frame := CopiedShotFrame.new()
+	frame.owned = out
+	tree.root.tree_exiting.connect(frame._notification.bind(NOTIFICATION_PREDELETE), CONNECT_ONE_SHOT)
+	frame.texture_rd_rid = out
+	return frame
+
+
 # 絵を1枚描く（canvas の _draw の中で呼ぶ）。center は画面の位置、size は px（原作の幅・高さ）。
 # アニメの横並びの1コマだけを切り出した線形補間の絵（隣のコマが縁に混ざらない）。切り出さなくてよいとき・できないときは null。
 static func linear_frame_texture(tex: Texture2D, region: Rect2, scale: float) -> CanvasTexture:
@@ -498,12 +554,16 @@ static func linear_frame_texture(tex: Texture2D, region: Rect2, scale: float) ->
 		return null
 	var key := [tex, rect]
 	if not _linear_frames.has(key):
-		var image := tex.get_image()
-		if image == null or image.is_empty():
-			_linear_frames[key] = null   # 読めない絵は毎回読み直さない
-			return null
+		var tile := _copy_frame_on_gpu(tex, rect)
+		if tile == null:
+			var image := tex.get_image()
+			if image == null or image.is_empty():
+				_linear_frames[key] = null
+				return null
+			tile = shot_texture_from_image(image.get_region(rect))
 		var frame := CanvasTexture.new()
-		frame.diffuse_texture = shot_texture_from_image(image.get_region(rect))
+		frame.diffuse_texture = tile
+		if tile is CopiedShotFrame: tile.canvas = weakref(frame)
 		frame.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		_linear_frames[key] = frame
 	return _linear_frames[key]
