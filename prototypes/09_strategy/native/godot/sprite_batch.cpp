@@ -22,6 +22,8 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_motion_triangle_count", "count"), &SpriteBatcher::set_motion_triangle_count);
 	ClassDB::bind_method(D_METHOD("supports_motion_corner_pins"), &SpriteBatcher::supports_motion_corner_pins);
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
+	ClassDB::bind_method(D_METHOD("static_count"), &SpriteBatcher::static_count);
+	ClassDB::bind_method(D_METHOD("patch_static_frames", "count", "pairs", "positions"), &SpriteBatcher::patch_static_frames);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
 	ClassDB::bind_method(D_METHOD("set_no_reveal_kinds", "kinds"), &SpriteBatcher::set_no_reveal_kinds);
 	ClassDB::bind_method(D_METHOD("set_last_static_order", "key_depth"), &SpriteBatcher::set_last_static_order);
@@ -127,6 +129,27 @@ void SpriteBatcher::set_last_static_under(Rect2i cells, float depth) {
 	under_of_static.resize(statics.size(), -1);
 	under_of_static[index] = (int32_t)under_decks.size();
 	under_decks.push_back({ index, cells.position.x, cells.position.y, cells.position.x + cells.size.x, cells.position.y + cells.size.y, depth });
+}
+
+// 同じ物の次のコマだけを差し替える。途中で失敗しても前の表示を残すため、先に全件を検査する。
+bool SpriteBatcher::patch_static_frames(int count, const PackedInt32Array &pairs, const PackedVector2Array &positions) {
+	const int64_t n = positions.size();
+	if (count != int(statics.size()) || pairs.size() != n * 2 || n > count) return false;
+	int prev = -1;
+	for (int64_t i = 0; i < n; ++i) {
+		const int index = pairs[2*i], kind = pairs[2*i+1];
+		if (index <= prev || index >= count || kind < 0 || kind >= int(kinds.size())) return false;
+		const Static &row = statics[index];
+		if (row.cos_scale != 1 || row.sin_scale != 0 || !positions[i].is_finite()) return false;
+		prev = index;
+	}
+	for (int64_t i = 0; i < n; ++i) {
+		Static &row = statics[pairs[2*i]];
+		row.kind = pairs[2*i+1];
+		row.x = positions[i].x;
+		row.y = positions[i].y;
+	}
+	return true;
 }
 
 void SpriteBatcher::add_static(int kind, Vector2 pos, float depth, float margin) {

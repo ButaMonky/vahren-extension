@@ -2561,7 +2561,45 @@ var _has_under_deck := false
 var _foot_layers := PackedByteArray()
 var _foot_tick := -1
 
+# コマ送りがある物の登録位置。全登録のたびに作り直し、地図や子が変われば使わない。
+var _frame_rows := []
+var _frame_owner = null
+var _frame_generation = null
+var _frame_sizes := Vector4i.ZERO
+var _frame_ready := false
+
+# 絵だけが進む場合は順番・足場・遮蔽の奥行きを維持し、コマ固有の足元で左上を計算する。
+func _patch_frames() -> bool:
+	if not _frame_ready or _frame_rows.is_empty() or not is_same(batcher, _frame_owner): return false
+	if not is_same(sim.map.decal_at, _frame_generation) or not sim.map.editor_hidden.is_empty(): return false
+	if _terrain_windowed and not _terrain_window.encloses(cull_rect): return false
+	if _frame_sizes != Vector4i(sim.map.objects.size(), sim.map.child_objects.size(), _break_plays.size(), batcher.static_count()): return false
+	var pairs := PackedInt32Array()
+	var positions := PackedVector2Array()
+	for entry: Array in _frame_rows:
+		var ob: Dictionary = entry[1]
+		if not is_same(ob.def, entry[2]) or ob.get("state","") != entry[3] or ob.get("_shake_dx",0.0) != 0.0: return false
+		var key := ob_key(ob)
+		if not _obj_slot.has(key) or not (key.begins_with("@anim/") or key.begins_with("@break/")): return false
+		var slot: int = _obj_slot[key]
+		if slot == entry[4]: continue
+		pairs.append(entry[0])
+		pairs.append(_kind_of[slot])
+		var pivot: Vector2 = entry[5]
+		positions.append(pivot - batcher_foot(key, ob.def))
+	if pairs.is_empty(): return false
+	if not batcher.patch_static_frames(_frame_sizes.w, pairs, positions): return false
+	for entry: Array in _frame_rows:
+		entry[4] = _obj_slot[ob_key(entry[1])]
+	_send_no_reveal()
+	return true
+
+
 func _add_statics(pan_only := false) -> void:
+	_frame_rows.clear()
+	_frame_ready = batcher.has_method(&"patch_static_frames") and batcher.has_method(&"static_count") and sim.map.editor_hidden.is_empty()
+	_frame_owner = batcher
+	_frame_generation = sim.map.decal_at
 	_has_under_deck = false
 	_foot_tick = -1
 	_glints.begin_batch()
@@ -2618,7 +2656,8 @@ func _add_statics(pan_only := false) -> void:
 		var foot: Vector2 = batcher_foot(key, def)
 		# 物の上に置いた物は、下の物の上の面に立つ。浮かせた物はさらに上
 		var lift := float(sim.map.object_lift(ob))
-		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + lift) - foot
+		var pivot := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + lift)
+		var at := pivot - foot
 		at.x += float(ob.get("_shake_dx", 0.0))   # 当たって揺れている間のずれ（hit_shake）
 		# 足元の手前の角まで隠れないよう、占めるマスの広さぶん余裕をとる
 		var mx := 0
@@ -2652,6 +2691,11 @@ func _add_statics(pan_only := false) -> void:
 		var under := under_mark and ObjectUnder.has_under_cell(sim.map, ob)
 		var cells_rect := _cells_rect(ob) if under else Rect2i()
 		var hide_depth := maxf(depth, float(cells_rect.end.x + cells_rect.end.y) - minf(margin, 4.0)) if under else depth
+		if _frame_ready and (key.begins_with("@anim/") or key.begins_with("@break/")):
+			if scale_factor != 1.0 or angle != 0.0 or leaf_kind != 0 or glint != 0 or ob.get("_shake_dx",0.0) != 0.0:
+				_frame_ready = false
+			else:
+				_frame_rows.append([batcher.static_count(), ob, def, ob.get("state",""), _obj_slot[key], pivot])
 		if scale_factor == 1.0 and angle == 0.0:
 			batcher.add_static(_kind_of[_obj_slot[key]], at, hide_depth, margin)
 		else:
@@ -2675,6 +2719,8 @@ func _add_statics(pan_only := false) -> void:
 		_add_sign_static(ob, p, depth, margin)
 	_glints.end_batch()
 	_add_child_statics()
+	if _frame_ready:
+		_frame_sizes = Vector4i(sim.map.objects.size(), sim.map.child_objects.size(), _break_plays.size(), batcher.static_count())
 	# clear_statics は種類別の遮蔽設定を消さない。カメラだけなら全定義の再走査は不要。
 	if not pan_only:
 		_send_no_reveal()
@@ -2706,7 +2752,10 @@ func _add_child_statics() -> void:
 		var pp := _object_render_anchor(parent)
 		var p := _object_render_anchor(child)
 		var foot: Vector2 = batcher_foot(key, child.def)
-		var at := world(p.x, p.y, renderer.ground_at(pp.x, pp.y) + float(parent.get("base", 0)) + float(sim.map.object_lift(child))) - foot
+		var pivot := world(p.x, p.y, renderer.ground_at(pp.x, pp.y) + float(parent.get("base", 0)) + float(sim.map.object_lift(child)))
+		var at := pivot - foot
+		if _frame_ready and key.begins_with("@anim/"):
+			_frame_rows.append([batcher.static_count(), child, child.def, child.get("state",""), _obj_slot[key], pivot])
 		var depth := pp.x + pp.y + 0.02
 		var margin := 0.6
 		for c in parent.def.get("cells", [[0, 0]]): margin = maxf(margin, float(int(c[0]) + int(c[1])) + 1.2)
@@ -3823,10 +3872,11 @@ func advance(delta: float) -> void:
 	var rebuild_statics := false
 	var shaken := _advance_shakes(delta)
 	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed or shaken:
+		var frames_only := not _scenery_state_dirty and not children_changed and not shaken
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
 		# 地形の更新でも静物を再登録する。移動時は新しい描画窓だけに登録する。
-		elif _pending_cells.is_empty(): rebuild_statics = true
+		elif _pending_cells.is_empty(): rebuild_statics = not frames_only or not _patch_frames()
 	_apply_terrain_changes()
 	_update_terrain_window(rebuild_statics)
 	_sync_effect_wind()
