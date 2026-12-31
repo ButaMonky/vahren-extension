@@ -537,6 +537,7 @@ static func _copy_frame_on_gpu(tex: Texture2D, rect: Rect2i) -> Texture2D:
 		return null
 	var frame := CopiedShotFrame.new()
 	frame.owned = out
+	frame.set_meta(&"_shot_frame_copy", true)
 	tree.root.tree_exiting.connect(frame._notification.bind(NOTIFICATION_PREDELETE), CONNECT_ONE_SHOT)
 	frame.texture_rd_rid = out
 	return frame
