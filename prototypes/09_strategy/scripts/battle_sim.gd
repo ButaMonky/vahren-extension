@@ -798,20 +798,43 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 		for i in cells:
 			ks.append(cell_kind(i))
 		native.set_cell_kinds_at(cells, ks)
+	_update_move_layers(cells)
+	# 壊れた・燃えた・置き換わった物は弾を止めない・守らないので、物の値も送り直す（#3117・#3118）
+	ObjectShots.send(self, groups[1])
+	ObjectUnder.send(self, groups[2])   # 下を通れる橋が壊れたら下の面も無くなる（#49）
+
+
+func _update_move_layers(cells: PackedInt32Array) -> void:
+	# 戦場の初期配置と同じ分類。変更分内だけで地形・遮蔽物・足場・空白・物の費用が一致するマスをまとめる。
+	var groups_at := PackedInt32Array()
+	var samples := PackedInt32Array()
+	if not move_ids.is_empty() and cells.size() >= 8:
+		var keys := {}
+		for i in cells:
+			var flags := (1 if map.blocked[i] else 0) + (2 if i < map.obj_walk.size() and map.obj_walk[i] == 1 else 0) + (4 if not map.void_cells.is_empty() and map.void_cells[i] else 0)
+			var weight: int = map.obj_cost[i] if i < map.obj_cost.size() else 0
+			# 地形名が空なら座標から引き直すので別扱い。
+			var terrain: int = _selected[i] if _terrain_ids[_selected[i]] != "" else -1 - i
+			var key := Vector2i(terrain * 8 + flags, weight)
+			if not keys.has(key):
+				keys[key] = samples.size()
+				samples.append(i)
+			groups_at.append(keys[key])
 	for k in move_ids.size():
 		var d: Dictionary = move_defs[move_ids[k]]
 		var walk := PackedByteArray()
 		var cost := PackedInt32Array()
 		var speed := PackedFloat32Array()
-		for i in cells:
-			var v := move_cell(d, i, _terrain_ids[_selected[i]])
+		var values := []
+		for i in samples:
+			values.append(move_cell(d, i, _terrain_ids[_selected[i]]))
+		for n in cells.size():
+			var i := cells[n]
+			var v: Array = move_cell(d, i, _terrain_ids[_selected[i]]) if values.is_empty() else values[groups_at[n]]
 			walk.append(v[0])
 			cost.append(v[1])
 			speed.append(v[2])
 		native.set_layer_cells(k + 2, cells, walk, cost, speed)
-	# 壊れた・燃えた・置き換わった物は弾を止めない・守らないので、物の値も送り直す（#3117・#3118）
-	ObjectShots.send(self, groups[1])
-	ObjectUnder.send(self, groups[2])   # 下を通れる橋が壊れたら下の面も無くなる（#49）
 
 
 # ---------- 動き方（D-01 の 3 章） ----------
