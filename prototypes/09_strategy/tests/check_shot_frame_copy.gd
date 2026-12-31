@@ -3,6 +3,8 @@
 extends SceneTree
 
 const Looks := preload("res://scripts/classic_shot_looks.gd")
+var reference: Array[Image] = []
+var sprites: Array[Sprite2D] = []
 var passed := 0
 var failed := 0
 
@@ -44,6 +46,8 @@ func _frames(format: Image.Format, draw: bool) -> Array[RID]:
 			sprite.texture = tile
 			sprite.position = Vector2(70+90*i, 70)
 			sprite.scale = Vector2(2,2)
+			reference.append(source.get_region(rect))
+			sprites.append(sprite)
 			root.add_child(sprite)
 	_check(tex.get_image().get_data() == source.get_data(), "元画像")
 	return ids
@@ -66,9 +70,20 @@ func _run() -> void:
 			_check(not rd.texture_is_valid(id), "解放")
 		var drawn := _frames(Image.FORMAT_RGBA8, true)
 		_check(drawn.size() == ids.size(), "再読込")
+		if "--require-gpu" in OS.get_cmdline_user_args():
+			_check(ids.size() == 3 and drawn.size() == 3, "GPUで3コマずつ転送")
 		print("GPU copies ", ids.size(), " + ", drawn.size())
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
+		# 画面出力には拡大補間と半透明の合成結果も含まれる。同じ位置で旧方式と照合する。
+		var pixels := root.get_texture().get_image().get_data()
+		for i in sprites.size():
+			var old := CanvasTexture.new()
+			old.diffuse_texture = Looks.shot_texture_from_image(reference[i])
+			old.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+			sprites[i].texture = old
+		await RenderingServer.frame_post_draw
+		_check(not pixels.is_empty() and pixels == root.get_texture().get_image().get_data(), "合成後の画面")
 	print("check_shot_frame_copy: ", passed, " passed, ", failed, " failed")
 	quit(1 if failed else 0)
 
