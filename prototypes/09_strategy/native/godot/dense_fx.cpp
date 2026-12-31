@@ -16,6 +16,20 @@ struct Hash {
 		return h;
 	}
 };
+// 同一フレームの同じ部品番号だけ照会結果を再利用する。衝突時は辞書を引き直す。
+// compact_dense の入力検査で番号は ±10億以内。未登録の 0 も結果として保存する。
+struct PartLookup {
+	struct Entry { int part = -1000000001; int value = 0; };
+	std::array<Entry, 512> entries;
+	int get(const Dictionary &table, int part) {
+		Entry &entry = entries[unsigned(part) % entries.size()];
+		if (entry.part != part) {
+			entry.value = int(table.get(part, 0));
+			entry.part = part;
+		}
+		return entry.value;
+	}
+};
 struct Wave {
 	int count = 0, outer = -1, strong = -1;
 	double area = 0;
@@ -45,12 +59,13 @@ int TerrainNative::compact_dense(Array rows, const PackedFloat32Array &shots, co
 	std::vector<unsigned char> skip(n);
 	int removed=0;
 	if (!waves.is_empty()) {
+		PartLookup wave_ids;
 		std::unordered_map<Cell,Wave,Hash> groups;
 		std::vector<std::pair<int,Wave *>> candidates;
 		for (int i : lists[0]) {
 			const float *p=s+i*8;
 			if (p[5]<256 || p[6]<256 || p[7]<0 || looks.size()<=i*4+1 || a[i*4]!=0 || a[i*4+1]<=0) continue;
-			int wave=waves.get(int(p[0]),0);
+			int wave=wave_ids.get(waves, int(p[0]));
 			if (!wave) continue;
 			// 位置は丸めない。正負のゼロだけを同一にする。
 			Cell key={wave,0,0,0,0,0};
@@ -67,6 +82,7 @@ int TerrainNative::compact_dense(Array rows, const PackedFloat32Array &shots, co
 		}
 		for (auto [i,g] : candidates) if (g->count>=3 && i!=g->outer && i!=g->strong) {skip[i]=1;++removed;}
 	}
+	PartLookup family_ids;
 	for (int layer : {0,1,3,4,2}) {
 		auto &list=lists[layer];
 		std::unordered_map<Cell,int,Hash> counts;
@@ -78,7 +94,7 @@ int TerrainNative::compact_dense(Array rows, const PackedFloat32Array &shots, co
 			const int i=src[j];
 			if (skip[i]) continue;
 			const float *p=s+i*8;
-			const int id=families.get(int(p[0]),0);
+			const int id=family_ids.get(families, int(p[0]));
 			if (id && p[5]>=8 && p[6]>=8 && (id<0 || looks.size()<=i*4+1 || (a[i*4]==0 && a[i*4+1]>=254))) {
 				const double x=p[1], y=p[2];
 				if (!std::isfinite(x) || !std::isfinite(y) || p[5]>1e8 || p[6]>1e8) return -1;
