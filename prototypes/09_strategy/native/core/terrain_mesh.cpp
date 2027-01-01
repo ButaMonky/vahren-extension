@@ -14,17 +14,52 @@ IRect IRect::clip(int p_w, int p_h) const {
 // ---------- 描く命令を集める ----------
 struct TerrainMesh::Emitter {
 	std::vector<DrawBatch> &out;
-	explicit Emitter(std::vector<DrawBatch> &o) : out(o) {}
-	DrawBatch &batch(int tex) {
-		if (out.empty() || out.back().tex != tex) {
-			out.emplace_back();
-			out.back().tex = tex;
+	// 直近の束についてのみ全頂点を囲む矩形を保持する。
+	// 間のどの束にも接触しない四角だけを前の同じ素材へ移す。
+	struct Bounds { float left, top, right, bottom; };
+	static constexpr size_t limit = 16;
+	Bounds recent[limit];
+	const size_t first;
+	const bool depth;
+	explicit Emitter(std::vector<DrawBatch> &o, bool p_depth = false) : out(o), first(o.size()), depth(p_depth) {}
+	DrawBatch &batch(int tex, const float *p) {
+		// 深度面の素材は共通なので、従来の順番のまま連結する。
+		if (depth) {
+			if (out.empty() || out.back().tex != tex) {
+				out.emplace_back();
+				out.back().tex = tex;
+			}
+			return out.back();
 		}
+		Bounds r{p[0], p[1], p[0], p[1]};
+		for (int k = 2; k < 8; k += 2) {
+			r.left = std::min(r.left, p[k]);
+			r.top = std::min(r.top, p[k + 1]);
+			r.right = std::max(r.right, p[k]);
+			r.bottom = std::max(r.bottom, p[k + 1]);
+		}
+		const size_t start = out.size() - std::min(limit, out.size() - first);
+		for (size_t i = out.size(); i > start;) {
+			--i;
+			Bounds &b = recent[i % limit];
+			if (out[i].tex == tex) {
+				b.left = std::min(b.left, r.left);
+				b.top = std::min(b.top, r.top);
+				b.right = std::max(b.right, r.right);
+				b.bottom = std::max(b.bottom, r.bottom);
+				return out[i];
+			}
+			if (!(r.left > b.right + 1 || r.right + 1 < b.left ||
+				  r.top > b.bottom + 1 || r.bottom + 1 < b.top)) break;
+		}
+		recent[out.size() % limit] = r;
+		out.emplace_back();
+		out.back().tex = tex;
 		return out.back();
 	}
 	// 4頂点を順に格納。送信時に 0-1-2 と 0-2-3 を参照して元の対角線を保つ。
 	void quad(int tex, const float *p, const float *uv, const Rgba *c) {
-		DrawBatch &b = batch(tex);
+		DrawBatch &b = batch(tex, p);
 		b.pos.insert(b.pos.end(), p, p + 8);
 		b.uv.insert(b.uv.end(), uv, uv + 8);
 		for (int i = 0; i < 4; ++i) {
@@ -850,7 +885,7 @@ void TerrainMesh::draw_ring(Emitter &e, int x, int y, float offx, float offy, bo
 }
 
 void TerrainMesh::emit_all(float offx, float offy, bool depth, std::vector<DrawBatch> &out) const {
-	Emitter e(out);
+	Emitter e(out, depth);
 	int R = ring;
 	for (int d = -2 * R; d < W + H + 2 * R - 1; d++) {
 		for (int x = -R; x < W + R; x++) {
@@ -869,7 +904,7 @@ void TerrainMesh::emit_all(float offx, float offy, bool depth, std::vector<DrawB
 }
 
 void TerrainMesh::emit_rect(float rx, float ry, float rw, float rh, float offx, float offy, bool depth, std::vector<DrawBatch> &out) const {
-	Emitter e(out);
+	Emitter e(out, depth);
 	int R = ring;
 	float maxh = (float)max_height();
 	int u0 = (int)std::floor((rx - offx) / hw) - 2;
