@@ -3,6 +3,7 @@
 #include "battle_native.h"
 
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/classes/worker_thread_pool.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -198,6 +199,50 @@ void BattleNative::set_move_layer(int mt, int max_step, const PackedByteArray &w
 	for (int i = 0; i < cost.size(); i++) c[i] = cost[i];
 	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
 	battle.set_move_layer(mt, max_step, w, c, sp);
+}
+
+// 配列の確認とコピーは呼出側で済ませる。ワーカーに Godot の配列や辞書を持ち込まない。
+// 全層をまとめて扱えない場合は、何も反映せず従来の順次更新を依頼する。
+bool BattleNative::set_layer_group(const PackedInt32Array &cells, const Array &layers) {
+	const int n = cells.size(), count = layers.size() / 3;
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	if (!pool || n < 32 || count < 3 || count * 3 != layers.size() || !battle.independent_layers(count)) return false;
+	struct Input {
+		std::vector<uint8_t> walk;
+		std::vector<int> cost;
+		std::vector<float> speed;
+	};
+	struct Work {
+		vx::Battle *owner;
+		std::vector<int> cells;
+		std::vector<Input> inputs;
+	};
+	Work work{&battle, {}, {}};
+	const int32_t *ids = cells.ptr();
+	work.cells.assign(ids, ids + n);
+	work.inputs.resize(count);
+	for (int i = 0; i < count; ++i) {
+		const int at = i * 3;
+		if (layers[at].get_type() != Variant::PACKED_BYTE_ARRAY || layers[at+1].get_type() != Variant::PACKED_INT32_ARRAY ||
+				layers[at+2].get_type() != Variant::PACKED_FLOAT32_ARRAY) return false;
+		const PackedByteArray walk = layers[at];
+		const PackedInt32Array cost = layers[at+1];
+		const PackedFloat32Array speed = layers[at+2];
+		if (walk.size() != n || cost.size() != n || speed.size() != n) return false;
+		Input &input = work.inputs[i];
+		input.walk.assign(walk.ptr(), walk.ptr() + n);
+		input.cost.assign(cost.ptr(), cost.ptr() + n);
+		input.speed.assign(speed.ptr(), speed.ptr() + n);
+	}
+	const auto job = pool->add_native_group_task([](void *data, uint32_t i) {
+		const Work &w = *static_cast<const Work *>(data);
+		const Input &p = w.inputs[i];
+		w.owner->update_layer_only(int(i) + 2, w.cells, p.walk, p.cost, p.speed);
+	}, &work, count, std::min(count, 4), true);
+	if (job < 0) return false;
+	pool->wait_for_group_task_completion(job);
+	battle.finish_layer_changes();
+	return true;
 }
 
 void BattleNative::set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {

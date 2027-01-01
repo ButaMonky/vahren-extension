@@ -139,6 +139,7 @@ public:
 	// 動き方（2 以降を追加。set_rules の後、add_squad の前に）
 	void set_traversal(const PackedByteArray &borders, const PackedInt32Array &up, const PackedInt32Array &down);
 	void set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
+	bool set_layer_group(const PackedInt32Array &cells, const Array &layers);
 	void set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
 	void set_unit_type_move(int type, int mt);
 	int add_unit_type(const Dictionary &t);

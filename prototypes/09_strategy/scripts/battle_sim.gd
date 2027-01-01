@@ -820,6 +820,8 @@ func _update_move_layers(cells: PackedInt32Array) -> void:
 				keys[key] = samples.size()
 				samples.append(i)
 			groups_at.append(keys[key])
+	var grouped: bool = cells.size() >= 32 and move_ids.size() >= 3 and native.has_method(&"set_layer_group")
+	var layers := []
 	for k in move_ids.size():
 		var d: Dictionary = move_defs[move_ids[k]]
 		var walk := PackedByteArray()
@@ -834,7 +836,15 @@ func _update_move_layers(cells: PackedInt32Array) -> void:
 			walk.append(v[0])
 			cost.append(v[1])
 			speed.append(v[2])
-		native.set_layer_cells(k + 2, cells, walk, cost, speed)
+		if grouped:
+			layers.append(walk)
+			layers.append(cost)
+			layers.append(speed)
+		else:
+			native.set_layer_cells(k + 2, cells, walk, cost, speed)
+	if grouped and not native.set_layer_group(cells, layers):
+		for k in move_ids.size():
+			native.set_layer_cells(k + 2, cells, layers[k*3], layers[k*3+1], layers[k*3+2])
 
 
 # ---------- 動き方（D-01 の 3 章） ----------
