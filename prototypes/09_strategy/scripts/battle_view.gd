@@ -3658,10 +3658,11 @@ func _flush_break_depth(terrain := Rect2()) -> void:
 		_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-func _apply_terrain_changes() -> void:
+# 同じコマで描画窓が移る場合は、確定した窓での静物登録を呼び出し元に依頼する。
+func _apply_terrain_changes(defer_registration := false) -> bool:
 	if _pending_cells.is_empty():
 		if _break_depth.has_area(): _flush_break_depth()
-		return
+		return false
 	var t0 := Time.get_ticks_usec()
 	# 変わったマスを「つながったかたまり」ごとに分け、1フレームには1かたまりだけ描き直す。
 	# 離れた2か所（川と丘など）を1つの大きな四角で描き直さないように。残りは次のフレームに回す
@@ -3720,9 +3721,12 @@ func _apply_terrain_changes() -> void:
 	var object_track_changed: bool = restrict_object_atlas and sim.gimmicks.object_track_changed
 	if object_track_changed:
 		sim.gimmicks.object_track_changed = false
+	var register_in_window := false
 	if object_track_changed and not batch_has_all_objects():
 		# 台本で箱に変わったとき、設置時の高さ・向きに合う絵を作る。
 		rebuild_batch()
+	elif defer_registration and _terrain_windowed and not renderer.fixed_decos and not _terrain_window.encloses(cull_rect):
+		register_in_window = true
 	else:
 		_add_statics()
 	if minimap != null:
@@ -3740,6 +3744,7 @@ func _apply_terrain_changes() -> void:
 	patch_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	patch_count += 1
 	last_info = "マス %d 範囲 %s 地形の作り直し %.1f ms 四角 %s" % [cells.size(), r2, t_upd, _bg_patch.size]
+	return register_in_window
 
 
 # 四角 rect（背景の絵の座標）に重なるマスだけを、全体を描くときと同じ順番（外周 → 地図、奥から手前）で描く（C++）
@@ -3906,7 +3911,7 @@ func advance(delta: float) -> void:
 		if not batch_has_all_objects(): rebuild_batch()
 		# 地形の更新でも静物を再登録する。移動時は新しい描画窓だけに登録する。
 		elif _pending_cells.is_empty(): rebuild_statics = not frames_only or not _patch_frames()
-	_apply_terrain_changes()
+	if _apply_terrain_changes(true): rebuild_statics = true
 	_update_terrain_window(rebuild_statics)
 	_break_at.clear()
 	_sync_effect_wind()
