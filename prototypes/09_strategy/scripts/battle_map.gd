@@ -427,10 +427,55 @@ static func gate_mode(ob: Dictionary) -> String:
 		return "closed"
 	return g
 
+# 状態・向きで変わる占有、門、橋の高さは従来の関数で決める。
+# 戻り値は占有マス、地面の絵か、移動費用、各マスの通り方。
+func _stack_detail(ob: Dictionary) -> Array:
+	var def := obj_props(ob)
+	if def.get("decal", false):
+		return [[] if editor_hidden.has("decal") else object_cells(ob), true, 0, []]
+	if object_lift(ob) > 0: return [[], false, 0, []]
+	var cells := object_cells(ob)
+	if def.get("ghost", false): return [cells, false, 0, []]
+	return [cells, false, object_move_cost(def), _footprint_for_cells(ob, def, cells)]
+
+
+# 自動配置が確定した戦闘だけで使用。旧DLLでは従来の計算を使う。
+func _stack_battle() -> bool:
+	if not ClassDB.class_exists("AutoPlacementNative"): return false
+	var worker = ClassDB.instantiate("AutoPlacementNative")
+	if worker == null or not worker.has_method(&"stack_battle"): return false
+	var result: Dictionary = worker.stack_battle(self, objects, Vector2i(width, height))
+	if result.is_empty(): return false
+	_manual_cells = {}
+	decal_at = result.decals
+	# 通行表を参照している側にも更新を届ける。
+	obj_add.clear()
+	obj_add.append_array(result.add)
+	obj_walk.clear()
+	obj_walk.append_array(result.walk)
+	obj_cost.clear()
+	obj_cost.append_array(result.cost)
+	blocked.clear()
+	blocked.append_array(result.blocked)
+	if result.refresh_children:
+		ObjectChildren.refresh(self)
+	else:
+		child_objects = []
+		child_effects = []
+	_rebuild_links(result.linked)
+	return true
+
+
 # 置かれた順に物を積み上げて、マスごとの上乗せの高さ・足場・通れないマスを作り直す。
 # 足場の物（walkable）を置くと、そのマスの歩ける面は物の上になる（城壁の上・階段・橋）。
 # 足場でない物は、通れない（passable=false）なら通れないマスになる。物の上に物を置くと、上の物はその上の面に立つ
 func rebuild_objects() -> void:
+	if _auto_frozen and objects.size() >= 256 and _stack_battle(): return
+	_stack_script()
+
+
+# 編集中の地図と小規模な戦闘、未対応の環境向け。
+func _stack_script() -> void:
 	var n := width * height
 	obj_add.resize(n)
 	obj_add.fill(0)
@@ -740,15 +785,15 @@ func surface_heights() -> PackedInt32Array:
 # 絵を選ぶためだけの値で、戦闘の計算には使わない。壊れた物は仲間に数えない
 const LINK_DIRS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 
-func _rebuild_links() -> void:
+func _rebuild_links(candidates: Array = objects) -> void:
 	var group_at := {}
-	for ob in objects:
+	for ob in candidates:
 		var def: Dictionary = ob["def"]
 		if not def.has("connect") or String(ob.get("state", "")) == "broken":
 			continue
 		for cc in object_cells(ob):
 			group_at[cc] = String(def["connect"])
-	for ob in objects:
+	for ob in candidates:
 		var def: Dictionary = ob["def"]
 		if not def.has("connect"):
 			continue
