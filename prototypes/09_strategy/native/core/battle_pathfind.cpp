@@ -3,6 +3,7 @@
 // 道の探し方を変えたいときは find_path_mt を差し替える（引数：動き方の種類・出発・行き先、戻り値：マスの列）。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
 #include "battle_internal.h"
+#include <limits>
 
 namespace vx {
 
@@ -79,46 +80,74 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 	const std::vector<int> &nb = L ? L->in_nb : in_nb[mt == 1 ? 1 : 0];
 	const std::vector<int> &cost = L ? L->in_cost : in_cost[mt == 1 ? 1 : 0];
 	const int WH = W * H;
+	// set_map 直後など、移動表がまだ完成していないときは参照しない。
+	const size_t edge_layer = L ? size_t(mt) : size_t(mt == 1);
+	if (edge_layer >= edges_current.size() || !edges_current[edge_layer] ||
+			nb.size() != size_t(WH) * 8 || cost.size() != nb.size()) return out;
 	// 下の面を調べるか（地図に下を通れる橋があり、飛ばない動き方のとき）
-	const UnderEdges *under = has_under() && mt != 1 && mt < (int)under_edges.size() ? &under_edges[mt] : nullptr;
+	const UnderEdges *under = has_under() && mt >= 0 && mt != 1 && mt < (int)under_edges.size() ? &under_edges[mt] : nullptr;
+	const size_t nodes = size_t(WH) + (under ? under_cells.size() : 0);
+	if (a_seen.size() < nodes || a_g.size() < nodes || a_next.size() < nodes) return out;
+	if (under && (under_of.size() != size_t(WH) || under_near.size() != size_t(WH) ||
+			under->in_nb.size() != under_cells.size() * 8 || under->in_cost.size() != under->in_nb.size())) return out;
 	int si = sy * W + sx;
 	if (under && start_under && under_of[si] >= 0) si = WH + under_of[si];
 	const int sc = node_cell(si);
 	int gi = nearest_open(gy * W + gx, L ? mt : (mt == 1 ? 1 : 0));
 	if (gi<0) return out;
-	a_stamp++;
+	const int up = mt >= 0 && mt < int(step_limit.size()) ? step_limit[mt] : (L ? L->max_step : rules.max_step);
+	const int down = mt >= 0 && mt < int(drop_limit.size()) ? drop_limit[mt] : up;
+	// 区域は門を壁扱いする。片道の崖・橋下・通れる門では実際の辺をたどって判定。
+	if (!under && mt != 1 && up == down) {
+		const int start_region = region_in(mt, si), end_region = region_in(mt, gi);
+		if (start_region >= 0 && end_region >= 0 && start_region != end_region &&
+				std::none_of(gate_team.begin(), gate_team.end(), [team](int owner) {
+					return owner >= 0 && (team < 0 || owner == team);
+				})) return out;
+	}
+	if (a_stamp == std::numeric_limits<int>::max()) {
+		std::fill(a_seen.begin(), a_seen.end(), 0);
+		a_stamp = 0;
+	}
+	++a_stamp;
 	heap.clear();
 	// 行き先の面（下を通れるマスなら、橋の上・下のどちらか、または両方）を入れる
 	const auto seed = [&](int node) {
 		a_seen[node] = a_stamp;
 		a_g[node] = 0;
 		a_next[node] = -1;
-		heap_push(((int64_t)octile(node_cell(node), sc) << 20) | node);
+		heap_push(((int64_t)octile(node_cell(node), sc) << 32) | node);
 	};
 	const int gk = under ? under_of[gy * W + gx] : -1;
 	const bool low_goal = gk >= 0 && goal_under != 0 && under_walk_at(gk, mt);
 	if (!low_goal || goal_under != 1) seed(gi);
 	if (low_goal) seed(WH + gk);
-	int expanded = 0;
+
 	bool found = false;
 	// from から i へ進む道を、今の i の道に足して覚える
+	const auto priority = [&](int node, int g) {
+		return std::min<int64_t>(int64_t(g) + octile(node_cell(node), sc), std::numeric_limits<int>::max());
+	};
 	const auto relax = [&](int i, int from, int step_cost) {
-		const int ng = a_g[i] + step_cost;
+		const int64_t ng = int64_t(a_g[i]) + step_cost;
+		// 負の閉路や費用の桁あふれで既知の道を壊さない。
+		if (step_cost < 0 || ng > std::numeric_limits<int>::max()) return;
 		if (a_seen[from] != a_stamp || ng < a_g[from]) {
 			a_seen[from] = a_stamp;
-			a_g[from] = ng;
+			a_g[from] = int(ng);
 			a_next[from] = i;
-			heap_push(((int64_t)(ng + octile(node_cell(from), sc)) << 20) | from);
+			heap_push((priority(from, int(ng)) << 32) | from);
 		}
 	};
-	while (!heap.empty() && expanded < 20000) {
+	// 改良前の候補は展開せず、遠い迂回路も候補が尽きるまで調べる。
+	while (!heap.empty()) {
 		int64_t key = heap_pop();
-		int i = (int)(key & 0xFFFFF);
+		const int i = int(uint32_t(key));
+		if ((key >> 32) != priority(i, a_g[i])) continue;
 		if (i == si) {
 			found = true;
 			break;
 		}
-		expanded++;
 		if (i >= WH) {
 			// 橋の下の面：入って来られる面（下の面・橋の外のマス）から
 			const int k = i - WH;
