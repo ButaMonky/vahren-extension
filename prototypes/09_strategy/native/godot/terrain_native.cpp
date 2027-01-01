@@ -286,7 +286,7 @@ void TerrainNative::draw_all(const RID &item, Vector2 off, bool depth) const {
 
 void TerrainNative::draw_rect(const RID &item, const Rect2 &rect, Vector2 off, bool depth) const {
 	std::vector<vx::DrawBatch> batches;
-	mesh.emit_rect(rect.position.x, rect.position.y, rect.size.x, rect.size.y, off.x, off.y, depth, batches);
+	mesh.emit_rect(rect.position.x, rect.position.y, rect.size.x, rect.size.y, off.x, off.y, depth, batches, true);
 	submit(item, batches);
 }
 
