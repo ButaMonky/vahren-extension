@@ -3373,6 +3373,16 @@ func _under_deck_cells(ob: Dictionary, p: Vector2, at: Vector2, size: Vector2) -
 	return out
 
 
+# 同じ深度で順序が変わらないことを確認した版だけ、比較をまとめて行う。
+func _ordered_depth_items(items: Array, terrain) -> Array:
+	if items.size() >= 64 and terrain != null and terrain.has_method(&"ordered_depth_items") and Engine.get_version_info().hex == 0x040702:
+		var ordered: Array = terrain.ordered_depth_items(items)
+		if ordered.size() == items.size():
+			return ordered
+	items.sort_custom(func(a, b): return a[0] < b[0])
+	return items
+
+
 # 固い物（通れない物・足場の物）の形を、深度の絵に書く。奥の物から順に、物の土台の奥行きで塗る
 func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 	var items: Array = []
@@ -3397,7 +3407,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var plane: Variant = _under_deck_depth_color(ob, p) if ObjectUnder.has_under_cell(sim.map, ob) else null
 		var cells: Array = _under_deck_cells(ob, p, at, r.size) if plane != null else []
 		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob), ob, plane, cells])
-	items.sort_custom(func(a, b): return a[0] < b[0])
+	items = _ordered_depth_items(items, renderer.native)
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
 		dm.set_shader_parameter("off", off - _terrain_window.position)

@@ -11,6 +11,9 @@
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 
 #include <algorithm>
+#include <vector>
+#include <cmath>
+#include <godot_cpp/templates/sort_array.hpp>
 using namespace godot;
 
 // 浮いた弾の影だけが続く先頭区間を元の順で処理。地面に描く画像や未確定の部品で止める。
@@ -104,6 +107,7 @@ void TerrainNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("corners_rect", "r"), &TerrainNative::corners_rect);
 	ClassDB::bind_method(D_METHOD("compact_dense", "rows", "shots", "looks", "frames", "families", "waves", "off", "scale"), &TerrainNative::compact_dense);
 	ClassDB::bind_method(D_METHOD("ground_at", "cx", "cy"), &TerrainNative::ground_at);
+	ClassDB::bind_method(D_METHOD("ordered_depth_items", "items"), &TerrainNative::ordered_depth_items);
 	ClassDB::bind_method(D_METHOD("screen_rect", "r", "off"), &TerrainNative::screen_rect);
 	ClassDB::bind_method(D_METHOD("waterfalls", "r", "off"), &TerrainNative::waterfalls);
 	ClassDB::bind_method(D_METHOD("draw_all", "item", "off", "depth"), &TerrainNative::draw_all);
@@ -213,6 +217,32 @@ PackedFloat32Array TerrainNative::corners_rect(const Rect2i &r) const {
 		}
 	}
 	return out;
+}
+
+// Godot 4.7.2 の sort_custom と同じ比較・並べ替え。等深度に別の優先順位を足さない。
+// 行全体を交換せず、比較に使う奥行きと参照元の番号だけを並べる。
+Array TerrainNative::ordered_depth_items(const Array &items) const {
+	struct Entry {
+		double depth;
+		int64_t index;
+		bool operator<(const Entry &other) const { return depth < other.depth; }
+	};
+	const int64_t count = items.size();
+	std::vector<Entry> order;
+	order.reserve(count);
+	for (int64_t i = 0; i < count; ++i) {
+		if (items[i].get_type() != Variant::ARRAY) return {};
+		const Array row = items[i];
+		if (row.is_empty() || row[0].get_type() != Variant::FLOAT) return {};
+		const double depth = row[0];
+		if (!std::isfinite(depth)) return {};
+		order.push_back({depth, i});
+	}
+	godot::SortArray<Entry>().sort(order.data(), count);
+	Array sorted;
+	if (sorted.resize(count) != OK) return {};
+	for (int64_t i = 0; i < count; ++i) sorted[i] = items[order[i].index];
+	return sorted;
 }
 
 Rect2 TerrainNative::screen_rect(const Rect2i &r, Vector2 off) const {

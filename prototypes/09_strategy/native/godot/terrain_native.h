@@ -59,6 +59,7 @@ public:
 			const PackedFloat32Array &looks, const Dictionary &styles, Vector2 off, Vector3 scale, Rect2 cull, double minimum) const;
 	int draw_image_run(const RID &item, const Array &images) const;
 	float ground_at(float cx, float cy) const { return mesh.ground_at(cx, cy); }
+	Array ordered_depth_items(const Array &items) const;
 	Rect2 screen_rect(const Rect2i &r, Vector2 off) const;
 	Array waterfalls(const Rect2i &r, Vector2 off) const;
 
