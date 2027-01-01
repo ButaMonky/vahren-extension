@@ -3076,19 +3076,37 @@ func _loop_key(clip_id: String, frame: int) -> String:
 	return "@anim/%s/%d" % [clip_id, frame]
 
 
+# 再生の追加・終了とイベント通知が済んだ後、登録と地形窓の更新中だけ参照する。
+# 同じ座標の別物や同じ物の複数再生は、元の順番と is_same で区別する。
+var _break_at := {}
+var _empty_plays := []
+
+func _index_break_plays() -> void:
+	if _break_plays.size() < 12: return
+	for play: Dictionary in _break_plays:
+		var ob: Dictionary = play.ob
+		var cell := Vector2(ob.get("x",0),ob.get("y",0))
+		_break_at.get_or_add(cell,[]).append(play)
+
+
+func _break_candidates(ob: Dictionary) -> Array:
+	if _break_at.is_empty(): return _break_plays
+	return _break_at.get(Vector2(ob.get("x",0),ob.get("y",0)),_empty_plays)
+
+
 func ob_key(ob: Dictionary) -> String:
 	if ob.has("_initial_id"):
-		for play in _break_plays:
+		for play in _break_candidates(ob):
 			if is_same(play.ob, ob): return _break_key(play.clip_id, play.frame)
 	if ob.get("state", "") == "broken" and ob.def.has("break_anim"):
-		for play in _break_plays:   # 壊れる動きの途中は、壊れた姿の動きより先
+		for play in _break_candidates(ob):   # 壊れる動きの途中は、壊れた姿の動きより先
 			if is_same(play.ob, ob) and _break_clips.has(String(ob.def.break_anim)): return _break_key(String(ob.def.break_anim), play.frame)
 	if ob.has("x") and object_loop_active(ob):
 		return _loop_key(_loop_id(ob), _loop_frame(ob))
 	if ob.get("state","") == "broken" and ob.def.has("break_anim"):
 		var clip_id := String(ob.def.break_anim)
 		if _break_clips.has(clip_id):
-			for play in _break_plays:
+			for play in _break_candidates(ob):
 				if is_same(play.ob,ob): return _break_key(clip_id,play.frame)
 			return _break_key(clip_id,_break_clips[clip_id].frames.size()-1)
 	var k := obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), "" if not ob.has("state") else ObjectStates.view_state(ob), int(ob.get("link", -1)))
@@ -3872,6 +3890,7 @@ func advance(delta: float) -> void:
 	var rebuild_statics := false
 	var shaken := _advance_shakes(delta)
 	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty or children_changed or shaken:
+		_index_break_plays()
 		var frames_only := not _scenery_state_dirty and not children_changed and not shaken
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
@@ -3879,6 +3898,7 @@ func advance(delta: float) -> void:
 		elif _pending_cells.is_empty(): rebuild_statics = not frames_only or not _patch_frames()
 	_apply_terrain_changes()
 	_update_terrain_window(rebuild_statics)
+	_break_at.clear()
 	_sync_effect_wind()
 	_leaf_update(delta)
 	_glints.advance(delta)
