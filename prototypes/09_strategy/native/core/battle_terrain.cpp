@@ -400,12 +400,14 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 	if (cells.empty()) {
 		return;
 	}
+	bool shared_changed = false;
 	bool changed = (int)region.size() != W * H;
 	for (size_t k = 0; k < cells.size(); k++) {
 		int i = cells[k];
 		if (i < 0 || i >= W * H) {
 			continue;
 		}
+		shared_changed |= hts[i] != heights[k] || (walk[i] == 2) != (p_walk[k] == 2);
 		hts[i] = heights[k];
 		if (walk[i] != p_walk[k]) changed = true;
 		walk[i] = p_walk[k];
@@ -415,6 +417,13 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 	if (rebuild_edges(0, &cells) || changed) build_regions_mt(0);
 	// 追加層も地面の高さと穴を参照する。飛行層の扱いは従来どおり。
 	for (int k = 0; k < (int)extra.size(); k++) {
+		// 追加層は通行可否と費用を独自に持つ。高さと穴が同じなら層固有の変更時に更新する。
+		const MoveLayer &layer = extra[k];
+		const size_t n = size_t(W) * H;
+		// 飛び番号の未登録層や地図切り替え中の旧寸法の表は参照しない。
+		if (layer.walk.size() != n || layer.cost.size() != n || layer.speed.size() != n) continue;
+		if (!shared_changed && size_t(k + 2) < edges_current.size() && edges_current[k + 2]
+				&& layer.region.size() == n && layer.in_nb.size() == n * 8 && layer.in_cost.size() == n * 8) continue;
 		if (rebuild_edges(k + 2, &cells) || (int)extra[k].region.size() != W * H) build_regions_mt(k + 2);
 	}
 	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す（下の面そのものは GDScript が送り直す）
