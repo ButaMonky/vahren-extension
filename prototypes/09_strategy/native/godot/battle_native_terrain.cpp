@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <cstring>
+#include <cstdint>
+#include <godot_cpp/variant/variant_internal.hpp>
 
 using namespace godot;
 
@@ -261,24 +264,38 @@ void BattleNative::set_layer_cells(int mt, const PackedInt32Array &cells, const 
 Array BattleNative::object_grid_candidates(const Array &objects) const {
 	const Variant key("def"), gate("gate"), shots("blocks_shots"), cover("cover"), under("under");
 	const Variant states("states"), broken("broken");
+	// この呼び出しの間だけ、同じ定義辞書を参照する物の分類を共有する。
+	// objects が辞書を保持する。結果は必ず物の順に追加し、状態の実判定は呼び出し元で行う。
+	// 定義がすべて異なる地図でも追加の動的確保をしない。衝突時は再判定する。
+	struct Flags { uintptr_t id; bool gate, wall, deck; };
+	Flags known[256] = {};
+	const Variant nil;
 	Array gates, walls, decks;
-	for (int i = 0; i < objects.size(); ++i) {
+	const int count = objects.size();
+	for (int i = 0; i < count; ++i) {
 		const Variant &item = objects[i];
-		const Dictionary ob = item;
-		const Dictionary def = ob[key];
-		if (def.has(gate)) gates.append(item);
-		bool wall = def.has(shots) || def.has(cover);
-		bool deck = def.has(under);
-		if (def.has(states)) {
-			// 定義の states は壊れる前の状態にも効く。全て元の判定に任せる。
-			wall = deck = true;
-		} else if (def.has(broken) && def[broken].get_type() == Variant::DICTIONARY) {
-			const Dictionary after = def[broken];
-			wall = wall || after.has(shots) || after.has(cover);
-			deck = deck || after.has(under);
+		if (item.get_type() != Variant::DICTIONARY) continue;
+		const Dictionary &ob = *VariantInternal::get_dictionary(&item);
+		const Variant value = ob.get(key, nil);
+		if (value.get_type() != Variant::DICTIONARY) continue;
+		const Dictionary &def = *VariantInternal::get_dictionary(&value);
+		uintptr_t id;
+		static_assert(sizeof(id) == sizeof(Dictionary));
+		std::memcpy(&id, def._native_ptr(), sizeof(id));
+		Flags &f = known[((id >> 4) ^ (id >> 12)) & 255];
+		if (!id || f.id != id) {
+			f = {id, def.has(gate), def.has(shots) || def.has(cover), def.has(under)};
+			if (def.has(states)) {
+				f.wall = f.deck = true;
+			} else if (def.has(broken) && def[broken].get_type() == Variant::DICTIONARY) {
+				const Dictionary after = def[broken];
+				f.wall = f.wall || after.has(shots) || after.has(cover);
+				f.deck = f.deck || after.has(under);
+			}
 		}
-		if (wall) walls.append(item);
-		if (deck) decks.append(item);
+		if (f.gate) gates.append(item);
+		if (f.wall) walls.append(item);
+		if (f.deck) decks.append(item);
 	}
 	Array result;
 	result.append(gates);
