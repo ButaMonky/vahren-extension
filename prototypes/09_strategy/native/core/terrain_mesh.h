@@ -83,8 +83,8 @@ public:
 	// ---- 描く ----
 	// 地図全体（外周 → 地図、奥から手前）
 	void emit_all(float offx, float offy, bool depth, std::vector<DrawBatch> &out) const;
-	// 画面の四角に重なるマスだけ（同じ順番）
-	void emit_rect(float rx, float ry, float rw, float rh, float offx, float offy, bool depth, std::vector<DrawBatch> &out) const;
+	// 画面の四角に重なるマスだけ。GPU転送時のみ、内部が交わらない同じ高さの水平面をまとめる。
+	void emit_rect(float rx, float ry, float rw, float rh, float offx, float offy, bool depth, std::vector<DrawBatch> &out, bool raster = false) const;
 
 private:
 	int W = 0, H = 0, tw = 32, th = 16, hw = 16, hh = 8, climb = 6, ring = 6, L = 0;

@@ -16,13 +16,15 @@ struct TerrainMesh::Emitter {
 	std::vector<DrawBatch> &out;
 	// 直近の束についてのみ全頂点を囲む矩形を保持する。
 	// 間のどの束にも接触しない四角だけを前の同じ素材へ移す。
-	struct Bounds { float left, top, right, bottom; };
+	struct Bounds { float left, top, right, bottom; bool level; float height; };
 	static constexpr size_t limit = 16;
 	Bounds recent[limit];
 	const size_t first;
 	const bool depth;
-	explicit Emitter(std::vector<DrawBatch> &o, bool p_depth = false) : out(o), first(o.size()), depth(p_depth) {}
-	DrawBatch &batch(int tex, const float *p) {
+	const bool raster;
+	explicit Emitter(std::vector<DrawBatch> &o, bool p_depth = false, bool p_raster = false) :
+			out(o), first(o.size()), depth(p_depth), raster(p_raster) {}
+	DrawBatch &batch(int tex, const float *p, bool level, float height) {
 		// 深度面の素材は共通なので、従来の順番のまま連結する。
 		if (depth) {
 			if (out.empty() || out.back().tex != tex) {
@@ -31,7 +33,7 @@ struct TerrainMesh::Emitter {
 			}
 			return out.back();
 		}
-		Bounds r{p[0], p[1], p[0], p[1]};
+		Bounds r{p[0], p[1], p[0], p[1], level, height};
 		for (int k = 2; k < 8; k += 2) {
 			r.left = std::min(r.left, p[k]);
 			r.top = std::min(r.top, p[k + 1]);
@@ -43,12 +45,16 @@ struct TerrainMesh::Emitter {
 			--i;
 			Bounds &b = recent[i % limit];
 			if (out[i].tex == tex) {
+				b.level = b.level && level && b.height == height;
 				b.left = std::min(b.left, r.left);
 				b.top = std::min(b.top, r.top);
 				b.right = std::max(b.right, r.right);
 				b.bottom = std::max(b.bottom, r.bottom);
 				return out[i];
 			}
+			// 同じ高さの水平な地面は格子の共有辺と頂点だけで接する。
+			// 側面や水際が混ざった時点で通常の矩形検査に戻す。
+			if (raster && level && b.level && b.height == height) continue;
 			if (!(r.left > b.right + 1 || r.right + 1 < b.left ||
 				  r.top > b.bottom + 1 || r.bottom + 1 < b.top)) break;
 		}
@@ -58,8 +64,8 @@ struct TerrainMesh::Emitter {
 		return out.back();
 	}
 	// 4頂点を順に格納。送信時に 0-1-2 と 0-2-3 を参照して元の対角線を保つ。
-	void quad(int tex, const float *p, const float *uv, const Rgba *c) {
-		DrawBatch &b = batch(tex, p);
+	void quad(int tex, const float *p, const float *uv, const Rgba *c, bool level = false, float height = 0) {
+		DrawBatch &b = batch(tex, p, level, height);
 		b.pos.insert(b.pos.end(), p, p + 8);
 		b.uv.insert(b.uv.end(), uv, uv + 8);
 		for (int i = 0; i < 4; ++i) {
@@ -726,7 +732,7 @@ void TerrainMesh::draw_cell(Emitter &e, int x, int y, float offx, float offy, bo
 			draw_shore(e, x, y, hs, offx, offy, vc);
 		} else {
 			int t = TEX_ATLAS + chunk_of(x, y);
-			e.quad(t, pts, uv, vc);
+			e.quad(t, pts, uv, vc, hs[0] == hs[1] && hs[0] == hs[2] && hs[0] == hs[3], hs[0]);
 		}
 	}
 	// 手前左の辺（左の角3・下の角2）と、手前の (x, y+1) の上の角0・右の角1
@@ -881,7 +887,7 @@ void TerrainMesh::draw_ring(Emitter &e, int x, int y, float offx, float offy, bo
 	cell_uvs(cx, cy, uv);
 	Rgba c(k, k, k);
 	Rgba cs[4] = { c, c, c, c };
-	e.quad(TEX_ATLAS + chunk_of(cx, cy), pts, uv, cs);
+	e.quad(TEX_ATLAS + chunk_of(cx, cy), pts, uv, cs, true, BASE_H);
 }
 
 void TerrainMesh::emit_all(float offx, float offy, bool depth, std::vector<DrawBatch> &out) const {
@@ -903,8 +909,8 @@ void TerrainMesh::emit_all(float offx, float offy, bool depth, std::vector<DrawB
 	}
 }
 
-void TerrainMesh::emit_rect(float rx, float ry, float rw, float rh, float offx, float offy, bool depth, std::vector<DrawBatch> &out) const {
-	Emitter e(out, depth);
+void TerrainMesh::emit_rect(float rx, float ry, float rw, float rh, float offx, float offy, bool depth, std::vector<DrawBatch> &out, bool raster) const {
+	Emitter e(out, depth, raster);
 	int R = ring;
 	float maxh = (float)max_height();
 	int u0 = (int)std::floor((rx - offx) / hw) - 2;
