@@ -19,7 +19,128 @@ uint64_t salt_for(int64_t seed) {
 }
 }
 
+// 戦闘中の再集計。通常の景物は座標の配列を作らず直接処理する。
+// 状態差分・門・向き・足場は地図本体が決めたマスと通行判定を配置順に反映する。
+Dictionary AutoPlacementNative::stack_battle(Object *map, const Array &objects, Vector2i extent) {
+	const int w = extent.x, h = extent.y;
+	const StringName detail("_stack_detail");
+	if (!map || !map->has_method(detail) || w <= 0 || h <= 0 || int64_t(w)*h > INT32_MAX) return {};
+	const int n = w*h;
+	PackedInt32Array add, cost;
+	PackedByteArray walk, blocked;
+	if (add.resize(n)!=OK || cost.resize(n)!=OK || walk.resize(n)!=OK || blocked.resize(n)!=OK) return {};
+	add.fill(0);
+	cost.fill(0);
+	walk.fill(0);
+	blocked.fill(0);
+	auto *heights = add.ptrw(), *weights = cost.ptrw();
+	auto *floors = walk.ptrw(), *walls = blocked.ptrw();
+	Dictionary decals;
+	Array linked;
+	bool refresh_children = false;
+	const Variant connect("connect"), children("children"), prior("_children"), prior_def("_children_def"), prior_sig("_children_sig");
+	const Variant def("def"), state("state"), pose("prefab_pose"), dirs("dirs"), gate("gate"), closed("closed_in_battle");
+	const Variant lift("lift"), decal("decal"), ghost("ghost"), footing("footing"), walkable("walkable"), cells("cells");
+	const Variant x("x"), y("y"), base("base"), passable("passable"), weight("move_cost"), zero(0), no(false), yes(true), nil;
+	const String block("block"), floor("walk"), normal("normal");
+	std::vector<int> positions;
+	auto index = [&](int64_t cx, int64_t cy) -> int {
+		return cx>=0 && cy>=0 && cx<w && cy<h ? int(cy*w+cx) : -1;
+	};
+	for (int64_t j=0; j<objects.size(); ++j) {
+		if (objects[j].get_type()!=Variant::DICTIONARY) return {};
+		Dictionary ob = objects[j];
+		if (ob.is_read_only() || ob.get(def,nil).get_type()!=Variant::DICTIONARY) return {};
+		const Dictionary d = ob.get(def,nil);
+		if (d.has(connect)) linked.append(ob);
+		// 定義から子が消えた場合も、旧参照を消すため通常の更新を行う。
+		if (!refresh_children) refresh_children = d.has(children) || ob.has(prior) || ob.has(prior_def) || ob.has(prior_sig);
+		const String st = ob.get(state, String());
+		const bool simple = (st.is_empty() || st==normal) && !ob.has(pose) && !d.has(dirs) && !d.has(gate) &&
+				!d.has(closed) && !d.has(footing) && !d.get(walkable,no).booleanize() && !d.get(decal,no).booleanize() &&
+				!d.get(ghost,no).booleanize() && int64_t(ob.get(lift,d.get(lift,zero)))<=0;
+		int bottom = 0;
+		if (simple) {
+			positions.clear();
+			const int64_t px=ob.get(x,zero), py=ob.get(y,zero);
+			if (px<INT32_MIN || px>INT32_MAX || py<INT32_MIN || py>INT32_MAX) return {};
+			auto put = [&](int64_t cx, int64_t cy) {
+				const int k=index(cx,cy);
+				if (k>=0) {
+					bottom=std::max(bottom, int(heights[k]));
+					positions.push_back(k);
+				}
+			};
+			if (!d.has(cells)) put(px,py);
+			else {
+				if (d.get(cells,nil).get_type()!=Variant::ARRAY) return {};
+				const Array offsets = d.get(cells,nil);
+				for (int64_t i=0; i<offsets.size(); ++i) {
+					if (offsets[i].get_type()!=Variant::ARRAY) return {};
+					const Array pair=offsets[i];
+					if (pair.size()<2) return {};
+					const int64_t dx=pair[0], dy=pair[1];
+					if (dx<INT32_MIN || dx>INT32_MAX || dy<INT32_MIN || dy>INT32_MAX) return {};
+					put(int32_t(px+dx), int32_t(py+dy));
+				}
+			}
+			ob[base]=bottom;
+			if (!d.get(passable,yes).booleanize()) {
+				for (int k : positions) walls[k]=1;
+			} else {
+				const int c=int(std::clamp<int64_t>(int64_t(d.get(weight,zero)),0,200));
+				if (c) for (int k : positions) weights[k]=std::max(int(weights[k]),c);
+			}
+			continue;
+		}
+		const Array info=map->call(detail,ob);
+		if (info.size()!=4) return {};
+		const Array area=info[0];
+		const bool paint=info[1];
+		for (int64_t i=0; i<area.size(); ++i) {
+			const Vector2i p=area[i];
+			const int k=index(p.x,p.y);
+			if (k<0) continue;
+			if (paint) {
+				if (!decals.has(k)) decals[k]=Array();
+				Array list=decals[k];
+				list.append(ob);
+			} else bottom=std::max(bottom,int(heights[k]));
+		}
+		ob[base]=bottom;
+		const int c=info[2];
+		const Array footprint=info[3];
+		for (int64_t i=0; i<footprint.size(); ++i) {
+			const Array entry=footprint[i];
+			if (entry.size()!=3) return {};
+			const Vector2i p=entry[0];
+			const int k=index(p.x,p.y);
+			if (k<0) continue;
+			const String kind=entry[1];
+			if (kind==block) walls[k]=1;
+			else {
+				weights[k]=std::max(int(weights[k]),c);
+				if (kind==floor) {
+					heights[k]=int32_t(int64_t(bottom)+int64_t(entry[2]));
+					floors[k]=1;
+					walls[k]=0;
+				}
+			}
+		}
+	}
+	Dictionary result;
+	result["add"]=add;
+	result["walk"]=walk;
+	result["cost"]=cost;
+	result["blocked"]=blocked;
+	result["decals"]=decals;
+	result["linked"]=linked;
+	result["refresh_children"]=refresh_children;
+	return result;
+}
+
 void AutoPlacementNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("stack_battle","map","objects","extent"), &AutoPlacementNative::stack_battle);
 	ClassDB::bind_method(D_METHOD("configure","extent","terrains","objects"), &AutoPlacementNative::configure);
 	ClassDB::bind_method(D_METHOD("refresh","rect","ground","cover","holes","occupied","excluded"), &AutoPlacementNative::refresh);
 	ClassDB::bind_method(D_METHOD("instance_types"), &AutoPlacementNative::instance_types);

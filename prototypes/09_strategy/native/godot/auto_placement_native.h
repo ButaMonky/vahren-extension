@@ -36,6 +36,7 @@ class AutoPlacementNative : public RefCounted {
 protected:
 	static void _bind_methods();
 public:
+	Dictionary stack_battle(Object *map, const Array &objects, Vector2i extent);
 	void configure(Vector2i extent, const Dictionary &terrains, const Dictionary &objects);
 	Rect2i refresh(Rect2i rect, const Array &ground, const Dictionary &cover, const PackedByteArray &holes,
 			const Dictionary &occupied, const Dictionary &excluded);
