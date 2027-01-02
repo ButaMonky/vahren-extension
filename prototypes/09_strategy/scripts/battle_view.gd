@@ -2582,6 +2582,9 @@ var _foot_tick := -1
 
 # コマ送りがある物の登録位置。全登録のたびに作り直し、地図や子が変われば使わない。
 var _frame_rows := []
+# 同じ advance 内の画像照合から部分更新までの一時表。親の後ろに子を並べる。
+# 未照合の瓦礫などは -1 のままにして、必要な時だけ従来の絵を調べる。
+var _frame_slots := PackedInt32Array()
 var _frame_owner = null
 var _frame_generation = null
 var _frame_sizes := Vector4i.ZERO
@@ -2595,12 +2598,14 @@ func _patch_frames() -> bool:
 	if _frame_sizes != Vector4i(sim.map.objects.size(), sim.map.child_objects.size(), _break_plays.size(), batcher.static_count()): return false
 	var pairs := PackedInt32Array()
 	var positions := PackedVector2Array()
+	var slots := PackedInt32Array()
 	for entry: Array in _frame_rows:
 		var ob: Dictionary = entry[1]
 		if not is_same(ob.def, entry[2]) or ob.get("state","") != entry[3] or ob.get("_shake_dx",0.0) != 0.0: return false
 		var key := ob_key(ob)
 		if not _obj_slot.has(key) or not (key.begins_with("@anim/") or key.begins_with("@break/")): return false
 		var slot: int = _obj_slot[key]
+		slots.append(slot)
 		if slot == entry[4]: continue
 		pairs.append(entry[0])
 		pairs.append(_kind_of[slot])
@@ -2608,9 +2613,9 @@ func _patch_frames() -> bool:
 		positions.append(pivot - batcher_foot(key, ob.def))
 	if pairs.is_empty(): return false
 	if not batcher.patch_static_frames(_frame_sizes.w, pairs, positions): return false
-	for entry: Array in _frame_rows:
-		entry[4] = _obj_slot[ob_key(entry[1])]
-	_send_no_reveal()
+	for i in _frame_rows.size():
+		_frame_rows[i][4] = slots[i]
+	_send_no_reveal(_frame_slots)
 	return true
 
 
@@ -3027,20 +3032,26 @@ func keeps_shape(ob: Dictionary) -> bool:
 
 
 # 網点で抜かない絵の種類を C++ に教える
-func _send_no_reveal() -> void:
+func _send_no_reveal(checked := PackedInt32Array()) -> void:
 	if batcher == null or not batcher.has_method("set_no_reveal_kinds"): return
 	var keep := PackedInt32Array()
 	# 地面の小さな飾り（草など）は、ユニットを隠さないので抜かない
 	for id in _deco_slot:
 		var dk: int = _kind_of[_deco_slot[id]]
 		if not keep.has(dk): keep.append(dk)
+	var index := -1
+	var shared: bool = not checked.is_empty() and checked.size() == sim.map.objects.size() + sim.map.child_objects.size()
 	for ob in sim.map.objects:
+		index += 1
 		if ob.def.get("decal", false) or not keeps_shape(ob): continue
-		var key := ob_key(ob)
-		if _obj_slot.has(key) and not keep.has(_kind_of[_obj_slot[key]]): keep.append(_kind_of[_obj_slot[key]])
+		var slot: int = checked[index] if shared else -1
+		if slot < 0: slot = _obj_slot.get(ob_key(ob),-1)
+		if slot >= 0 and not keep.has(_kind_of[slot]): keep.append(_kind_of[slot])
 	for child in sim.map.child_objects:   # 子の物は網点で抜かない（親と一緒に見せる）
-		var ckey := ob_key(child)
-		if _obj_slot.has(ckey) and not keep.has(_kind_of[_obj_slot[ckey]]): keep.append(_kind_of[_obj_slot[ckey]])
+		index += 1
+		var slot: int = checked[index] if shared else -1
+		if slot < 0: slot = _obj_slot.get(ob_key(child),-1)
+		if slot >= 0 and not keep.has(_kind_of[slot]): keep.append(_kind_of[slot])
 	for id in sim.map.object_defs:
 		var def = sim.map.object_defs[id]
 		if typeof(def) != TYPE_DICTIONARY or not keeps_shape({"id": id, "def": def, "h": -1, "dir": 0, "state": ""}): continue
@@ -3510,13 +3521,21 @@ func batcher_foot(key: String, def: Dictionary) -> Vector2:
 
 # 物の絵がアトラスにそろっているか（エディターで新しい高さの城壁を置いたときなど）
 func batch_has_all_objects() -> bool:
+	var share := not _frame_slots.is_empty()
+	var index: int = sim.map.objects.size()
 	for child in sim.map.child_objects:
-		if not _obj_slot.has(ob_key(child)): return false
+		var slot: int = _obj_slot.get(ob_key(child),-1)
+		if slot < 0: return false
+		if share: _frame_slots[index] = slot
+		index += 1
+	index = -1
 	for ob in sim.map.objects:
+		index += 1
 		if ob.def.get("decal", false): continue
 		if (ob["def"].get("scenery", false) and ob.get("state", "") == "broken") or ObjectStates.rubble_gone(ob): continue
-		if not _obj_slot.has(ob_key(ob)):
-			return false
+		var slot: int = _obj_slot.get(ob_key(ob),-1)
+		if slot < 0: return false
+		if share: _frame_slots[index] = slot
 		if ob.def.has("sign"):
 			var s: Dictionary = SignLayer.sign_of(ob.def, ob)
 			if not s.is_empty() and not _obj_slot.has(SignLayer.key_of(s)): return false
@@ -3984,9 +4003,13 @@ func advance(delta: float) -> void:
 		_index_break_plays()
 		var frames_only := not _scenery_state_dirty and not children_changed and not shaken
 		_scenery_state_dirty = false
+		if frames_only and _pending_cells.is_empty() and _frame_ready and not _frame_rows.is_empty() and (not _terrain_windowed or _terrain_window.encloses(cull_rect)):
+			_frame_slots.resize(sim.map.objects.size()+sim.map.child_objects.size())
+			_frame_slots.fill(-1)
 		if not batch_has_all_objects(): rebuild_batch()
 		# 地形の更新でも静物を再登録する。移動時は新しい描画窓だけに登録する。
 		elif _pending_cells.is_empty(): rebuild_statics = not frames_only or not _patch_frames()
+		_frame_slots.clear()
 	if _apply_terrain_changes(true): rebuild_statics = true
 	_update_terrain_window(rebuild_statics)
 	_break_at.clear()
