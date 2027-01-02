@@ -48,6 +48,20 @@ func _initialize() -> void:
 	if not battle.find_path(START, GOAL, false).is_empty():
 		quit(5)
 		return
+	# 同じ長さの上下の迂回では、従来の優先度とマス番号が選ぶ上側の経路を保つ。
+	heights.resize(35)
+	heights.fill(0)
+	walk.resize(35)
+	walk.fill(1)
+	walk[17] = 0
+	costs.resize(35)
+	costs.fill(10)
+	battle.set_map(7,5,heights,walk,costs,heights)
+	battle.finish_setup()
+	var expected := PackedVector2Array([Vector2(2.5,1.5),Vector2(3.5,1.5),Vector2(4.5,1.5),Vector2(5.5,2.5)])
+	if battle.find_path(Vector2i(1,2),Vector2i(5,2),false) != expected:
+		quit(7)
+		return
 	# 以前の20ビットの番号が折り返す位置をまたぐ。最下段だけを歩けるようにする。
 	var n := 1024 * 1025
 	heights.resize(n)

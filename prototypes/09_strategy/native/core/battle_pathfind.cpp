@@ -69,15 +69,39 @@ std::vector<Vec2> Battle::search_path(int sx, int sy, int gx, int gy, int mt, in
 	auto &seen = work.seen;
 	auto &stamp = work.stamp;
 	auto &queue = work.queue;
+	// 優先度とマス番号を合わせたキーをそのまま比較し、4分ヒープで段数を減らす。
 	const auto heap_push = [&](int64_t v) {
+		size_t i = queue.size();
 		queue.push_back(v);
-		std::push_heap(queue.begin(), queue.end(), std::greater<int64_t>());
+		while (i) {
+			const size_t parent = (i-1)/4;
+			if (queue[parent] <= v) break;
+			queue[i] = queue[parent];
+			i = parent;
+		}
+		queue[i] = v;
 	};
 	const auto heap_pop = [&]() {
-		std::pop_heap(queue.begin(), queue.end(), std::greater<int64_t>());
-		const int64_t v = queue.back();
+		const int64_t top = queue.front(), last = queue.back();
 		queue.pop_back();
-		return v;
+		const size_t n = queue.size();
+		if (!n) return top;
+		size_t i = 0;
+		for (size_t child = 1; child < n; child = i*4+1) {
+			size_t best = child;
+			if (child+3 < n) {
+				const size_t a = queue[child] < queue[child+1] ? child : child+1;
+				const size_t b = queue[child+2] < queue[child+3] ? child+2 : child+3;
+				best = queue[a] < queue[b] ? a : b;
+			} else {
+				for (size_t k = child+1; k < n; ++k) if (queue[k] < queue[best]) best = k;
+			}
+			if (last <= queue[best]) break;
+			queue[i] = queue[best];
+			i = best;
+		}
+		queue[i] = last;
+		return top;
 	};
 	std::vector<Vec2> out;
 	if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) {
