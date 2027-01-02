@@ -136,6 +136,8 @@ static bool extend_sprite_edges(const Ref<Image> &image) {
 void TerrainNative::_bind_methods() {
 	ClassDB::bind_static_method("TerrainNative", D_METHOD("extend_sprite_edges", "image"), &extend_sprite_edges);
 	ClassDB::bind_static_method("TerrainNative",D_METHOD("shot_coverage","image"), &ShotGpu::coverage);
+	ClassDB::bind_static_method("TerrainNative",D_METHOD("shot_alpha_bits","image"), &ShotGpu::alpha_bits);
+	ClassDB::bind_static_method("TerrainNative",D_METHOD("shot_frame_coverage","bits","size","frame"), &ShotGpu::frame_coverage);
 	ClassDB::bind_method(D_METHOD("begin_gpu_images","item","enabled"), &TerrainNative::begin_gpu_images);
 	ClassDB::bind_method(D_METHOD("gpu_texture","texture"), &TerrainNative::gpu_texture);
 	ClassDB::bind_method(D_METHOD("gpu_image_stats"), &TerrainNative::gpu_image_stats);
