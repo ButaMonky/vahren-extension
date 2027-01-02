@@ -820,9 +820,9 @@ func _update_move_layers(cells: PackedInt32Array) -> void:
 				keys[key] = samples.size()
 				samples.append(i)
 			groups_at.append(keys[key])
-	var grouped: bool = cells.size() >= 32 and move_ids.size() >= 3 and native.has_method(&"set_layer_group")
+	var grouped: bool = (cells.size() >= 32 or move_ids.size() >= 12) and move_ids.size() >= 3 and native.has_method(&"set_layer_group")
 	# 分類ごとに同じ移動値が続く場合だけ、マス別の展開をC++側に渡す。
-	var compact: bool = grouped and samples.size() * 2 < cells.size() and native.has_method(&"set_layer_samples")
+	var compact: bool = grouped and cells.size() >= 32 and samples.size() * 2 < cells.size() and native.has_method(&"set_layer_samples")
 	var layers := []
 	for k in move_ids.size():
 		var d: Dictionary = move_defs[move_ids[k]]
