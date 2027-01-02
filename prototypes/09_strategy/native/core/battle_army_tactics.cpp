@@ -1,3 +1,8 @@
+#include <atomic>
+#include <thread>
+#if defined(__MINGW32__) || defined(__unix__) || defined(__APPLE__)
+#include <pthread.h>
+#endif
 // 軍の作戦（rules.vt.army_tactics）：陣営ごとに「CPU の部隊がどの敵の部隊を狙うか」を決める部品。
 // 原作（迫真戦記 ver0.67）の軍の管理の作戦 0〜3 を写したもの。静的解析だけで、原作を動かしての照合はまだ。
 //   研究：REF_BATTLE_AI_MORALE.md §Z（作戦 0 からの移り方）・§AD（作戦 1）・§AE（作戦 2）・§AF（作戦の切り替え）、
@@ -125,7 +130,7 @@ bool Battle::army_tactics_drive(const Squad &sq) const {
 
 // 部隊に「この兵を狙え」と命令する（原作 0x5690C0）。target < 0 なら狙いを外して止まる。
 //   原作は毎回くじ R(0, 100) を引き、部隊の先頭に道が残っていればその分待ってから、命令の時の位置へ隊列の移動を出す。
-void Battle::army_order(Squad &sq, int target) {
+void Battle::army_order(Squad &sq, int target, std::vector<int> *orders) {
 	SquadMoveState &m = sq.mv;
 	if (target < 0 || !units[target].alive) {
 		m.target = -1;
@@ -146,7 +151,7 @@ void Battle::army_order(Squad &sq, int target) {
 	const bool idle = sq.order == ORDER_NONE || !units[sq.leader].mv.marching;
 	if (idle) {
 		m.delay = -1;
-		classic_issue(sq, units[sq.leader], true);
+		classic_issue(sq, units[sq.leader], true, orders);
 	} else {
 		m.delay = (int)((float)frames * (float)rules.tick_rate / rules.vt.frames_per_sec);
 	}
@@ -190,7 +195,7 @@ int Battle::army_form_columns(int n) const {
 //   兵それぞれに自分の枠までの道を引く。兵は自分の速さで歩くので、速い兵が先に着き、列は伸びる。
 //   枠の並べ方は原作の 0x5699C0（army_form_offsets）。並ぶ順は原作の troop_sort（+0x1BC）の昇順で、Ex には
 //   その欄が無いので部隊の兵の順（隊長が先頭＝いちばん前の真ん中）。
-void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing) {
+void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing, std::vector<int> *orders) {
 	if (facing.length_sq() < 1e-8f) facing = sq.facing;
 	facing = facing.normalized();
 	sq.facing = facing;
@@ -212,16 +217,64 @@ void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing) {
 		goal.y = std::clamp(goal.y, 0.01f, (float)H - 0.01f);
 		const int s = cidx(u.pos), g = cidx(goal);
 		UnitMoveState &m = u.mv;
-		m.march_path = u.fly ? std::vector<Vec2>{} : find_path_mt(s % W, s / W, g % W, g / W, u.mt, u.team, u.lv == 2);
+		if (orders && !u.fly) orders->push_back(id);
+		else m.march_path = u.fly ? std::vector<Vec2>{} : find_path_mt(s % W, s / W, g % W, g / W, u.mt, u.team, u.lv == 2);
 		m.march_i = 0;
 		m.march_goal = goal;
 		m.march_waiting = false;
 		// 道が見つからない（枠が歩けないマス・行けない場所）なら、この兵は枠へ歩かず、今までどおり隊列に付いて行く。
-		m.marching = u.fly || s == g || !m.march_path.empty();
+		if (!orders || u.fly) m.marching = u.fly || s == g || !m.march_path.empty();
 	}
 }
 
 // 進み方をやめる（狙いを外した・組み直す）。
+// 作戦の見直しでは各部隊に一度だけ命令する。次の作戦に切り替わる前に、
+// 経路だけを独立に求めて元の順で確定する。乱数や兵の状態は作業側で変更しない。
+void Battle::resolve_marches(const std::vector<int> &orders) {
+	if (orders.empty()) return;
+	std::vector<std::vector<Vec2>> paths(orders.size());
+	std::atomic<size_t> cursor{0};
+	const auto search = [&](PathWork work) {
+		for (;;) {
+			const size_t i = cursor.fetch_add(1, std::memory_order_relaxed);
+			if (i >= orders.size()) return;
+			const Unit &u = units[orders[i]];
+			const int s = cidx(u.pos), g = cidx(u.mv.march_goal);
+			paths[i] = search_path(s % W, s / W, g % W, g / W, u.mt, u.team, u.lv == 2, -1, work);
+		}
+	};
+#if defined(__MINGW32__) || defined(__unix__) || defined(__APPLE__)
+	// 小規模な命令は直列。追加の探索表は合計64MiBまで。作業者を作れなくても呼出側で完走する。
+	const size_t nodes = a_seen.size();
+	const unsigned cpus = orders.size() >= 48 ? std::thread::hardware_concurrency() : 0;
+	const size_t extra = cpus > 1 && nodes > 0 ? std::min<size_t>({7, cpus - 1, orders.size() / 32,
+			(64u << 20) / (3 * sizeof(int)) / nodes}) : 0;
+	std::array<pthread_t, 7> workers{};
+	auto run = [&]() {
+		std::vector<int> dist(nodes), successor(nodes), seen(nodes);
+		std::vector<int64_t> queue;
+		int stamp = 0;
+		search({dist, successor, seen, stamp, queue});
+	};
+	size_t started = 0;
+	for (; started < extra; ++started) {
+		if (pthread_create(&workers[started], nullptr, [](void *arg) -> void * {
+			(*static_cast<decltype(run) *>(arg))();
+			return nullptr;
+		}, &run) != 0) break;
+	}
+#endif
+	search({a_g, a_next, a_seen, a_stamp, heap});
+#if defined(__MINGW32__) || defined(__unix__) || defined(__APPLE__)
+	for (size_t i = 0; i < started; ++i) pthread_join(workers[i], nullptr);
+#endif
+	for (size_t i = 0; i < orders.size(); ++i) {
+		Unit &u = units[orders[i]];
+		u.mv.march_path = std::move(paths[i]);
+		u.mv.marching = cidx(u.pos) == cidx(u.mv.march_goal) || !u.mv.march_path.empty();
+	}
+}
+
 void Battle::army_march_stop(Squad &sq) {
 	for (int id : sq.members) {
 		UnitMoveState &m = units[id].mv;
@@ -270,7 +323,7 @@ bool army_target_squad(const Battle &b, const Squad &sq, int team) {
 // 作戦 1（原作 0x44B240、§AD）：敵の部隊の兵の戦力の合計が最大（強い方）か最小（弱い方）の部隊へ、全部隊を向かわせる。
 //   強い方を選ぶのは P > B1、B1＝btl_battlemode − trunc(0.5 + 0.02 × btl_mode_coe × kosen)、P は 0〜99 のくじ。
 //   同じ値なら先に見た部隊。最大の初期値は 0 なので、戦力が全部 0 なら選べない（原作どおり）。
-void Battle::army_mode_concentrate(int team) {
+void Battle::army_mode_concentrate(int team, std::vector<int> *orders) {
 	const auto &v = rules.vt;
 	const int b1 = (int)v.army_battlemode - (int)(0.5f + 0.02f * v.army_mode_coe * v.army_kosen);
 	const bool strong = rng_index(100) > b1;
@@ -293,14 +346,14 @@ void Battle::army_mode_concentrate(int team) {
 		if (sq.team != team || !army_tactics_drive(sq)) continue;
 		// 近接の部隊（先頭が近接）は、印があれば魔法の兵の部隊を狙う。
 		const int chosen = army_role(units[sq.leader]) == 0 && raid >= 0 ? raid : pick;
-		army_order(sq, chosen >= 0 ? squads[chosen].leader : -1);
+		army_order(sq, chosen >= 0 ? squads[chosen].leader : -1, orders);
 	}
 }
 
 // 作戦 2（原作 0x44BBB0、§AE）：自分の部隊をくじの順に並べ、それぞれ一番近い、まだ割り当てていない敵の部隊を狙う。
 //   敵の部隊が尽きたら全部を戻して続ける（敵が少なければ同じ敵を何部隊も狙う）。距離は部隊の先頭どうし。
 //   印（btl_raidback）があれば先に、魔法の兵が先頭の敵の部隊へ、640 px 以内で一番近い近接の部隊を向かわせる。
-void Battle::army_mode_spread(int team) {
+void Battle::army_mode_spread(int team, std::vector<int> *orders) {
 	std::vector<int> mine, foes;
 	for (const Squad &sq : squads) {
 		if (sq.team == team && army_tactics_drive(sq)) mine.push_back(sq.id);
@@ -308,7 +361,7 @@ void Battle::army_mode_spread(int team) {
 	}
 	if (mine.empty()) return;
 	if (foes.empty()) {
-		for (int id : mine) army_order(squads[id], -1);
+		for (int id : mine) army_order(squads[id], -1, orders);
 		return;
 	}
 	// 原作のくじの並べ替え（0x501CA0）：j＝2..n で、j−1 番目とくじ（0〜j−1）の番目を入れかえる。
@@ -331,7 +384,7 @@ void Battle::army_mode_spread(int team) {
 			}
 			if (near < 0 || done[near] || near_d * CLASSIC_PX > 640.0f) continue;
 			done[near] = 1;
-			army_order(squads[near], squads[e].leader);
+			army_order(squads[near], squads[e].leader, orders);
 		}
 	}
 	std::vector<int> order;
@@ -349,7 +402,7 @@ void Battle::army_mode_spread(int team) {
 			const float d = gap(id, e);
 			if (pick < 0 || d < pick_d) { pick = e; pick_d = d; }
 		}
-		army_order(squads[id], pick >= 0 ? squads[pick].leader : -1);
+		army_order(squads[id], pick >= 0 ? squads[pick].leader : -1, orders);
 		if (pick >= 0) {
 			open[pick] = 0;
 			if (--open_count <= 0) refill();
@@ -392,9 +445,11 @@ void Battle::update_army_tactics() {
 			const int b0 = (int)v.army_battlemode - (int)(0.5f + 0.025f * v.army_mode_coe * v.army_kosen);
 			mode = rng_index(100) >= b0 ? 2 : 1;
 		}
-		if (mode == 1) army_mode_concentrate(team);
-		else if (mode == 2) army_mode_spread(team);
+		std::vector<int> orders;
+		if (mode == 1) army_mode_concentrate(team, &orders);
+		else if (mode == 2) army_mode_spread(team, &orders);
 		else army_mode_release(team);
+		resolve_marches(orders);
 		// §AF：作戦の切り替え。R＝敵の戦力 ÷ 自軍の戦力（自軍が 0 なら 1 で割る）。
 		float foes = 0.0f;
 		for (int other = 0; other < 4; other++) {

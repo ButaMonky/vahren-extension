@@ -1298,13 +1298,13 @@ private:
 	};
 	CurePlan army_cure_plan(int team) const;
 	bool army_tactics_drive(const Squad &sq) const;
-	void army_order(Squad &sq, int target);
-	void army_mode_concentrate(int team);
-	void army_mode_spread(int team);
+	void army_order(Squad &sq, int target, std::vector<int> *orders = nullptr);
+	void army_mode_concentrate(int team, std::vector<int> *orders = nullptr);
+	void army_mode_spread(int team, std::vector<int> *orders = nullptr);
 	void army_mode_release(int team);
 	static std::vector<Vec2> army_form_offsets(const std::vector<float> &step, int cols);
 	int army_form_columns(int n) const;
-	void army_march(Squad &sq, Vec2 centre, Vec2 facing);
+	void army_march(Squad &sq, Vec2 centre, Vec2 facing, std::vector<int> *orders = nullptr);
 	void army_march_stop(Squad &sq);
 	bool army_march_step(Unit &u);
 	float army_march_left(const Unit &u) const;
@@ -1725,7 +1725,7 @@ private:
 	float classic_attack_range_px(const UnitType &t) const;
 	float formation_left_px(const Unit &u, const Squad &sq) const;
 	bool update_squad_classic(Squad &sq, const Unit &leader);   // CPU の命令を出したら true
-	void classic_issue(Squad &sq, const Unit &leader, bool force);
+	void classic_issue(Squad &sq, const Unit &leader, bool force, std::vector<int> *orders = nullptr);
 	bool classic_cohesive(const Squad &sq) const;
 	// 原作のコマ → 刻み。1 秒のコマの数は rules.vt.frames_per_sec（#2129。迫真戦記は 25、既定 100）。
 	//   以前は 1 秒＝100 コマで固定していたため、25 コマの作品では部隊の見直し・まとまりの確認が原作の 4 倍の速さだった（2026-12-18）。
@@ -1746,8 +1746,14 @@ private:
 	void clear_pending_actions();
 	void deactivate_unit(Unit &unit);
 	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1, bool fixed = false);
-	void heap_push(int64_t v);
-	int64_t heap_pop();
+	// 兵ごとに独立した探索。地図は共有し、作業領域は同時に使わない。
+	struct PathWork {
+		std::vector<int> &g, &next, &seen;
+		int &stamp;
+		std::vector<int64_t> &queue;
+	};
+	std::vector<Vec2> search_path(int sx, int sy, int gx, int gy, int mt, int team, bool start_under, int goal_under, PathWork work) const;
+	void resolve_marches(const std::vector<int> &orders);
 	int octile(int a, int b) const;
 	int nearest_open(int c, int mt) const;
 	int nearest_land(int c, int mt) const;

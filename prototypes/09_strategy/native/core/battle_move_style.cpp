@@ -206,7 +206,7 @@ bool Battle::classic_cohesive(const Squad &sq) const {
 
 // CPU の部隊に、狙った敵の今の位置へ隊列の移動を出す（§22.5 の 0x5690C0 → 0x569730）。force でなければ、
 // 狙いがあまり動いていないときは道を引き直さない。
-void Battle::classic_issue(Squad &sq, const Unit &leader, bool force) {
+void Battle::classic_issue(Squad &sq, const Unit &leader, bool force, std::vector<int> *orders) {
 	if (sq.mv.target < 0 || !units[sq.mv.target].alive) return;
 	const Unit &o = units[sq.mv.target];
 	cavalry_order(sq);   // 命令の回ごとに、立ち止まっている騎兵などを歩かせるか決め直す（原作 0x57DEE0）
@@ -218,7 +218,7 @@ void Battle::classic_issue(Squad &sq, const Unit &leader, bool force) {
 	make_path(sq, leader);
 	// 軍の作戦の部隊は、狙いの位置に隊列の枠を作り、兵それぞれが自分の枠へ歩く（#2425 ②）。
 	//   向きは中心から狙いへ（原作は角度 + π で隊列の後ろ向きを決める。ここの隊列は隊長が前なので、そのまま狙いの向き）。
-	if (army_tactics_drive(sq)) army_march(sq, o.pos, o.pos - leader.pos);
+	if (army_tactics_drive(sq)) army_march(sq, o.pos, o.pos - leader.pos, orders);
 }
 
 // 動き方 classic の部隊（§22.5）。keep_form の組み直しと、CPU の部隊の命令（中心の狙いの位置へ隊列ごと進む）。
