@@ -1162,7 +1162,8 @@ public:
 	void switch_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
 			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects, const std::vector<Vec2> &positions);
 	void set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
-			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
+			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects,
+			const std::function<bool(int, const std::function<void(int)> &)> &dispatch = {});
 	void order_move(int squad, Vec2 p);
 	// 移動命令に、着いたときの向きを足す。向きが 0 や非有限なら向きなしの移動命令と同じ。
 	void order_move_facing(int squad, Vec2 p, Vec2 facing);

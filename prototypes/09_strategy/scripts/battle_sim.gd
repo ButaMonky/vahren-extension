@@ -821,6 +821,8 @@ func _update_move_layers(cells: PackedInt32Array) -> void:
 				samples.append(i)
 			groups_at.append(keys[key])
 	var grouped: bool = cells.size() >= 32 and move_ids.size() >= 3 and native.has_method(&"set_layer_group")
+	# 分類ごとに同じ移動値が続く場合だけ、マス別の展開をC++側に渡す。
+	var compact: bool = grouped and samples.size() * 2 < cells.size() and native.has_method(&"set_layer_samples")
 	var layers := []
 	for k in move_ids.size():
 		var d: Dictionary = move_defs[move_ids[k]]
@@ -830,9 +832,9 @@ func _update_move_layers(cells: PackedInt32Array) -> void:
 		var values := []
 		for i in samples:
 			values.append(move_cell(d, i, _terrain_ids[_selected[i]]))
-		for n in cells.size():
-			var i := cells[n]
-			var v: Array = move_cell(d, i, _terrain_ids[_selected[i]]) if values.is_empty() else values[groups_at[n]]
+		for n in (samples.size() if compact else cells.size()):
+			var i := samples[n] if compact else cells[n]
+			var v: Array = move_cell(d, i, _terrain_ids[_selected[i]]) if values.is_empty() else values[n if compact else groups_at[n]]
 			walk.append(v[0])
 			cost.append(v[1])
 			speed.append(v[2])
@@ -842,7 +844,19 @@ func _update_move_layers(cells: PackedInt32Array) -> void:
 			layers.append(speed)
 		else:
 			native.set_layer_cells(k + 2, cells, walk, cost, speed)
-	if grouped and not native.set_layer_group(cells, layers):
+	if compact:
+		# 橋下など並列更新できない地図は従来順に戻す。失敗時はまだどの層も変更していない。
+		if not native.set_layer_samples(cells, layers, groups_at):
+			for k in move_ids.size():
+				var walk := PackedByteArray()
+				var cost := PackedInt32Array()
+				var speed := PackedFloat32Array()
+				for group in groups_at:
+					walk.append(layers[k*3][group])
+					cost.append(layers[k*3+1][group])
+					speed.append(layers[k*3+2][group])
+				native.set_layer_cells(k + 2, cells, walk, cost, speed)
+	elif grouped and not native.set_layer_group(cells, layers):
 		for k in move_ids.size():
 			native.set_layer_cells(k + 2, cells, layers[k*3], layers[k*3+1], layers[k*3+2])
 

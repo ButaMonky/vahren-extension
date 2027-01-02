@@ -373,16 +373,21 @@ void Battle::update_layer_only(int mt, const std::vector<int> &cells, const std:
 	MoveLayer &L = extra[mt - 2];
 	const size_t n = size_t(W) * H;
 	if (L.walk.size() != n || L.cost.size() != n || L.speed.size() != n) return;
+	bool cost_changed = false;
 	bool changed = (int)L.region.size() != W * H;
 	for (size_t k = 0; k < cells.size() && k < p_walk.size() && k < p_cost.size() && k < p_speed.size(); k++) {
 		int i = cells[k];
 		if (i >= 0 && i < W * H) {
 			if (L.walk[i] != p_walk[k]) changed = true;
+			cost_changed |= L.cost[i] != p_cost[k];
 			L.walk[i] = p_walk[k];
 			L.cost[i] = p_cost[k];
 			L.speed[i] = p_speed[k];
 		}
 	}
+	// 高さと穴は set_cells で反映済み。速度だけの変更は辺の費用を変えない。
+	if (!changed && !cost_changed && size_t(mt) < edges_current.size() && edges_current[mt]
+			&& L.in_nb.size() == n * 8 && L.in_cost.size() == n * 8) return;
 	refresh_region_edges(mt, cells, changed);
 }
 
@@ -496,7 +501,8 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 }
 
 void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
-		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx) {
+		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx,
+		const std::function<bool(int, const std::function<void(int)> &)> &dispatch) {
 	if (cells.empty()) {
 		return;
 	}
@@ -516,15 +522,21 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 	}
 	refresh_region_edges(0, cells, changed);
 	// 追加層も地面の高さと穴を参照する。飛行層の扱いは従来どおり。
-	for (int k = 0; k < (int)extra.size(); k++) {
+	// 高さ変更の各層は同じ地形を読み、自分の接続と区域だけを更新する。
+	const auto refresh = [&](int k) {
 		// 追加層は通行可否と費用を独自に持つ。高さと穴が同じなら層固有の変更時に更新する。
 		const MoveLayer &layer = extra[k];
 		const size_t n = size_t(W) * H;
 		// 飛び番号の未登録層や地図切り替え中の旧寸法の表は参照しない。
-		if (layer.walk.size() != n || layer.cost.size() != n || layer.speed.size() != n) continue;
+		if (layer.walk.size() != n || layer.cost.size() != n || layer.speed.size() != n) return;
 		if (!shared_changed && size_t(k + 2) < edges_current.size() && edges_current[k + 2]
-				&& layer.region.size() == n && layer.in_nb.size() == n * 8 && layer.in_cost.size() == n * 8) continue;
+				&& layer.region.size() == n && layer.in_nb.size() == n * 8 && layer.in_cost.size() == n * 8) return;
 		refresh_region_edges(k + 2, cells, (int)layer.region.size() != W * H);
+	};
+	const int count = int(extra.size());
+	if (!(shared_changed && cells.size() >= 32 && count >= 3 && dispatch &&
+			independent_layers(count) && dispatch(count, refresh))) {
+		for (int k = 0; k < count; ++k) refresh(k);
 	}
 	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す（下の面そのものは GDScript が送り直す）
 	for (Squad &sq : squads) {
