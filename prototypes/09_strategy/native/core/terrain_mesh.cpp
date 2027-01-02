@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <unordered_map>
 
 namespace vx {
@@ -200,7 +201,8 @@ void TerrainMesh::setup(int w, int h, int p_tw, int p_th, float p_px, int p_clim
 	chunks_y = (H + CHUNK - 1) / CHUNK;
 	int nc = chunks_x * chunks_y;
 	size_t bytes = (size_t)chunk_w() * chunk_h() * 4;
-	atlas.assign(nc, std::vector<uint8_t>(bytes, 0));
+	// 上面を別合成する描画では旧模様を読まない。初回要求まで区画の画素を確保しない。
+	atlas.assign(nc, {});
 	shore_img.assign(nc, std::vector<uint8_t>(bytes, 0));
 	smask.assign(nc, std::vector<uint8_t>(bytes, 0));
 	dirty.assign(nc, 1);
@@ -212,7 +214,6 @@ void TerrainMesh::setup(int w, int h, int p_tw, int p_th, float p_px, int p_clim
 	IRect all{ 0, 0, W, H };
 	compute_corners(all);
 	find_shores(all);
-	build_atlas(all);
 	build_shore_atlas(all);
 }
 
@@ -297,7 +298,16 @@ std::vector<int> TerrainMesh::take_dirty_chunks() {
 }
 
 const std::vector<uint8_t> &TerrainMesh::chunk_pixels(int kind, int k) const {
-	return kind == 0 ? atlas[k] : (kind == 1 ? shore_img[k] : smask[k]);
+	if (kind != 0) return kind == 1 ? shore_img[k] : smask[k];
+	// const 読み出し同士が同じ区画を初期化する場合も一度だけ生成する。
+	static std::mutex first_read;
+	std::lock_guard<std::mutex> lock(first_read);
+	if (atlas[k].empty()) {
+		atlas[k].resize(size_t(chunk_w()) * chunk_h() * 4);
+		const IRect area{ (k % chunks_x) * CHUNK, (k / chunks_x) * CHUNK, CHUNK, CHUNK };
+		build_atlas(area.clip(W, H));
+	}
+	return atlas[k];
 }
 
 // ---------- つながり ----------
@@ -580,12 +590,13 @@ int TerrainMesh::eff_layer(int cx, int cy, int nx, int ny, int vx, int vy, float
 static const int CQ_V[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
 static const int CQ_Q[4] = { 2, 3, 0, 1 };
 
-void TerrainMesh::build_atlas(const IRect &r) {
+void TerrainMesh::build_atlas(const IRect &r) const {
 	const int off[4][2] = { { 0, -th / 2 }, { tw / 2, 0 }, { 0, th / 2 }, { -tw / 2, 0 } };
 	int iw = chunk_w();
 	for (int y = r.y; y < r.ey(); y++) {
 		for (int x = r.x; x < r.ex(); x++) {
 			std::vector<uint8_t> &img = atlas[chunk_of(x, y)];
+			if (img.empty()) continue;
 			int bx, by;
 			box_of(x, y, bx, by);
 			for (int yy = 0; yy < th; yy++) {

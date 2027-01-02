@@ -106,7 +106,8 @@ private:
 		Rgba bank;
 	};
 	std::vector<Shore> shores;
-	std::vector<std::vector<uint8_t>> atlas, shore_img, smask;
+	mutable std::vector<std::vector<uint8_t>> atlas;
+	std::vector<std::vector<uint8_t>> shore_img, smask;
 	std::vector<uint8_t> dirty;
 
 	bool inb(int x, int y) const { return x >= 0 && y >= 0 && x < W && y < H; }
@@ -120,7 +121,7 @@ private:
 	void make_masks();
 	void compute_corners(const IRect &rc);
 	void find_shores(const IRect &r);
-	void build_atlas(const IRect &r);
+	void build_atlas(const IRect &r) const;
 	void build_shore_atlas(const IRect &r);
 	void mark_dirty(const IRect &r);
 	void blend_quarter(std::vector<uint8_t> &img, const std::vector<uint8_t> &tile, int q, int ax, int ay,
