@@ -328,6 +328,9 @@ static func shot_texture_from_image(image: Image) -> ImageTexture:
 		var tiles: PackedByteArray = ClassDB.class_call_static(&"TerrainNative", &"shot_coverage", image)
 		if not tiles.is_empty():
 			result.set_meta(&"_shot_tiles", tiles)
+		if ClassDB.class_has_method(&"TerrainNative", &"shot_alpha_bits"):
+			var bits: PackedByteArray = ClassDB.class_call_static(&"TerrainNative", &"shot_alpha_bits", image)
+			if not bits.is_empty(): result.set_meta(&"_shot_alpha_bits", bits)
 	return result
 
 
@@ -540,6 +543,9 @@ static func _copy_frame_on_gpu(tex: Texture2D, rect: Rect2i) -> Texture2D:
 	var frame := CopiedShotFrame.new()
 	frame.owned = out
 	frame.set_meta(&"_shot_frame_copy", true)
+	if tex.has_meta(&"_shot_alpha_bits") and ClassDB.class_has_method(&"TerrainNative", &"shot_frame_coverage"):
+		var coverage: PackedByteArray = ClassDB.class_call_static(&"TerrainNative", &"shot_frame_coverage", tex.get_meta(&"_shot_alpha_bits"), Vector2i(fmt.width,fmt.height), rect)
+		if not coverage.is_empty(): frame.set_meta(&"_shot_tiles", coverage)
 	tree.root.tree_exiting.connect(frame._notification.bind(NOTIFICATION_PREDELETE), CONNECT_ONE_SHOT)
 	frame.texture_rd_rid = out
 	return frame

@@ -104,6 +104,51 @@ class ShotGpu {
 
 public:
 	// テクスチャを転送する前の画像から最大12×12区画を記録する。
+	// 連番画像から切り出したコマ用。RGBA8 のアルファが正かを1画素1ビットで保存。
+	static PackedByteArray alpha_bits(const Ref<Image> &img) {
+		PackedByteArray bits;
+		if (img.is_null() || img->get_format()!=Image::FORMAT_RGBA8 || img->has_mipmaps()) return bits;
+		const int64_t count = int64_t(img->get_width()) * img->get_height();
+		if (count<=0 || count>67108864) return bits;
+		const PackedByteArray data = img->get_data();
+		if (data.size()!=4*count || bits.resize((count+7)/8)!=0) return bits;
+		const uint8_t *src=data.ptr();
+		uint8_t *dst=bits.ptrw();
+		for (int64_t pos=0; pos<count; pos+=8) {
+			unsigned byte=0;
+			for (int bit=0;bit<8 && pos+bit<count;++bit)
+				byte |= unsigned(src[(pos+bit)*4+3]!=0)<<bit;
+			dst[pos/8]=uint8_t(byte);
+		}
+		return bits;
+	}
+
+	static PackedByteArray frame_coverage(const PackedByteArray &bits, Vector2i size, Rect2i frame) {
+		PackedByteArray out;
+		const int w=frame.size.x, h=frame.size.y;
+		const int64_t count=int64_t(size.x)*size.y;
+		if (size.x<1 || size.y<1 || count>67108864 || bits.size()!=(count+7)/8 ||
+				w<1 || h<1 || w>512 || h>512 || frame.position.x<0 || frame.position.y<0 ||
+				frame.position.x>size.x-w || frame.position.y>size.y-h) return out;
+		const uint8_t *data=bits.ptr();
+		const int dx=(w+11)/12, dy=(h+11)/12;
+		if (out.resize(((w+dx-1)/dx)*((h+dy-1)/dy))!=0) return out;
+		uint8_t *dst=out.ptrw();
+		for (int y=0;y<h;y+=dy) for (int x=0;x<w;x+=dx) {
+			// 隣接コマを混ぜず、切り出した絵の中だけで線形補間の余白を取る。
+			bool ink=false;
+			for (int v=std::max(0,y-1);v<std::min(h,y+dy+1) && !ink;++v) {
+				const int row=(frame.position.y+v)*size.x+frame.position.x;
+				for (int u=std::max(0,x-1);u<std::min(w,x+dx+1);++u) {
+					const int k=row+u;
+					if (data[k>>3] & (1u<<(k&7))) { ink=true; break; }
+				}
+			}
+			*dst++=ink?1:0;
+		}
+		return out;
+	}
+
 	static PackedByteArray coverage(const Ref<Image> &img) {
 		PackedByteArray out;
 		if (img.is_null() || img->is_empty() || img->is_compressed() || img->has_mipmaps()) return out;
