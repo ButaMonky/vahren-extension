@@ -912,6 +912,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	float best_loss = 0, best_distance = 0;
 	const bool classic_ai = classic_support_applies(caster);
 	const bool cure = heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL;
+	if (cure && !may_need_cure(caster, heal.stat, heal.allfunc)) return;
 	if (!heal.allfunc && (heal.stat <= STAT_HP || cure || (classic_ai && heal.stat == STAT_MP))) {
 		best = classic_support_pick(caster, heal);
 	} else if (classic_ai && (heal.stat == STAT_MP || heal.stat <= STAT_HP)) {
