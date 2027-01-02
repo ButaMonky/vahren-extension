@@ -1552,7 +1552,7 @@ private:
 	bool walkable(int c, int mt) const;
 	int region_in(int mt, int c) const;
 	void build_regions_mt(int mt);
-	void refresh_region_edges(int mt, const std::vector<int> &cells, bool changed);
+	void refresh_region_edges(int mt, const std::vector<int> &cells, bool changed, const std::vector<int> *dirty = nullptr);
 	bool patch_regions(int mt, const std::vector<int> &cells);
 	// start_under：出発が橋の下の面か。goal_under：行き先の面（-1 = どちらでも、0 = ふつうの面、1 = 橋の下）。
 	//   どちらも下を通れる橋のある地図でだけ見る（#49）。
