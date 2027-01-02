@@ -374,6 +374,16 @@ bool Battle::independent_layers(int count) const {
 	return true;
 }
 
+bool Battle::layer_walk_changes(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &values) const {
+	const MoveLayer *m = layer(mt);
+	if (!m) return false;
+	for (size_t k = 0; k < cells.size() && k < values.size(); ++k) {
+		const size_t i = size_t(cells[k]);
+		if (i < m->walk.size() && m->walk[i] != values[k]) return true;
+	}
+	return false;
+}
+
 void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
 	if (mt < 2 || mt - 2 >= (int)extra.size()) {
 		return;
@@ -555,7 +565,7 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 		refresh_region_edges(k + 2, cells, (int)layer.region.size() != W * H);
 	};
 	const int count = int(extra.size());
-	if (!(shared_changed && cells.size() >= 32 && count >= 3 && dispatch &&
+	if (!(shared_changed && (cells.size() >= 32 || count >= 12) && count >= 3 && dispatch &&
 			independent_layers(count) && dispatch(count, refresh))) {
 		for (int k = 0; k < count; ++k) refresh(k);
 	}

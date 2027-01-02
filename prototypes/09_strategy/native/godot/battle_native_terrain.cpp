@@ -225,7 +225,7 @@ bool BattleNative::set_layer_group(const PackedInt32Array &cells, const Array &l
 bool BattleNative::set_layer_samples(const PackedInt32Array &cells, const Array &layers, const PackedInt32Array &groups) {
 	const int n = cells.size(), count = layers.size() / 3;
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-	if (!pool || n < 32 || count < 3 || count * 3 != layers.size() || !battle.independent_layers(count)) return false;
+	if (!pool || n <= 0 || (n < 32 && (count < 12 || !groups.is_empty())) || count < 3 || count * 3 != layers.size() || !battle.independent_layers(count)) return false;
 	struct Input {
 		std::vector<uint8_t> walk;
 		std::vector<int> cost;
@@ -278,6 +278,20 @@ bool BattleNative::set_layer_samples(const PackedInt32Array &cells, const Array 
 		input.walk.assign(walk.ptr(), walk.ptr() + n);
 		input.cost.assign(cost.ptr(), cost.ptr() + n);
 		input.speed.assign(speed.ptr(), speed.ptr() + n);
+	}
+	// 小範囲で区域の再計算が少なければ、ワーカーを起こさず同じ順序で適用する。
+	if (n < 32) {
+		int changes = 0;
+		for (int i = 0; i < count && changes < 3; ++i)
+			changes += battle.layer_walk_changes(i + 2, work.cells, work.inputs[i].walk);
+		if (changes < 3) {
+			for (int i = 0; i < count; ++i) {
+				const Input &p = work.inputs[i];
+				battle.update_layer_only(i + 2, work.cells, p.walk, p.cost, p.speed);
+			}
+			battle.finish_layer_changes();
+			return true;
+		}
 	}
 	const auto job = pool->add_native_group_task([](void *data, uint32_t i) {
 		const Work &w = *static_cast<const Work *>(data);
