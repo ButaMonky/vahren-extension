@@ -73,7 +73,7 @@ void Battle::build_edges(int mt) {
 }
 
 // 高さ・歩行・費用が変わったマスは、隣接する行先の斜め進入にも使われる。
-// その3×3だけを再計算。隣接番号に差がある場合は区域を従来の順で全て振り直す。
+// その3×3だけを再計算。接続の変更を呼び出し側に返す。
 bool Battle::rebuild_edges(int mt, const std::vector<int> *cells) {
 	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
 	std::vector<int> &nb = L ? L->in_nb : in_nb[mt];
@@ -200,6 +200,106 @@ void Battle::build_regions_mt(int mt) {
 	}
 }
 
+void Battle::refresh_region_edges(int mt, const std::vector<int> &cells, bool changed) {
+	const bool valid = mt < int(edges_current.size()) && edges_current[mt];
+	if (!rebuild_edges(mt, &cells) && !changed) return;
+	if (!valid || !patch_regions(mt, cells)) build_regions_mt(mt);
+}
+
+// 通行が変わる辺は変更マスの周囲1マス以内。さらに外にある境界を調べる。
+// 同じ旧区域の境界が局所探索だけでつながれば、外の迂回路を探す必要がない。
+bool Battle::patch_regions(int mt, const std::vector<int> &cells) {
+	const int n = W * H;
+	if (n < 256 || cells.empty() || cells.size() > size_t(n / 16)) return false;
+	if (mt < int(step_limit.size()) && mt < int(drop_limit.size()) && step_limit[mt] != drop_limit[mt]) return false;
+	MoveLayer *layer = mt == 0 ? nullptr : &extra[mt - 2];
+	auto &ids = layer ? layer->region : region;
+	const auto &steps = layer ? layer->in_nb : in_nb[0];
+	const auto &pass = layer ? layer->walk : walk;
+	if (int(ids.size()) != n) return false;
+	int x0 = W, y0 = H, x1 = -1, y1 = -1;
+	for (int i : cells) {
+		if (i < 0 || i >= n) continue;
+		x0 = std::min(x0, i % W);
+		y0 = std::min(y0, i / W);
+		x1 = std::max(x1, i % W);
+		y1 = std::max(y1, i / W);
+	}
+	if (x1 < 0) return false;
+	x0 = std::max(0, x0 - 4);
+	y0 = std::max(0, y0 - 4);
+	x1 = std::min(W - 1, x1 + 4);
+	y1 = std::min(H - 1, y1 + 4);
+	const int width = x1 - x0 + 1, area = width * (y1 - y0 + 1);
+	if (area > n / 4) return false;
+	// 境界表なしでは出発側だけが角を通れる場合がある。高さが二種類以内なら
+	// 到達可能な対角の両端は同じ高さか、地図全体の差が許容内なので往復可能。
+	if (borders.empty()) {
+		const int first = hts.front();
+		int other = first;
+		for (int h : hts) {
+			if (h == first || h == other) continue;
+			if (other != first) return false;
+			other = h;
+		}
+	}
+	std::vector<int> local(area, -1), queue;
+	std::vector<int> outside(n, -1);
+	int groups = 0;
+	for (int pos = 0; pos < area; ++pos) {
+		const int start = (y0 + pos / width) * W + x0 + pos % width;
+		if (local[pos] >= 0 || pass[start] != 1 || is_gate(start)) continue;
+		local[pos] = groups;
+		queue.clear();
+		queue.push_back(start);
+		for (size_t j = 0; j < queue.size(); ++j) {
+			const int c = queue[j], x = c % W, y = c / W;
+			if ((x == x0 && x > 0) || (x == x1 && x + 1 < W) ||
+					(y == y0 && y > 0) || (y == y1 && y + 1 < H)) {
+				const int old = ids[c];
+				if (old < 0 || old >= n || (outside[old] >= 0 && outside[old] != groups)) return false;
+				outside[old] = groups;
+			}
+			for (int k = 0; k < 8; ++k) {
+				const int f = steps[c * 8 + k];
+				if (f < 0 || pass[f] != 1 || is_gate(f)) continue;
+				const int fx = f % W, fy = f / W;
+				if (fx < x0 || fx > x1 || fy < y0 || fy > y1) continue;
+				const int slot = (fy - y0) * width + fx - x0;
+				if (local[slot] >= 0) continue;
+				local[slot] = groups;
+				queue.push_back(f);
+			}
+		}
+		++groups;
+	}
+
+	// 全域版と同じく最初に出会った順で採番する。境界に触れない外の区域は独立。
+	std::vector<int> labels(groups, -1);
+	int next = 0;
+	for (int y = 0; y < H; ++y) {
+		for (int x = 0; x < W; ++x) {
+			int &id = ids[y * W + x];
+			if (y >= y0 && y <= y1 && x >= x0 && x <= x1) {
+				id = local[(y - y0) * width + x - x0];
+				if (id < 0) continue;
+			} else {
+				if (id < 0) continue;
+				if (id >= n) return false;   // 不正な旧表は呼び出し側で全域再構築
+				int &alias = outside[id];
+				if (alias < 0) {
+					alias = int(labels.size());
+					labels.push_back(-1);
+				}
+				id = alias;
+			}
+			if (labels[id] < 0) labels[id] = next++;
+			id = labels[id];
+		}
+	}
+	return true;
+}
+
 // 区域を比較する。歩けないマスにいる場合は従来の狙い方を使う。
 // 動き方 mt でのマス c の区域番号（飛行・分からないときは -1）
 int Battle::region_in(int mt, int c) const {
@@ -283,7 +383,7 @@ void Battle::update_layer_only(int mt, const std::vector<int> &cells, const std:
 			L.speed[i] = p_speed[k];
 		}
 	}
-	if (rebuild_edges(mt, &cells) || changed) build_regions_mt(mt);
+	refresh_region_edges(mt, cells, changed);
 }
 
 void Battle::finish_layer_changes() {
@@ -414,7 +514,7 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 		move_cost[i] = p_cost[k];
 		terrain_fx[i] = p_fx[k];
 	}
-	if (rebuild_edges(0, &cells) || changed) build_regions_mt(0);
+	refresh_region_edges(0, cells, changed);
 	// 追加層も地面の高さと穴を参照する。飛行層の扱いは従来どおり。
 	for (int k = 0; k < (int)extra.size(); k++) {
 		// 追加層は通行可否と費用を独自に持つ。高さと穴が同じなら層固有の変更時に更新する。
@@ -424,7 +524,7 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 		if (layer.walk.size() != n || layer.cost.size() != n || layer.speed.size() != n) continue;
 		if (!shared_changed && size_t(k + 2) < edges_current.size() && edges_current[k + 2]
 				&& layer.region.size() == n && layer.in_nb.size() == n * 8 && layer.in_cost.size() == n * 8) continue;
-		if (rebuild_edges(k + 2, &cells) || (int)extra[k].region.size() != W * H) build_regions_mt(k + 2);
+		refresh_region_edges(k + 2, cells, (int)layer.region.size() != W * H);
 	}
 	if (has_under()) build_under();   // 橋の下の面（#49）の道も作り直す（下の面そのものは GDScript が送り直す）
 	for (Squad &sq : squads) {
