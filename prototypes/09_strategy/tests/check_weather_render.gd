@@ -47,6 +47,7 @@ func _initialize() -> void:
 	menu.free()
 	if ClassDB.class_exists("WeatherField"):
 		var field = ClassDB.instantiate("WeatherField")
+		_check_materials(field)
 		field.prepare(2,PackedInt32Array([1,0]),PackedInt32Array([19,0]),PackedByteArray(),PackedInt32Array([1,44]))
 		_check(field.top_at(0)==20 and field.top_at(1)==44,"橋と屋根")
 		for id in ["rain","snow","storm"]:
@@ -105,3 +106,33 @@ func _sky_test() -> void:
 	await RenderingServer.frame_post_draw
 	_check(first!=vp.get_texture().get_image().get_data(),"オーロラの時間変化")
 	vp.queue_free()
+
+
+class TestLayers:
+	var layer_liquid := [false,true]
+	func layer_of(key: String) -> int:
+		return 1 if key == "river" else 0
+
+
+func _check_materials(field) -> void:
+	var ids := PackedInt32Array([1,1,-1,4,2,1])
+	_check(field.used_materials(ids,4)==PackedByteArray([0,1,1,0]),"地形番号の重複・範囲外")
+	_check(field.used_materials(ids,0).is_empty(),"空の素材一覧")
+	var scene = preload("res://scripts/weather_scene.gd").new()
+	scene.field = field
+	scene.view = {"ts":TestLayers.new(),"sim":{"_terrain_ids":["road","river","stone","unused"],"_selected":ids}}
+	var m := {"terrain_defs":{"road":{},"river":{},"stone":{"reflection":"ice"},"unused":{}},
+		"heights":PackedInt32Array([0,1,2,3,4,5]),"obj_walk":PackedByteArray([0,0,0,0,0,1]),
+		"obj_add":PackedInt32Array([0,0,0,0,0,0]),"void_cells":PackedByteArray(),
+		"terrain":["river","river","road","road","stone","river"],"cover":{}}
+	_check(scene._impact_cells(m)==PackedByteArray([1,0,1,1,0,2,0,3,4,4,5,5]),"水面だけに波紋、氷と橋を区別")
+	m.terrain_defs.river.reflection = "mirror"
+	scene.view.sim._selected[0] = 0
+	m.terrain_defs.road.tags = ["水"]
+	var expected := PackedByteArray([1,0,0,1,0,2,0,3,4,4,5,5])
+	_check(scene._impact_cells(m)==expected,"地形の切替・同じ素材の設定変更")
+	scene.view.sim._selected = PackedInt32Array([0])
+	m.terrain = ["road","river","river","river","stone","river"]
+	_check(scene._impact_cells(m)==expected,"地形番号不足時の従来処理")
+	scene.drops.free()
+	scene.free()

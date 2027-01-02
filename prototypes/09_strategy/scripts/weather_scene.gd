@@ -75,6 +75,21 @@ static func impact_kind(key: String, d: Dictionary, liquid: bool) -> int:
 	return HARD
 
 func _impact_cells(m) -> PackedByteArray:
+	# 地形の置換や上書きも今回の番号に反映済み。失敗時は従来の全素材経路で処理する。
+	if field.has_method(&"used_materials") and view.sim.get("_selected") is PackedInt32Array:
+		var ids = view.sim._terrain_ids
+		var used: PackedByteArray = field.used_materials(view.sim._selected,ids.size())
+		if not used.is_empty():
+			for i in ids.size():
+				if used[i] == 0: continue
+				var key: String = ids[i]
+				used[i] = HARD
+				if not m.terrain_defs.has(key): continue
+				var layer: int = view.ts.layer_of(key)
+				var liquid: bool = layer>=0 and layer<view.ts.layer_liquid.size() and view.ts.layer_liquid[layer]
+				used[i] = impact_kind(key,m.terrain_defs[key],liquid)
+			var packed: PackedByteArray = field.impact_cells(view.sim._selected,used,m.heights,m.obj_walk,m.obj_add,m.void_cells)
+			if not packed.is_empty(): return packed
 	var lookup := {}
 	for key: String in m.terrain_defs:
 		var layer: int = view.ts.layer_of(key)
