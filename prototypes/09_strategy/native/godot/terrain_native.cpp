@@ -104,6 +104,7 @@ void TerrainNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_shore_art", "cells", "layers", "redraw"), &TerrainNative::set_shore_art);
 	ClassDB::bind_method(D_METHOD("set_textures", "rids"), &TerrainNative::set_textures);
 	ClassDB::bind_method(D_METHOD("corners", "x", "y"), &TerrainNative::corners);
+	ClassDB::bind_method(D_METHOD("walk_corners_rect", "r", "size", "levels", "added"), &TerrainNative::walk_corners_rect);
 	ClassDB::bind_method(D_METHOD("corners_rect", "r"), &TerrainNative::corners_rect);
 	ClassDB::bind_method(D_METHOD("compact_dense", "rows", "shots", "looks", "frames", "families", "waves", "off", "scale"), &TerrainNative::compact_dense);
 	ClassDB::bind_method(D_METHOD("ground_at", "cx", "cy"), &TerrainNative::ground_at);
@@ -132,6 +133,7 @@ void TerrainNative::setup(int w, int h, int tw, int th, float px, int climb, int
 		PackedByteArray b = tiles[i];
 		ts[i].assign(b.ptr(), b.ptr() + b.size());
 	}
+	ground_size = Vector2i(w, h);
 	mesh.setup(w, h, tw, th, px, climb, ring, hs, ls, es, lq, ts);
 }
 
@@ -201,6 +203,34 @@ PackedFloat32Array TerrainNative::corners(int x, int y) const {
 	out.resize(4);
 	for (int k = 0; k < 4; k++) {
 		out.set(k, c[k]);
+	}
+	return out;
+}
+
+// 地形と足場を一度に読む。高さと上乗せは整数のまま加算し、最後に頂点の精度に変換する。
+// 範囲の検査で終端の加算を避け、巨大な入力でも地図外を参照しない。
+PackedFloat32Array TerrainNative::walk_corners_rect(const Rect2i &r, Vector2i size, const PackedInt32Array &levels, const PackedInt32Array &added) const {
+	const int w = size.x, h = size.y;
+	const int64_t count = int64_t(w) * h;
+	if (size != ground_size || w <= 0 || h <= 0 || count > INT32_MAX / 4 ||
+			count != levels.size() || count != added.size() ||
+			r.position.x < 0 || r.position.y < 0 || r.size.x <= 0 || r.size.y <= 0 ||
+			r.size.x > w - r.position.x || r.size.y > h - r.position.y) return {};
+	PackedFloat32Array out;
+	if (out.resize(int64_t(r.size.x) * r.size.y * 4) != OK) return {};
+	float *dst = out.ptrw();
+	const int32_t *height = levels.ptr(), *extra = added.ptr();
+	for (int y = r.position.y; y < r.position.y + r.size.y; ++y) {
+		for (int x = r.position.x; x < r.position.x + r.size.x; ++x) {
+			const int i = y * w + x;
+			if (extra[i] > 0) {
+				const float top = static_cast<float>(int64_t(height[i]) + extra[i]);
+				for (int j = 0; j < 4; ++j) dst[j] = top;
+			} else {
+				mesh.corners(x, y, dst);
+			}
+			dst += 4;
+		}
 	}
 	return out;
 }

@@ -23,6 +23,7 @@ class TerrainNative : public RefCounted {
 	GDCLASS(TerrainNative, RefCounted)
 
 	vx::TerrainMesh mesh;
+	Vector2i ground_size;
 	std::vector<RID> textures;
 
 	void submit(const RID &item, const std::vector<vx::DrawBatch> &batches) const;
@@ -49,6 +50,7 @@ public:
 	void set_shore_art(const PackedInt32Array &cells, const PackedInt32Array &layers, bool redraw);
 
 	PackedFloat32Array corners(int x, int y) const;
+	PackedFloat32Array walk_corners_rect(const Rect2i &r, Vector2i size, const PackedInt32Array &levels, const PackedInt32Array &added) const;
 	PackedFloat32Array corners_rect(const Rect2i &r) const;
 	int compact_dense(Array rows, const PackedFloat32Array &shots, const PackedFloat32Array &looks, const PackedInt32Array &frames, const Dictionary &families, const Dictionary &waves, Vector2 off, Vector3 scale) const;
 	mutable ShotGpu shot_gpu;
