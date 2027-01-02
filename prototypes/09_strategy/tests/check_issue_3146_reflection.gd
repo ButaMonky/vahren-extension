@@ -124,5 +124,17 @@ func run():
 	m.terrain_defs.mirror.reflection = "none"
 	layer.changed([Vector2i(3,3)])
 	check(not (await shot()).get_used_rect().has_area(),"反射定義の差替え")
+	var defs={"terrain_defs":{"shared":{"name":"水面"},"other":{"reflection":"ICE"}}}
+	for i in 256:
+		var label=["ice","none","polished","water","mirror","","marble","砂利"][i%8]
+		defs.terrain_defs.shared.reflection=label
+		defs.terrain_defs.other.name=str(i)
+		if i%3==0: defs.terrain_defs.other.erase("reflection")
+		if i%5==0: defs.terrain_defs.other.reflection="mirror"
+		if i%7==0: defs.terrain_defs.shared.erase("reflection")
+		if i%11==0: defs.terrain_defs["stone"]={"name":"氷"}
+		if i%13==0: defs.terrain_defs.erase("stone")
+		check(layer._current_materials(defs)==layer._classifications(defs),"素材の追加・編集・削除 %d"%i)
+		check(layer._reflection_kinds.size()<=3*defs.terrain_defs.size(),"分類表の上限 %d"%i)
 	print("3146 failures=",failures)
 	quit(int(failures>0))
