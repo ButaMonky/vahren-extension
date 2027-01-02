@@ -33,13 +33,24 @@ func setup(v) -> void:
 	mirrors.material.shader = preload("res://shaders/ex_reflect.gdshader")
 	add_child(mirrors)
 
-func _classifications(m) -> Dictionary:
+var _reflection_kinds := {}
+
+func _classifications(m, known: Dictionary = {}) -> Dictionary:
 	var ids := {}
 	for key in m.terrain_defs:
 		var d: Dictionary = m.terrain_defs[key]
-		var id := classify(str(d.get("reflection",str(key)+" "+str(d.get("name","")))).to_lower())
+		var label := str(d.get("reflection",str(key)+" "+str(d.get("name","")))).to_lower()
+		var id: int = known.get(label,-1)
+		if id < 0:
+			id = classify(label)
+			known[label] = id
 		if id>0: ids[key] = id
 	return ids
+
+# 分類の入力はラベルだけ。定義編集時も新しい文字列はその場で分類する。
+func _current_materials(m) -> Dictionary:
+	if _reflection_kinds.size() > m.terrain_defs.size() * 2: _reflection_kinds.clear()
+	return _classifications(m,_reflection_kinds)
 
 func refresh_mask() -> void:
 	dirty = false
@@ -48,7 +59,7 @@ func refresh_mask() -> void:
 	mask_tex = null
 	mask = null
 	var m = view.sim.map
-	material_ids = _classifications(m)
+	material_ids = _current_materials(m)
 	mirrors.visible = false
 	if material_ids.is_empty(): return
 	var bytes := PackedByteArray()
@@ -68,7 +79,7 @@ func changed(cells: Array) -> void:
 
 func update_cells() -> void:
 	var m = view.sim.map
-	if _classifications(m)!=material_ids:
+	if _current_materials(m)!=material_ids:
 		refresh_mask()
 		return
 	var send := false
