@@ -706,6 +706,8 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	if (classic_special_spent(u, t.classic_skill, entry.special)) return false;
 	if (entry.func == CLASSIC_HEAL) {
 		if (!special_allowed(u, nullptr, t, entry)) return false;
+		if (entry.stat >= HEAL_STAT_STATUS && entry.stat <= HEAL_STAT_ALL &&
+				!may_need_cure(u, entry.stat, entry.allfunc)) return false;
 		// 単一能力の強化はHPの減少を必要としない。
 		if (scan && scan->ally_skill == t.classic_skill) return scan->has_ally;
 		if (scan) { scan->ally_skill = t.classic_skill; scan->has_ally = false; }
@@ -794,6 +796,7 @@ float Battle::classic_heal_one(Unit &o, int stat, float amount, bool show_stat_i
 		const int last = stat == HEAL_STAT_ALL ? VT_STATUS_COUNT - 1 : first;
 		for (int k = first; k <= last; k++) {
 			o.vt_status[k] = std::clamp(o.vt_status[k] + amount, rules.vt.status_floor, rules.vt.status_hp);
+			note_cure(o, k);
 		}
 	}
 	return 0.0f;   // HEAL_STAT_NOTHING（表に無い名前）は何もしない

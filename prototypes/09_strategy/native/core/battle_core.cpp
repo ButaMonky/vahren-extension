@@ -538,6 +538,15 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	// 全軍の撤退の見直し（rules.vt.army_retreat、battle_squad_ai.cpp）
 	if (rules.vt.army_retreat) update_army_retreat();
 	std::vector<int> locked_support;
+	// 台本のコールバックがある場合は、従来通り個別に探す。
+	checking_cures = !casts.evaluate && !picks && !evaluate && rules.vt.enabled && rules.vt.status_hp > 0.0f;
+	if (checking_cures) {
+		cure_possible.fill(0);
+		for (const Unit &actor : units) {
+			if (!actor.alive || actor.fixed) continue;
+			for (int k = 0; k < VT_STATUS_COUNT; ++k) note_cure(actor, k);
+		}
+	}
 	// ③ 1体ずつの行動（番号の順。battle_unit.cpp）
 	for (Unit &u : units) {
 		if (u.alive) {
@@ -557,6 +566,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 			update_defeated_skill(u, casts);
 		}
 	}
+	checking_cures = false;
 	double t3 = now_us();
 	// ④ 押し合い（battle_movement.cpp）→ 危ない場所（battle_terrain.cpp）→ 状態異常・効果（battle_damage.cpp・battle_effects.cpp）
 	separate();

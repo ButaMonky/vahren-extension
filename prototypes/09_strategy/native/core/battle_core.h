@@ -1327,6 +1327,20 @@ private:
 	bool classic_charge_dash(Unit &u, Unit &target, const UnitType &charge, const ClassicPart &entry, Vec2 d);
 	bool classic_counts_steps(const UnitType &t) const;
 	int classic_adjacent_enemy(const Unit &u) const;
+	// 行動中に一人でも治療できる可能性のある状態だけを記録する。
+	// 単体は負、範囲はゼロも含む。回復後もビットは残し、最終判定は個別に行う。
+	std::array<unsigned, 4> cure_possible{};
+	bool checking_cures = false;
+	void note_cure(const Unit &u, int k) {
+		if (!checking_cures || unsigned(u.team) >= cure_possible.size()) return;
+		const float v = u.vt_status[k];
+		if (v <= 0.0f) cure_possible[u.team] |= (v < 0.0f ? 0x101u : 0x100u) << k;
+	}
+	bool may_need_cure(const Unit &u, int stat, bool area) const {
+		if (!checking_cures || unsigned(u.team) >= cure_possible.size()) return true;
+		const unsigned bits = stat == HEAL_STAT_ALL ? (1u << VT_STATUS_COUNT) - 1 : 1u << (stat - HEAL_STAT_STATUS);
+		return (cure_possible[u.team] & (bits << (area ? 8 : 0))) != 0;
+	}
 	// One actor, one action decision. Never kept across movement, attacks or ticks.
 	struct AttackScan {
 		int range_target = -1, pixel_target = -1, ally_skill = -1;
