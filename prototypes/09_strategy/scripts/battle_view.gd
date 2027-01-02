@@ -3398,10 +3398,51 @@ func _ordered_depth_items(items: Array, terrain) -> Array:
 	return items
 
 
-# 固い物（通れない物・足場の物）の形を、深度の絵に書く。奥の物から順に、物の土台の奥行きで塗る
-func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
+# 1回の遮蔽描画の間だけ、状態・向きで絵が変わらない固形物の情報を共有する。
+# 先頭の物と同じIDでも定義が別なら作り直す。橋や連番の処理は個別に行う。
+func _shared_depth_art(ob: Dictionary) -> Array:
+	var d: Dictionary = ob.def
+	if d.has("block") or d.has("dirs") or d.has("connect") or d.has("anim") or d.has("looks") or d.has("under"): return []
+	if d.get("decal", false) or d.get("ghost", false) or d.get("walkable", false) or d.get("passable", true): return []
+	var cells: Array = d.get("cells", [[0, 0]])
+	if cells.is_empty(): return []
+	if object_loop_active(ob): return []
+	var key := ob_key(ob)
+	var img: Image = _obj_img.get(key)
+	if img == null: img = d.get("_img")
+	if img == null: return []
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := -lo
+	for c in cells:
+		var offset := Vector2i(int(c[0]), int(c[1]))
+		if offset.x <= -524288 or offset.x >= 524288 or offset.y <= -524288 or offset.y >= 524288: return []
+		lo = lo.min(offset)
+		hi = hi.max(offset)
+	return [key, img, batcher_foot(key, d), Vector2(img.get_size()), Vector4(lo.x, lo.y, hi.x + 1, hi.y + 1)]
+
+
+# 画面内に入る物を地図の順で収集。削除だけでも同深度の順序は変わり得るので毎回整列する。
+func _collect_depth_items(rect: Rect2, share: bool) -> Array:
 	var items: Array = []
-	for ob in sim.map.objects:
+	var common := {}
+	for ob: Dictionary in sim.map.objects:
+		if share and not ob.has("prefab_pose") and not ob.has("_initial_id") and not ob.get("rubble_cleared", false) \
+				and ob.get("state", "") in ["", "normal"] and not ob.get("flip", false) and sim.map.object_lift(ob) == 0 \
+				and int(ob.x) > -524288 and int(ob.x) < 524288 and int(ob.y) > -524288 and int(ob.y) < 524288:
+			var entry: Array = common.get(ob.id, [])
+			if entry.is_empty() or not is_same(entry[0], ob.def):
+				entry = [ob.def, _shared_depth_art(ob)]
+				common[ob.id] = entry
+			var art: Array = entry[1]
+			if not art.is_empty():
+				var anchor := _object_render_anchor(ob)
+				var point: Vector2 = world(anchor.x, anchor.y, renderer.ground_at(anchor.x, anchor.y) + float(ob.base)) - art[2]
+				if not rect.has_area() or rect.intersects(Rect2(point, art[3])):
+					var x := int(ob.x)
+					var y := int(ob.y)
+					var box: Vector4 = art[4] + Vector4(x, y, x, y)
+					items.append([anchor.x + anchor.y, art[0], art[1], point, box, ob, null, []])
+				continue
 		var props: Dictionary = sim.map.obj_props(ob)
 		if (bool(props.get("passable", true)) and not bool(props.get("walkable", false))) or ObjectStates.rubble_gone(ob):
 			continue
@@ -3422,6 +3463,12 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var plane: Variant = _under_deck_depth_color(ob, p) if ObjectUnder.has_under_cell(sim.map, ob) else null
 		var cells: Array = _under_deck_cells(ob, p, at, r.size) if plane != null else []
 		items.append([_deck_depth(ob, props, p.x + p.y), key, img, at, solid_box(ob), ob, plane, cells])
+	return items
+
+
+# 固い物（通れない物・足場の物）の形を、深度の絵に書く。奥の物から順に、物の土台の奥行きで塗る
+func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
+	var items := _collect_depth_items(rect, sim.map.objects.size() >= 64)
 	items = _ordered_depth_items(items, renderer.native)
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
