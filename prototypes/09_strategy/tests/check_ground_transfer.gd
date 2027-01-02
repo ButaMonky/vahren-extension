@@ -34,10 +34,13 @@ func _initialize() -> void:
 	for i in count:
 		m.heights.append((i * 17) % 31)
 		m.obj_add.append(6 if i % 7 == 0 else 0)
-	var tiles := PackedByteArray()
-	tiles.resize(32 * 16 * 4 * 16)
+	var tiles := []
+	for bits in 16:
+		var tile := PackedByteArray()
+		tile.resize(32 * 16 * 4)
+		tiles.append(tile)
 	var native = ClassDB.instantiate("TerrainNative")
-	native.setup(m.width, m.height, 32, 16, 2.0, 6, 6, m.heights, layers, edges, PackedByteArray([0]), [tiles])
+	native.setup(m.width, m.height, 32, 16, 2.0, 6, 6, m.heights, layers, edges, PackedByteArray([0]), tiles)
 	view.sim = {"map": m}
 	view.renderer = Renderer.new()
 	view.renderer.native = native
