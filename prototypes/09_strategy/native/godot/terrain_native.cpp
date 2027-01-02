@@ -84,7 +84,57 @@ int TerrainNative::draw_image_run(const RID &item, const Array &images) const {
 	return batch.flush();
 }
 
+// Godot Image::fix_alpha_edges の探索範囲と同距離時の順序を保つ。
+// 各行で最も近い不透明側の点を求め、縦9行の候補だけで最終位置を決める。
+static bool extend_sprite_edges(const Ref<Image> &image) {
+	if (image.is_null() || image->is_empty() || image->get_format() != Image::FORMAT_RGBA8 || image->has_mipmaps()) return false;
+	const int w = image->get_width(), h = image->get_height();
+	const int64_t area = int64_t(w) * h;
+	if (area < 256 || area > 4194304) return false;
+	PackedByteArray data = image->get_data();
+	if (data.size() != area * 4) return false;
+	uint8_t *pixels = data.ptrw();
+	std::vector<int8_t> dx(area, 9);
+	for (int row = 0; row < area; row += w) {
+		int last = -5;
+		for (int x = 0; x < w; ++x) {
+			const int i = row + x;
+			if (pixels[i * 4 + 3] >= 20) last = x;
+			if (x - last <= 4) dx[i] = int8_t(last - x);
+		}
+		int next = w + 4;
+		for (int x = w - 1; x >= 0; --x) {
+			const int i = row + x;
+			if (dx[i] == 0) next = x;
+			else if (next - x <= 4 && next - x < std::abs(int(dx[i]))) dx[i] = int8_t(next - x);
+		}
+	}
+	for (int y = 0; y < h; ++y) {
+		const int lo = std::max(-4, -y), hi = std::min(4, h - y - 1);
+		for (int x = 0; x < w; ++x) {
+			const int i = y * w + x;
+			if (!dx[i]) continue;
+			int best = 33, source = -1;
+			for (int dy = lo; dy <= hi; ++dy) {
+				const int j = i + dy * w, d = dx[j];
+				const int distance = dy * dy + d * d;
+				if (distance < best) {
+					best = distance;
+					source = j + d;
+				}
+			}
+			// 読み元は常に不透明側で、書き込み先とは重ならない。
+			if (source >= 0) {
+				for (int c = 0; c < 3; ++c) pixels[i * 4 + c] = pixels[source * 4 + c];
+			}
+		}
+	}
+	image->set_data(w, h, false, Image::FORMAT_RGBA8, data);
+	return true;
+}
+
 void TerrainNative::_bind_methods() {
+	ClassDB::bind_static_method("TerrainNative", D_METHOD("extend_sprite_edges", "image"), &extend_sprite_edges);
 	ClassDB::bind_static_method("TerrainNative",D_METHOD("shot_coverage","image"), &ShotGpu::coverage);
 	ClassDB::bind_method(D_METHOD("begin_gpu_images","item","enabled"), &TerrainNative::begin_gpu_images);
 	ClassDB::bind_method(D_METHOD("gpu_texture","texture"), &TerrainNative::gpu_texture);

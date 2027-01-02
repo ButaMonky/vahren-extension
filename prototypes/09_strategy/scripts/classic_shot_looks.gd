@@ -316,6 +316,8 @@ static func color_of(value: Variant) -> Color:
 # 半透明の階調を持つ演出は加工せず、透明・不透明の2値だけを対象にする。
 static func _prepare_alpha_edges(image: Image) -> void:
 	if image.detect_alpha() == Image.ALPHA_BIT:
+		if ClassDB.class_has_method(&"TerrainNative", &"extend_sprite_edges"):
+			if ClassDB.class_call_static(&"TerrainNative", &"extend_sprite_edges", image): return
 		image.fix_alpha_edges()
 
 
