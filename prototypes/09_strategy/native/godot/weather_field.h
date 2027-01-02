@@ -30,6 +30,7 @@ class WeatherField : public RefCounted {
  }
 protected:
  static void _bind_methods(){
+  ClassDB::bind_method(D_METHOD("used_materials","selected","count"),&WeatherField::used_materials);
   ClassDB::bind_method(D_METHOD("impact_cells","selected","materials","ground","walk","decks","empty"),&WeatherField::impact_cells);
   ClassDB::bind_method(D_METHOD("clouds"),&WeatherField::clouds);
   ClassDB::bind_method(D_METHOD("prepare","width","ground","decks","water","roofs"),&WeatherField::prepare);
@@ -38,9 +39,25 @@ protected:
  }
 public:
  // 移動判定で解決した覆いを含む地形番号を使う。高さゼロの橋も床として扱う。
+ // 今回の地形番号だけを集計し、未配置の素材の文字列解析を省く。
+ PackedByteArray used_materials(const PackedInt32Array &selected,int count) const {
+  PackedByteArray used;
+  if(count<=0 || count>1048576 || selected.is_empty())return used;
+  if(used.resize(count)!=0)return {};
+  used.fill(0);
+  auto flags=used.ptrw();
+  const auto ids=selected.ptr();
+  const int64_t n=selected.size();
+  for(int64_t i=0;i<n;++i){
+   const int id=ids[i];
+   if(id>=0 && id<count)flags[id]=1;
+  }
+  return used;
+ }
  PackedByteArray impact_cells(const PackedInt32Array &selected,const PackedByteArray &materials,const PackedInt32Array &ground,const PackedByteArray &walk,const PackedInt32Array &decks,const PackedByteArray &empty) const {
   PackedByteArray out;
   int64_t n=ground.size();
+  const int64_t kinds=materials.size(),hole_count=empty.size();
   if(!n || selected.size()!=n || decks.size()!=n || walk.size()!=n)return out;
   out.resize(2*n);
   const auto ids=selected.ptr(),h=ground.ptr(),lift=decks.ptr();
@@ -48,8 +65,8 @@ public:
   auto p=out.ptrw();
   for(int64_t i=0;i<n;i++){
    int id=ids[i];
-   uint8_t kind=id>=0 && id<materials.size()?props[id]:0;
-   if(floor[i] || lift[i]>0 || (i<empty.size() && holes[i]))kind=5;
+   uint8_t kind=id>=0 && id<kinds?props[id]:0;
+   if(floor[i] || lift[i]>0 || (i<hole_count && holes[i]))kind=5;
    p[2*i]=kind;p[2*i+1]=uint8_t(std::clamp(h[i],0,255));
   }
   return out;
