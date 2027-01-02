@@ -204,6 +204,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_traversal","borders","up","down"), &BattleNative::set_traversal);
 	ClassDB::bind_method(D_METHOD("set_move_layer", "mt", "max_step", "walk", "cost", "speed"), &BattleNative::set_move_layer);
 	ClassDB::bind_method(D_METHOD("set_layer_group", "cells", "layers"), &BattleNative::set_layer_group);
+	ClassDB::bind_method(D_METHOD("set_layer_samples", "cells", "layers", "groups"), &BattleNative::set_layer_samples);
 	ClassDB::bind_method(D_METHOD("set_layer_cells", "mt", "cells", "walk", "cost", "speed"), &BattleNative::set_layer_cells);
 	ClassDB::bind_method(D_METHOD("set_unit_type_move", "type", "mt"), &BattleNative::set_unit_type_move);
 	ClassDB::bind_method(D_METHOD("get_targets"), &BattleNative::get_targets);

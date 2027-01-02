@@ -123,6 +123,7 @@ void BattleNative::switch_map(int w, int h, const PackedInt32Array &heights, con
 void BattleNative::set_cells(const PackedInt32Array &cells, const PackedInt32Array &heights, const PackedByteArray &walk,
 		const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects) {
 	int n = cells.size();
+	if (heights.size() != n || walk.size() != n || move_cost.size() != n || terrain_effects.size() != n) return;
 	std::vector<int> cs(n), hs(n), mc(n);
 	std::vector<uint8_t> wk(n);
 	std::vector<uint32_t> fx(n);
@@ -133,7 +134,17 @@ void BattleNative::set_cells(const PackedInt32Array &cells, const PackedInt32Arr
 		wk[i] = walk[i];
 		fx[i] = (uint32_t)terrain_effects[i];
 	}
-	battle.set_cells(cs, hs, wk, mc, fx);
+	battle.set_cells(cs, hs, wk, mc, fx, [](int count, const std::function<void(int)> &run) {
+		auto *pool = WorkerThreadPool::get_singleton();
+		if (!pool) return false;
+		auto invoke = [&run](int i) { run(i); };
+		const auto id = pool->add_native_group_task([](void *user, uint32_t i) {
+			(*static_cast<decltype(invoke) *>(user))(int(i));
+		}, &invoke, count, std::min(count, 4), true);
+		if (id < 0) return false;
+		pool->wait_for_group_task_completion(id);
+		return true;
+	});
 }
 
 int BattleNative::add_terrain_kind(const Array &applies, int tags) {
@@ -207,6 +218,11 @@ void BattleNative::set_move_layer(int mt, int max_step, const PackedByteArray &w
 // 配列の確認とコピーは呼出側で済ませる。ワーカーに Godot の配列や辞書を持ち込まない。
 // 全層をまとめて扱えない場合は、何も反映せず従来の順次更新を依頼する。
 bool BattleNative::set_layer_group(const PackedInt32Array &cells, const Array &layers) {
+	return set_layer_samples(cells, layers, PackedInt32Array());
+}
+
+// 地形分類ごとの値を、変更マス順に展開して従来の並列更新に渡す。
+bool BattleNative::set_layer_samples(const PackedInt32Array &cells, const Array &layers, const PackedInt32Array &groups) {
 	const int n = cells.size(), count = layers.size() / 3;
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	if (!pool || n < 32 || count < 3 || count * 3 != layers.size() || !battle.independent_layers(count)) return false;
@@ -220,6 +236,16 @@ bool BattleNative::set_layer_group(const PackedInt32Array &cells, const Array &l
 		std::vector<int> cells;
 		std::vector<Input> inputs;
 	};
+	const bool sampled = !groups.is_empty();
+	if (sampled && groups.size() != n) return false;
+	int max_group = -1;
+	const auto *indices = groups.ptr();
+	if (sampled) {
+		for (int i = 0; i < n; ++i) {
+			if (indices[i] < 0 || indices[i] >= n) return false;
+			max_group = std::max(max_group, int(indices[i]));
+		}
+	}
 	Work work{&battle, {}, {}};
 	const int32_t *ids = cells.ptr();
 	work.cells.assign(ids, ids + n);
@@ -231,8 +257,24 @@ bool BattleNative::set_layer_group(const PackedInt32Array &cells, const Array &l
 		const PackedByteArray walk = layers[at];
 		const PackedInt32Array cost = layers[at+1];
 		const PackedFloat32Array speed = layers[at+2];
-		if (walk.size() != n || cost.size() != n || speed.size() != n) return false;
 		Input &input = work.inputs[i];
+		if (sampled) {
+			if (walk.size() <= max_group || cost.size() != walk.size() || speed.size() != walk.size()) return false;
+			input.walk.resize(n);
+			input.cost.resize(n);
+			input.speed.resize(n);
+			const auto *w = walk.ptr();
+			const auto *c = cost.ptr();
+			const auto *s = speed.ptr();
+			for (int j = 0; j < n; ++j) {
+				const int k = indices[j];
+				input.walk[j] = w[k];
+				input.cost[j] = c[k];
+				input.speed[j] = s[k];
+			}
+			continue;
+		}
+		if (walk.size() != n || cost.size() != n || speed.size() != n) return false;
 		input.walk.assign(walk.ptr(), walk.ptr() + n);
 		input.cost.assign(cost.ptr(), cost.ptr() + n);
 		input.speed.assign(speed.ptr(), speed.ptr() + n);
