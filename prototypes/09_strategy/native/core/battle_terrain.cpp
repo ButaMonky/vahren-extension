@@ -200,9 +200,9 @@ void Battle::build_regions_mt(int mt) {
 	}
 }
 
-void Battle::refresh_region_edges(int mt, const std::vector<int> &cells, bool changed) {
+void Battle::refresh_region_edges(int mt, const std::vector<int> &cells, bool changed, const std::vector<int> *dirty) {
 	const bool valid = mt < int(edges_current.size()) && edges_current[mt];
-	if (!rebuild_edges(mt, &cells) && !changed) return;
+	if (!rebuild_edges(mt, dirty ? dirty : &cells) && !changed) return;
 	if (!valid || !patch_regions(mt, cells)) build_regions_mt(mt);
 }
 
@@ -373,22 +373,26 @@ void Battle::update_layer_only(int mt, const std::vector<int> &cells, const std:
 	MoveLayer &L = extra[mt - 2];
 	const size_t n = size_t(W) * H;
 	if (L.walk.size() != n || L.cost.size() != n || L.speed.size() != n) return;
-	bool cost_changed = false;
+	// 高さと穴は set_cells が反映済み。追加移動層で辺に効く差だけを集める。
+	// 同じマスが複数回来ても、入力順に書いて最後の値を使う。
+	std::vector<int> dirty;
 	bool changed = (int)L.region.size() != W * H;
 	for (size_t k = 0; k < cells.size() && k < p_walk.size() && k < p_cost.size() && k < p_speed.size(); k++) {
 		int i = cells[k];
 		if (i >= 0 && i < W * H) {
 			if (L.walk[i] != p_walk[k]) changed = true;
-			cost_changed |= L.cost[i] != p_cost[k];
+			if (L.walk[i] != p_walk[k] || L.cost[i] != p_cost[k]) dirty.push_back(i);
 			L.walk[i] = p_walk[k];
 			L.cost[i] = p_cost[k];
 			L.speed[i] = p_speed[k];
 		}
 	}
 	// 高さと穴は set_cells で反映済み。速度だけの変更は辺の費用を変えない。
-	if (!changed && !cost_changed && size_t(mt) < edges_current.size() && edges_current[mt]
+	if (!changed && dirty.empty() && size_t(mt) < edges_current.size() && edges_current[mt]
 			&& L.in_nb.size() == n * 8 && L.in_cost.size() == n * 8) return;
-	refresh_region_edges(mt, cells, changed);
+	// 区域の範囲と番号付けは元のマス列を維持する。無効な辺は全体を再構築する。
+	// 大きな通知で全域の区域番号を振り直す条件も元の件数で判定する。
+	refresh_region_edges(mt, cells, changed, cells.size() > n / 16 ? nullptr : &dirty);
 }
 
 void Battle::finish_layer_changes() {
