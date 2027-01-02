@@ -539,14 +539,17 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	if (rules.vt.army_retreat) update_army_retreat();
 	std::vector<int> locked_support;
 	// 台本のコールバックがある場合は、従来通り個別に探す。
-	checking_cures = !casts.evaluate && !picks && !evaluate && rules.vt.enabled && rules.vt.status_hp > 0.0f;
-	if (checking_cures) {
+	const bool allow_cure_check = !casts.evaluate && !picks && !evaluate && rules.vt.enabled && rules.vt.status_hp > 0.0f;
+	const auto index_cures = [&]() {
+		checking_cures = allow_cure_check;
+		if (!checking_cures) return;
 		cure_possible.fill(0);
 		for (const Unit &actor : units) {
 			if (!actor.alive || actor.fixed) continue;
 			for (int k = 0; k < VT_STATUS_COUNT; ++k) note_cure(actor, k);
 		}
-	}
+	};
+	index_cures();
 	// ③ 1体ずつの行動（番号の順。battle_unit.cpp）
 	for (Unit &u : units) {
 		if (u.alive) {
@@ -615,7 +618,10 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 		advance_ground_fields();
 	}
 	if (has_ally_healers || !scripted_casts.empty()) {
+		// 攻撃・効果・飛び道具で状態が変わるため、支援直前に現在の候補を取り直す。
+		index_cures();
 		resolve_ally_heals(casts, locked_support);
+		checking_cures = false;
 	}
 	if (has_ally_buffers || !scripted_casts.empty()) {
 		resolve_ally_buffs(casts, picks ? &picks : nullptr, locked_support);
