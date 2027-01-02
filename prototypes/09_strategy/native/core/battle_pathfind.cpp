@@ -52,18 +52,6 @@ int Battle::nearest_open(int c, int mt) const {
 	return c;
 }
 
-void Battle::heap_push(int64_t v) {
-	heap.push_back(v);
-	std::push_heap(heap.begin(), heap.end(), std::greater<int64_t>());
-}
-
-int64_t Battle::heap_pop() {
-	std::pop_heap(heap.begin(), heap.end(), std::greater<int64_t>());
-	int64_t v = heap.back();
-	heap.pop_back();
-	return v;
-}
-
 std::vector<Vec2> Battle::find_path(int sx, int sy, int gx, int gy, bool fly) {
 	return find_path_mt(sx, sy, gx, gy, fly ? 1 : 0);
 }
@@ -72,6 +60,25 @@ std::vector<Vec2> Battle::find_path(int sx, int sy, int gx, int gy, bool fly) {
 // 下を通れる橋（#49）のある地図では、橋の下の面を W×H の後ろの番号の「面」として一緒にたどる
 // （ふつうのマスは今までと同じ下ごしらえ in_nb を使う。下の面とその出入り口だけが battle_under.cpp の表）。
 std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, int team, bool start_under, int goal_under) {
+	return search_path(sx, sy, gx, gy, mt, team, start_under, goal_under, {a_g, a_next, a_seen, a_stamp, heap});
+}
+
+std::vector<Vec2> Battle::search_path(int sx, int sy, int gx, int gy, int mt, int team, bool start_under, int goal_under, PathWork work) const {
+	auto &dist = work.g;
+	auto &successor = work.next;
+	auto &seen = work.seen;
+	auto &stamp = work.stamp;
+	auto &queue = work.queue;
+	const auto heap_push = [&](int64_t v) {
+		queue.push_back(v);
+		std::push_heap(queue.begin(), queue.end(), std::greater<int64_t>());
+	};
+	const auto heap_pop = [&]() {
+		std::pop_heap(queue.begin(), queue.end(), std::greater<int64_t>());
+		const int64_t v = queue.back();
+		queue.pop_back();
+		return v;
+	};
 	std::vector<Vec2> out;
 	if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) {
 		return out;
@@ -87,7 +94,7 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 	// 下の面を調べるか（地図に下を通れる橋があり、飛ばない動き方のとき）
 	const UnderEdges *under = has_under() && mt >= 0 && mt != 1 && mt < (int)under_edges.size() ? &under_edges[mt] : nullptr;
 	const size_t nodes = size_t(WH) + (under ? under_cells.size() : 0);
-	if (a_seen.size() < nodes || a_g.size() < nodes || a_next.size() < nodes) return out;
+	if (seen.size() < nodes || dist.size() < nodes || successor.size() < nodes) return out;
 	if (under && (under_of.size() != size_t(WH) || under_near.size() != size_t(WH) ||
 			under->in_nb.size() != under_cells.size() * 8 || under->in_cost.size() != under->in_nb.size())) return out;
 	int si = sy * W + sx;
@@ -105,17 +112,17 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 					return owner >= 0 && (team < 0 || owner == team);
 				})) return out;
 	}
-	if (a_stamp == std::numeric_limits<int>::max()) {
-		std::fill(a_seen.begin(), a_seen.end(), 0);
-		a_stamp = 0;
+	if (stamp == std::numeric_limits<int>::max()) {
+		std::fill(seen.begin(), seen.end(), 0);
+		stamp = 0;
 	}
-	++a_stamp;
-	heap.clear();
+	++stamp;
+	queue.clear();
 	// 行き先の面（下を通れるマスなら、橋の上・下のどちらか、または両方）を入れる
 	const auto seed = [&](int node) {
-		a_seen[node] = a_stamp;
-		a_g[node] = 0;
-		a_next[node] = -1;
+		seen[node] = stamp;
+		dist[node] = 0;
+		successor[node] = -1;
 		heap_push(((int64_t)octile(node_cell(node), sc) << 32) | node);
 	};
 	const int gk = under ? under_of[gy * W + gx] : -1;
@@ -129,21 +136,21 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 		return std::min<int64_t>(int64_t(g) + octile(node_cell(node), sc), std::numeric_limits<int>::max());
 	};
 	const auto relax = [&](int i, int from, int step_cost) {
-		const int64_t ng = int64_t(a_g[i]) + step_cost;
+		const int64_t ng = int64_t(dist[i]) + step_cost;
 		// 負の閉路や費用の桁あふれで既知の道を壊さない。
 		if (step_cost < 0 || ng > std::numeric_limits<int>::max()) return;
-		if (a_seen[from] != a_stamp || ng < a_g[from]) {
-			a_seen[from] = a_stamp;
-			a_g[from] = int(ng);
-			a_next[from] = i;
+		if (seen[from] != stamp || ng < dist[from]) {
+			seen[from] = stamp;
+			dist[from] = int(ng);
+			successor[from] = i;
 			heap_push((priority(from, int(ng)) << 32) | from);
 		}
 	};
 	// 改良前の候補は展開せず、遠い迂回路も候補が尽きるまで調べる。
-	while (!heap.empty()) {
+	while (!queue.empty()) {
 		int64_t key = heap_pop();
 		const int i = int(uint32_t(key));
-		if ((key >> 32) != priority(i, a_g[i])) continue;
+		if ((key >> 32) != priority(i, dist[i])) continue;
 		if (i == si) {
 			found = true;
 			break;
@@ -177,7 +184,7 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, i
 	if (!found) {
 		return out;
 	}
-	for (int i = a_next[si]; i >= 0; i = a_next[i]) {
+	for (int i = successor[si]; i >= 0; i = successor[i]) {
 		const int c = node_cell(i);
 		out.emplace_back((float)(c % W) + 0.5f, (float)(c / W) + 0.5f);
 	}
