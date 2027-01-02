@@ -62,24 +62,32 @@ void SpriteBatcher::set_projection(Vector2 off, float p_hw, float p_hh, float p_
 }
 
 void SpriteBatcher::set_ground(int w, int h, const PackedFloat32Array &p_corners) {
+	if (w <= 0 || h <= 0 || int64_t(w) * h > INT32_MAX / 4 || int64_t(w) * h * 4 != p_corners.size()) {
+		gw = gh = 0;
+		corners.clear();
+		return;
+	}
 	gw = w;
 	gh = h;
 	corners.resize(p_corners.size());
-	for (int i = 0; i < p_corners.size(); i++) {
-		corners[i] = p_corners[i];
-	}
+	if (!corners.empty()) std::copy_n(p_corners.ptr(), corners.size(), corners.data());
 }
 
 void SpriteBatcher::set_ground_rect(int x0, int y0, int rw, int rh, const PackedFloat32Array &p_corners) {
-	int k = 0;
-	for (int y = y0; y < y0 + rh; y++) {
-		for (int x = x0; x < x0 + rw; x++) {
-			for (int j = 0; j < 4; j++, k++) {
-				if (x >= 0 && y >= 0 && x < gw && y < gh && k < p_corners.size()) {
-					corners[(y * gw + x) * 4 + j] = p_corners[k];
-				}
-			}
-		}
+	// 範囲外のマスを飛ばすときも元の行幅を使う。末尾の不完全な4頂点も従来どおり転送する。
+	if (rw <= 0 || rh <= 0 || gw <= 0 || gh <= 0 || p_corners.is_empty()) return;
+	const int64_t left = std::max(0, x0), right = std::min<int64_t>(gw, int64_t(x0) + rw);
+	const int64_t end = std::min<int64_t>(gh, int64_t(y0) + rh);
+	if (left >= right) return;
+	const float *src = p_corners.ptr();
+	for (int64_t y = std::max(0, y0); y < end; ++y) {
+		const int64_t from = (y - y0) * rw + (left - x0);
+		const int64_t to = y * gw + left;
+		if (from > p_corners.size() / 4 || to > int64_t(corners.size() / 4)) break;
+		const int64_t n = std::min({(right - left) * 4, int64_t(p_corners.size()) - from * 4,
+				int64_t(corners.size()) - to * 4});
+		if (n <= 0) break;
+		std::copy_n(src + from * 4, n, corners.data() + to * 4);
 	}
 }
 

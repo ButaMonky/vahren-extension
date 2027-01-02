@@ -2147,7 +2147,11 @@ func _build_batch_sprites() -> void:
 	batcher.set_battle(sim.native)
 	_rig_view.reset(sim)
 	batcher.set_projection(off, ts.tile_w / 2.0, ts.tile_h / 2.0, float(step), renderer.DEPTH_BIAS)
-	batcher.set_ground(sim.map.width, sim.map.height, ground_corners(Rect2i(0, 0, sim.map.width, sim.map.height)))
+	var ground := ground_corners(Rect2i(0, 0, sim.map.width, sim.map.height))
+	if ground.is_empty():
+		push_error("足場の初期化に必要な地図と高さの配列が一致しません")
+		return
+	batcher.set_ground(sim.map.width, sim.map.height, ground)
 	if not reuse:
 		_build_atlas()
 	_prepare_auto_objects()
@@ -3526,8 +3530,15 @@ func rebuild_batch() -> void:
 
 # ユニットの足元の高さ：地形の角の高さ。ただし足場の物の上は、物の上の面（平ら）
 func ground_corners(r: Rect2i) -> PackedFloat32Array:
-	var c: PackedFloat32Array = renderer.native.corners_rect(r)
 	var m = sim.map
+	if not r.has_area() or not Rect2i(0, 0, m.width, m.height).encloses(r):
+		return PackedFloat32Array()
+	# 旧DLLでも同じマス順で地面と足場を重ねる。
+	if renderer.native.has_method(&"walk_corners_rect"):
+		return renderer.native.walk_corners_rect(r, Vector2i(m.width, m.height), m.heights, m.obj_add)
+	if m.heights.size() != m.width * m.height or m.obj_add.size() != m.heights.size():
+		return PackedFloat32Array()
+	var c: PackedFloat32Array = renderer.native.corners_rect(r)
 	if _terrain_windowed and r.get_area() >= 4096 and m.obj_add.count(0) == m.obj_add.size():
 		return c
 	var k := 0
@@ -3779,7 +3790,10 @@ func _apply_terrain_changes(defer_registration := false) -> bool:
 		_add_fall(w)
 	# ユニットの足元の高さ（C++ 側が持っている角の高さ）
 	var corners: PackedFloat32Array = ground_corners(r2)
-	batcher.set_ground_rect(r2.position.x, r2.position.y, r2.size.x, r2.size.y, corners)
+	if not corners.is_empty():
+		batcher.set_ground_rect(r2.position.x, r2.position.y, r2.size.x, r2.size.y, corners)
+	elif r2.has_area():
+		push_error("足場の更新範囲と地図の寸法が一致しません")
 	var object_track_changed: bool = restrict_object_atlas and sim.gimmicks.object_track_changed
 	if object_track_changed:
 		sim.gimmicks.object_track_changed = false
