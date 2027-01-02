@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace vx {
 
@@ -22,6 +23,89 @@ struct TerrainMesh::Emitter {
 	const size_t first;
 	const bool depth;
 	const bool raster;
+	int grid = 0;
+	// 各区画に最後に描く束の番号を記録する。番号は1から始まり、0は未使用。
+	struct Cell {
+		size_t last = 0, other = 0;
+		float height = 0;
+		bool flat = false;
+	};
+	std::vector<Cell> cells;
+	std::unordered_map<int, size_t> previous;
+	DrawBatch &spatial(int tex, const Bounds &r) {
+		const int stride = grid;
+		constexpr int step = 32;
+		// 広い窓だけで使用。区画を循環させると遠い位置も同じ区画に入るが、
+		// 制約が増すだけで、触れる図形が別々の区画になることはない。
+		if (cells.empty()) cells.resize(stride * stride);
+		// 投影範囲外の座標でも整数変換を安全にする。異常時は以後の束を分離。
+		if (!(r.left >= -16777216 && r.top >= -16777216 && r.right <= 16777216 && r.bottom <= 16777216)) {
+			previous.clear();
+			out.emplace_back();
+			out.back().tex = tex;
+			return out.back();
+		}
+		const int x0 = int(std::floor((r.left - 1) / step));
+		const int y0 = int(std::floor((r.top - 1) / step));
+		const int x1 = std::min(x0 + stride - 1, int(std::floor(r.right / step)));
+		const int y1 = std::min(y0 + stride - 1, int(std::floor(r.bottom / step)));
+		// 同じ高さの水平面は格子の辺だけを共有する。該当する場合だけ、
+		// その高さ以外で最後の束を参照する。ほかは1pxの余白込みで順序を保つ。
+		size_t barrier = 0;
+		for (int y = y0; y <= y1; ++y) {
+			Cell *row = cells.data() + (y & (stride - 1)) * stride;
+			for (int x = x0; x <= x1; ++x) {
+				Cell &c = row[x & (stride - 1)];
+				const bool same = r.level && c.flat && c.height == r.height;
+				barrier = std::max(barrier, same ? c.other : c.last);
+			}
+		}
+		// 同じ束の中では追加順を維持するので、制約と等しい番号も使用できる。
+		size_t &index = previous[tex];
+		// 隣接するだけでも区画を共有することがある。直近の束は実際の矩形で再検査。
+		if (index && index < barrier && out.size() - index < limit) {
+			bool clear = true;
+			for (size_t j = out.size(); j > index;) {
+				const Bounds &b = recent[(--j) % limit];
+				if (r.level && b.level && b.height == r.height) continue;
+				if (r.left > b.right + 1 || r.right + 1 < b.left || r.top > b.bottom + 1 || r.bottom + 1 < b.top) continue;
+				clear = false;
+				break;
+			}
+			if (clear) barrier = index;
+		}
+		if (!index || index < barrier) {
+			recent[out.size() % limit] = r;
+			out.emplace_back();
+			out.back().tex = tex;
+			index = out.size();
+		} else if (out.size() - index < limit) {
+			Bounds &b = recent[(index - 1) % limit];
+			b.level = b.level && r.level && b.height == r.height;
+			b.left = std::min(b.left, r.left);
+			b.top = std::min(b.top, r.top);
+			b.right = std::max(b.right, r.right);
+			b.bottom = std::max(b.bottom, r.bottom);
+		}
+		for (int y = y0; y <= y1; ++y) {
+			Cell *row = cells.data() + (y & (stride - 1)) * stride;
+			for (int x = x0; x <= x1; ++x) {
+				Cell &c = row[x & (stride - 1)];
+				if (!r.level || !c.flat || c.height != r.height) {
+					if (index < c.last) {
+						c.other = std::max(c.other, index);
+						continue;
+					}
+					c.other = c.last;
+					c.flat = r.level;
+					c.height = r.height;
+				}
+				c.last = std::max(c.last, index);
+			}
+		}
+		return out[index - 1];
+	}
+
 	explicit Emitter(std::vector<DrawBatch> &o, bool p_depth = false, bool p_raster = false) :
 			out(o), first(o.size()), depth(p_depth), raster(p_raster) {}
 	DrawBatch &batch(int tex, const float *p, bool level, float height) {
@@ -40,6 +124,7 @@ struct TerrainMesh::Emitter {
 			r.right = std::max(r.right, p[k]);
 			r.bottom = std::max(r.bottom, p[k + 1]);
 		}
+		if (grid) return spatial(tex, r);
 		const size_t start = out.size() - std::min(limit, out.size() - first);
 		for (size_t i = out.size(); i > start;) {
 			--i;
@@ -911,6 +996,7 @@ void TerrainMesh::emit_all(float offx, float offy, bool depth, std::vector<DrawB
 
 void TerrainMesh::emit_rect(float rx, float ry, float rw, float rh, float offx, float offy, bool depth, std::vector<DrawBatch> &out, bool raster) const {
 	Emitter e(out, depth, raster);
+	if (raster && !depth && rw * rh > 393216.0f) e.grid = rw * rh > 8388608.0f ? 256 : 64;
 	int R = ring;
 	float maxh = (float)max_height();
 	int u0 = (int)std::floor((rx - offx) / hw) - 2;
