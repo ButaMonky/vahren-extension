@@ -1663,6 +1663,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_bg_display.texture = _bg_vp.get_texture()
 	_bg_display.centered = false
 	_bg_display.z_index = -1
+	if _terrain_windowed:
+		var ground_material := ShaderMaterial.new()
+		ground_material.shader = preload("res://shaders/terrain_window_sample.gdshader")
+		_bg_display.material = ground_material
 	add_child(_bg_display)
 	_make_depth(bg_size)
 	_make_reveal(R)
@@ -1914,9 +1918,20 @@ func _update_terrain_window(rebuild_statics := false) -> void:
 		size.x = maxf(size.x, ceilf((area.size.x + minf(area.size.x * 0.375, 768.0)) / SURFACE_ALIGN) * SURFACE_ALIGN)
 	var origin := (area.get_center() - size * 0.5).floor()
 	if continuous and _terrain_window.size == size:
-		# 境界を越えた軸だけ進める。斜め移動で両方の帯を毎回作り直さない。
+		# 通常の窓では越えた軸だけ進める。広視野の窓では、次の境界を
+		# 越えるまでにもう一方も尽きる場合、同じ更新で両方の余白を確保する。
+		var slack := size - area.size
+		var horizon := 0.0
+		if _terrain_window.get_area() > 8388608.0:
+			horizon = INF
+			for axis in 2:
+				if motion[axis] != 0.0:
+					horizon = minf(horizon, maxf(0.0, slack[axis]-64.0) / absf(motion[axis]))
 		for axis in 2:
-			if area.position[axis] >= _terrain_window.position[axis] and area.end[axis] <= _terrain_window.end[axis]:
+			var back := area.position[axis] - _terrain_window.position[axis]
+			var ahead := _terrain_window.end[axis] - area.end[axis]
+			var next := (ahead if motion[axis]>0.0 else back)
+			if back >= 0.0 and ahead >= 0.0 and next >= absf(motion[axis]) * horizon:
 				origin[axis] = _terrain_window.position[axis]
 			else:
 				var lead := (size[axis] - area.size[axis]) * 0.5 - 64.0
