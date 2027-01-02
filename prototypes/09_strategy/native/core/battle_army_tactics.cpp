@@ -1,6 +1,16 @@
 #include <atomic>
 #include <thread>
-#if defined(__MINGW32__) || defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#undef near
+#include <process.h>
+#elif defined(__unix__) || defined(__APPLE__)
 #include <pthread.h>
 #endif
 // 軍の作戦（rules.vt.army_tactics）：陣営ごとに「CPU の部隊がどの敵の部隊を狙うか」を決める部品。
@@ -243,13 +253,17 @@ void Battle::resolve_marches(const std::vector<int> &orders) {
 			paths[i] = search_path(s % W, s / W, g % W, g / W, u.mt, u.team, u.lv == 2, -1, work);
 		}
 	};
-#if defined(__MINGW32__) || defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__unix__) || defined(__APPLE__)
 	// 小規模な命令は直列。追加の探索表は合計64MiBまで。作業者を作れなくても呼出側で完走する。
 	const size_t nodes = a_seen.size();
 	const unsigned cpus = orders.size() >= 48 ? std::thread::hardware_concurrency() : 0;
 	const size_t extra = cpus > 1 && nodes > 0 ? std::min<size_t>({7, cpus - 1, orders.size() / 32,
 			(64u << 20) / (3 * sizeof(int)) / nodes}) : 0;
+#if defined(_WIN32)
+	std::array<HANDLE, 7> workers{};
+#else
 	std::array<pthread_t, 7> workers{};
+#endif
 	auto run = [&]() {
 		std::vector<int> dist(nodes), successor(nodes), seen(nodes);
 		std::vector<int64_t> queue;
@@ -258,14 +272,27 @@ void Battle::resolve_marches(const std::vector<int> &orders) {
 	};
 	size_t started = 0;
 	for (; started < extra; ++started) {
+#if defined(_WIN32)
+		workers[started] = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, [](void *arg) -> unsigned {
+			(*static_cast<decltype(run) *>(arg))();
+			return 0;
+		}, &run, 0, nullptr));
+		if (!workers[started]) break;
+#else
 		if (pthread_create(&workers[started], nullptr, [](void *arg) -> void * {
 			(*static_cast<decltype(run) *>(arg))();
 			return nullptr;
 		}, &run) != 0) break;
+#endif
 	}
 #endif
 	search({a_g, a_next, a_seen, a_stamp, heap});
-#if defined(__MINGW32__) || defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+	for (size_t i = 0; i < started; ++i) {
+		WaitForSingleObject(workers[i], INFINITE);
+		CloseHandle(workers[i]);
+	}
+#elif defined(__unix__) || defined(__APPLE__)
 	for (size_t i = 0; i < started; ++i) pthread_join(workers[i], nullptr);
 #endif
 	for (size_t i = 0; i < orders.size(); ++i) {
