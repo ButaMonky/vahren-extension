@@ -99,6 +99,23 @@ bool Battle::rebuild_edges(int mt, const std::vector<int> *cells) {
 		std::sort(nearby.begin(), nearby.end());
 		nearby.erase(std::unique(nearby.begin(), nearby.end()), nearby.end());
 	}
+	// 端点の範囲確認は各方向につき一度。層の設定はこの更新中は不変。
+	const auto &allowed_cells = L ? L->walk : walk;
+	const int rise = mt < int(step_limit.size()) ? step_limit[mt] : (fly ? -1 : (L ? L->max_step : rules.max_step));
+	const int drop = mt < int(drop_limit.size()) ? drop_limit[mt] : rise;
+	const auto edge_ok = [&](int ax, int ay, int bx, int by) {
+		const int a = ay * W + ax, b = by * W + bx;
+		if (!fly) {
+			if (walk[a] == 2 || walk[b] == 2 || allowed_cells[b] != 1) return false;
+			if (!borders.empty()) {
+				if (ax != bx && ay != by) return ok(a, b, mt);
+				const int mode = (borders[std::min(a,b)] >> (ay != by ? 2 : 0)) & 3;
+				if (mode) return mode == 1;
+			}
+		}
+		const int delta = hts[b] - hts[a];
+		return (rise < 0 || delta <= rise) && (drop < 0 || -delta <= drop);
+	};
 	bool changed = full;
 	const int count = full ? n : (int)nearby.size();
 	for (int index = 0; index < count; ++index) {
@@ -113,10 +130,10 @@ bool Battle::rebuild_edges(int mt, const std::vector<int> *cells) {
 				// 境界のある地図での斜め移動は、縦横の2経路・4辺がすべて通れるときだけ。
 				// 終点側の2辺はこのマスの先頭4方向で判定済み。始点側の2辺だけ追加で調べる。
 				allowed = nb[i * 8 + (dx > 0 ? 0 : 1)] >= 0 && nb[i * 8 + (dy > 0 ? 2 : 3)] >= 0
-						&& can_step(fx, fy, cx, fy, mt) && can_step(fx, fy, fx, cy, mt);
+						&& edge_ok(fx, fy, cx, fy) && edge_ok(fx, fy, fx, cy);
 			} else if (allowed) {
-				allowed = can_step(fx, fy, cx, cy, mt)
-						&& (!diag || (can_step(fx, fy, cx, fy, mt) && can_step(fx, fy, fx, cy, mt)));
+				allowed = edge_ok(fx, fy, cx, cy)
+						&& (!diag || (edge_ok(fx, fy, cx, fy) && edge_ok(fx, fy, fx, cy)));
 			}
 			const int from = allowed ? fy * W + fx : -1;
 			if (nb[i * 8 + k] != from) changed = true;
@@ -189,7 +206,7 @@ void Battle::build_regions_mt(int mt) {
 			for (int k = 0; k < 8; k++) {
 				int f = in_nb0[c * 8 + k];
 				// 下りだけ可能な道も区域には含める。実際の進行方向は経路表で判定する。
-				if (f < 0 && mt < int(step_limit.size()) && step_limit[mt] != drop_limit[mt]) {
+				if (f < 0 && mt < int(step_limit.size()) && mt < int(drop_limit.size()) && step_limit[mt] != drop_limit[mt]) {
 					int x = c%W + DIRS[k][0], y = c/W + DIRS[k][1];
 					if (x >= 0 && x < W && y >= 0 && y < H && in_nb0[(y*W+x)*8+k] == c) f = y*W+x;
 				}
