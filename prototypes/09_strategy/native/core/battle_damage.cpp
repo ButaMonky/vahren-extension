@@ -100,6 +100,7 @@ void Battle::vt_apply_status(Unit &u, Unit &o, const UnitType &t) {
 		if (kind >= 0 && kind < VT_STATUS_COUNT) {
 			float &value = o.vt_status[kind];
 			value = std::max(v.status_floor, value - amount);
+			note_cure(o, kind);
 			if (value < 0.0f) vt_hold_effect(o, v.status_effect[kind]);
 		} else if (kind == VT_ST_SUCK) {
 			// 吸血：量だけ受け側の体力を奪い、攻め側の体力に足す（最大まで）。
@@ -160,6 +161,7 @@ void Battle::classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float 
 		if (kind >= 0 && kind < VT_STATUS_COUNT) {
 			float &value = o.vt_status[kind];
 			value = std::max(v.status_floor, value - score);
+			note_cure(o, kind);
 			if (value < 0.0f) vt_hold_effect(o, v.status_effect[kind]);
 		} else if (kind == VT_ST_SUCK) {
 			// 吸血（原作）：撃ち手の体力を max(10, ダメージ) 戻す。相手の体力は減らさない。
