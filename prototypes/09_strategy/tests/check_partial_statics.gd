@@ -10,6 +10,11 @@ const Clip := preload("res://scripts/map_anim_clip.gd")
 
 class Probe extends "res://scripts/battle_view.gd":
 	var hits := 0
+	var missing := 0
+
+	func rebuild_batch() -> void:
+		if not _frame_slots.is_empty(): missing += 1
+		super.rebuild_batch()
 
 	# 実際の部分更新が通った回数を数える。
 	func _patch_frames() -> bool:
@@ -48,10 +53,14 @@ func run() -> void:
 	defs.partial_tree = {"name":"静物","cells":[[0,0]],"passable":true,"height":0,"_img":sheet.get_region(Rect2i(0,0,24,32)),"foot":[12,32]}
 	defs.partial_loop = defs.partial_tree.duplicate()
 	defs.partial_loop.anim = "partial_loop"
+	defs.partial_sign = defs.partial_tree.duplicate()
+	defs.partial_sign.sign = {"text":"宿屋","offset":[0,-32]}
+	defs.partial_sign.children = [{"id":"partial_loop","offset":[28,-12]}]
 	defs.partial_break = defs.partial_tree.duplicate()
 	defs.partial_break.break_anim = "partial_break"
 	Clip._clips["partial_break"] = Clip.from_art(art)
 	model.objects = [{"id":"partial_break","x":141,"y":140}]
+	model.objects.append({"id":"partial_sign","x":147,"y":134})
 	for j in 24:
 		for k in 32:
 			model.objects.append({"id":"partial_loop" if k%5==0 else "partial_tree", "x":80+k*4,"y":82+j*4})
@@ -83,6 +92,12 @@ func run() -> void:
 	view._break_plays.append({"ob":ob,"clip":view._break_clips.partial_break,"clip_id":"partial_break","frame":0,"elapsed":0.0})
 	view._scenery_state_dirty = true
 	var failures := 0
+	if map.child_objects.size() != 1 or not view.batch_has_all_objects(): failures += 1
+	# 看板の絵が未登録ならコマ更新で済ませず、再構築を要求する。
+	var sign_ob: Dictionary = map.objects[1]
+	sign_ob.sign_text = "未登録の看板"
+	if view.batch_has_all_objects(): failures += 1
+	sign_ob.erase("sign_text")
 	for i in 10:
 		cam.position = home + Vector2(2300 if i==6 else 0,0)
 		view.cull_rect = Rect2(cam.position-Vector2(704,424),Vector2(1408,848))
@@ -96,6 +111,7 @@ func run() -> void:
 			failures += 1
 		var actual := screen.get_data()
 		var used := view.hits - old_hits
+		if not view._frame_slots.is_empty(): failures += 1
 		# advance の末尾で進んだ連番の時計だけを戻す。破壊コマは進行後の値を維持する。
 		view.anim_time = i*0.1
 		view._scenery_state_dirty = true
@@ -104,5 +120,15 @@ func run() -> void:
 		if actual != root.get_texture().get_image().get_data(): failures += 1
 		print("PARTIAL ", i, " ", used, " ", failures)
 		if used != int(i in [1,2,4,5,8,9]) or view.hits != old_hits+used: failures += 1
+	# 次の連番更新で看板の不足を検出し、一時表を残さず全登録に戻す。
+	sign_ob.sign_text = "未登録の看板"
+	view._loop_sig.clear()
+	view.advance(0.0)
+	await RenderingServer.frame_post_draw
+	if view.missing != 1 or not view._frame_slots.is_empty() or not view.batch_has_all_objects():
+		print("missing sign fallback ", view.missing)
+		failures += 1
+	# 試験で作った親と子の相互参照を外す。
+	sign_ob.erase("_children")
 	print("CHECK_PARTIAL ", view.hits, " ", failures)
 	quit(int(failures != 0))
