@@ -1,4 +1,5 @@
 #include <atomic>
+#include <exception>
 #include <thread>
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -289,11 +290,13 @@ void Battle::resolve_marches(const std::vector<int> &orders) {
 	search({a_g, a_next, a_seen, a_stamp, heap});
 #if defined(_WIN32)
 	for (size_t i = 0; i < started; ++i) {
-		WaitForSingleObject(workers[i], INFINITE);
+		if (WaitForSingleObject(workers[i], INFINITE) != WAIT_OBJECT_0) std::terminate();
 		CloseHandle(workers[i]);
 	}
 #elif defined(__unix__) || defined(__APPLE__)
-	for (size_t i = 0; i < started; ++i) pthread_join(workers[i], nullptr);
+	for (size_t i = 0; i < started; ++i) {
+		if (pthread_join(workers[i], nullptr) != 0) std::terminate();
+	}
 #endif
 	for (size_t i = 0; i < orders.size(); ++i) {
 		Unit &u = units[orders[i]];
